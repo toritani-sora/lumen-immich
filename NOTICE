@@ -1,0 +1,15 @@
+Lumen
+Copyright 2026 Lumen contributors
+
+Original Lumen source code is licensed under the Apache License, Version 2.0.
+Third-party works retain their respective licenses.
+
+The Lucide icon set was adapted into an SVG symbol sheet. See
+static/LUCIDE-LICENSE.txt for Lucide and Feather attribution and terms.
+BIZ UDPGothic is distributed under the SIL Open Font License 1.1 where
+included. See static/OFL-BIZ.txt.
+
+See RUST-LICENSES.txt for Rust dependencies and the accompanying notices
+for any additional runtimes, models, fonts, data, and samples.
+Third-party names and trademarks belong to their respective owners.
+Lumen is an independent project.

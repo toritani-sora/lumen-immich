@@ -1,0 +1,97 @@
+/* Color page palettes use the available panel size, including the phone's expanded mode. */
+.gradeTools{min-width:0;min-height:0;position:relative;container-type:size;color:#d3d4d6;background:#252629;overflow:hidden}
+.gradeTools .gtBody{height:100%;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;font:11px/1.3 "Segoe UI",LumenJP,sans-serif;font-variant-numeric:tabular-nums;scrollbar-width:thin;--gt-hit:27px;--gt-number:22px}
+.gradeTools .gtBody button{min-width:var(--gt-hit);height:var(--gt-hit);padding:0 5px;border-radius:3px;background:transparent;color:#c1c5ca;border:none;line-height:1.15;gap:4px;font-size:11px}
+.gradeTools .gtBody button[aria-pressed=true],.gradeTools .gtBody button:hover:not(:disabled){background:#424348;color:#fff}
+.gradeTools .gtBody button:disabled{opacity:.35}
+.gradeTools .gtBody svg{width:15px;height:15px}
+.gradeTools .gtHeader,.gradeTools .gtWheelHead,.gradeTools .gtGraphBar,.gradeTools .gtFoot,.gradeTools .gtCheck{display:flex;align-items:center}
+.gradeTools .gtHeader{height:calc(var(--gt-hit) + 2px);background:#202124;border-bottom:1px solid #111215;padding:0 6px 0 12px;justify-content:space-between}
+.gradeTools .gtHeader strong{font-size:12px;font-weight:500;color:#e0e1e3}
+.gradeTools .gtSettings{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px;padding:4px 8px;background:#242528}
+.gradeTools .gtSettings:first-of-type{border-bottom:1px solid #191a1d}
+.gradeTools .gtField{display:flex;align-items:center;justify-content:center;gap:3px;font-size:10.5px;min-width:0}
+.gradeTools [data-scrub]{white-space:nowrap;cursor:ew-resize;touch-action:pan-y;display:flex;align-items:center;min-height:var(--gt-number)}
+.gradeTools [data-scrub]:hover{color:white}
+.gradeTools .gtBody input[data-num]{width:52px;height:var(--gt-number);min-height:0;min-width:0;border:1px solid #161719;box-shadow:0 1px #ffffff10;border-radius:3px;background:#191a1d;padding:0 3px;text-align:center;appearance:textfield;color:#e7e9eb;font-size:11px}
+.gradeTools .gtBody input[data-num]:focus{border-color:#f67658;outline:none;color:white;background:#171819}
+.gradeTools .gtWheels{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));padding:0 4px 3px;background:#222326;border-block:1px solid #191a1c}
+.gradeTools .gtWheelUnit{min-width:0;text-align:center;padding:0 5px}
+.gradeTools .gtWheelUnit+.gtWheelUnit{border-left:1px solid #313236}
+.gradeTools .gtWheelHead{height:var(--gt-hit);justify-content:center;position:relative;font-size:11.5px}
+.gradeTools [data-wheel-name],.gradeTools .gtWarpSettings label>span{display:flex;align-items:center;min-height:var(--gt-hit);touch-action:manipulation;user-select:none}
+.gradeTools .gtWheelHead button{position:absolute;right:0}
+.gradeTools .gtWheelHead svg{width:13px;height:13px;opacity:.8}
+.gradeTools .gtDisk{width:min(93%,clamp(81px,100cqh - 175px,340px));aspect-ratio:1;border-radius:50%;margin:1px auto 6px;position:relative;cursor:crosshair;touch-action:none;box-shadow:0 0 0 2px #17181b,inset 0 0 0 1px #e9eaeb49;background:radial-gradient(circle closest-side,#383a3e 0%,#383a3edd 24%,#393a3d8c 66%,#38393b50 94%,transparent 95%),conic-gradient(#ff524b,#ed48cb,#5145ff,#27def7,#48e665,#efe756,#ff524b)}
+.gradeTools .gtDisk:before,.gradeTools .gtDisk:after{content:"";position:absolute;inset:0;border-radius:50%;pointer-events:none}
+.gradeTools .gtDisk:before{background:repeating-radial-gradient(circle closest-side,transparent 0 calc(25% - 1px),#e9ecff1e calc(25% - 1px) 25%),linear-gradient(#e5e8ef55 0 0) center / 1px 96% no-repeat,linear-gradient(#e5e8ef55 0 0) center / 96% 1px no-repeat}
+.gradeTools .gtDisk:after{inset:2.8%;border:1px solid #12131685}
+.gradeTools .gtDisk:focus-visible{outline:2px solid #ddd;outline-offset:3px}
+.gradeTools .gtDisk i{position:absolute;transform:translate(-50%,-50%);width:9px;height:9px;border-radius:50%;border:1.5px solid white;background:#191a1d7d;box-shadow:0 0 0 1px #191a1d;z-index:1;pointer-events:none}
+.gradeTools .gtDisk:active i{width:14px;height:14px}
+.gradeTools .gtTrims{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:2px}
+.gradeTools .gtTrims input[data-num]{width:100%;color:var(--gt-color);border-radius:2px;border-bottom:1px solid var(--gt-color);padding:0;font-size:10.5px}
+.gradeTools .gtBody input.gtJog{width:98%;margin:1px auto 0;height:var(--gt-number);cursor:ew-resize}
+.gradeTools .gtBody input.gtJog::-webkit-slider-runnable-track{height:11px;border-radius:4px;border:1px solid #111215;background:repeating-linear-gradient(90deg,#c4c5cb55 0 1px,transparent 1px 5px),linear-gradient(90deg,#191a1d,#55565b,#191a1d)}
+.gradeTools .gtBody input.gtJog::-webkit-slider-thumb{width:4px;height:13px;border-radius:1px;border:0;background:#e3e4e6;margin-top:-2px}
+.gradeTools .gtGraphBar{justify-content:flex-start;gap:4px;min-height:calc(var(--gt-hit) + 8px);padding:4px 9px;flex-wrap:wrap}
+.gradeTools .gtGraphBar>span{flex:1}
+.gradeTools .gtBody [data-channel]{color:var(--gt-color);font-weight:600}
+.gradeTools .gtBody [data-channel][aria-pressed=true]{background:#424449;color:var(--gt-color);box-shadow:inset 0 -2px var(--gt-color)}
+.gradeTools .gtGraph{height:max(150px,calc(100cqh - 2 * var(--gt-hit) - 45px));margin:0 11px 0 12px;position:relative;background:#18191c;box-shadow:0 0 0 1px #52555b}
+.gradeTools .gtGraph canvas{width:100%;height:100%;display:block;touch-action:none;cursor:crosshair}
+.gradeTools .gtFoot{justify-content:space-between;gap:5px;padding:8px 12px;font-size:11px;color:#aeb1b6}
+.gradeTools .gtFoot output{color:#e0e2e5}
+.gradeTools .gtCheck{gap:5px;height:var(--gt-hit);padding:0 5px;white-space:nowrap}
+.gradeTools .gtCheck input{margin:0;accent-color:#ef6b4f}
+.gradeTools .gtTracks,.gradeTools .gtMixer{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 18px;padding:6px 12px 10px}
+.gradeTools .gtTrack{min-height:calc(var(--gt-hit) + 5px);display:grid;grid-template-columns:64px minmax(40px,1fr) 52px;gap:8px;align-items:center}
+.gradeTools .gtTrack input[type=range]{width:100%}
+.gradeTools .gtMixer{grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;padding-top:15px}
+.gradeTools .gtMixer b{font-weight:500;font-size:12px}
+.gradeTools .gtMixer .gtTrack{grid-template-columns:45px auto 52px;gap:6px}
+.gradeTools .gtWarp{display:grid;grid-template-columns:minmax(0,1fr) clamp(140px,32%,195px);gap:8px;align-items:center;min-height:calc(100cqh - var(--gt-hit) - 2px);padding:4px 10px 4px 4px;background:#1d1e21}
+.gradeTools .gtWarp canvas{width:min(100%,max(184px,calc(100cqh - var(--gt-hit) - 12px)));height:auto;aspect-ratio:1;justify-self:center;touch-action:none;cursor:crosshair;background:radial-gradient(circle closest-side,#38393d 0%,#38393dc0 28%,#38393d42 87.7%,#1d1e21 88.3%),conic-gradient(#f84041,#e33bba,#313ffe,#23cfe7,#42d05c,#f1e457,#f84041)}
+.gradeTools .gtWarpSettings{display:grid;gap:7px;min-width:0}
+.gradeTools .gtWarpSettings select,.gradeTools .gtWarpSettings input[data-warp-axis]{min-height:0;height:var(--gt-hit);color:#eee;background:#151619;border:1px solid #414248;border-radius:3px;font-size:12px;padding:0 4px}
+.gradeTools .gtWarpSettings input[data-warp-axis]{width:64px;text-align:center}
+.gradeTools .gtWarpSettings label{display:flex;align-items:center;gap:4px;min-height:var(--gt-hit);cursor:pointer}
+.gradeTools .gtWarpSettings label:has([data-warp-axis]){justify-content:space-between}
+.gradeTools .gtWarpSettings [data-warp-lock]{accent-color:#f7805b}
+.gradeTools .gtWarpSettings [data-warp-clear]{background:#303136}
+@container (max-width:345px){
+ .gradeTools .gtWarp{grid-template-columns:1fr;gap:4px;padding:4px 12px 12px}
+ .gradeTools .gtWarp canvas{width:min(100%,max(192px,100cqh - 155px))}
+ .gradeTools .gtWarpSettings{grid-template-columns:repeat(2,minmax(0,1fr));gap:5px 12px}
+ .gradeTools .gtWarpSettings select{grid-column:1/-1}
+}
+#canvasBox .gtOverlay{position:absolute;display:block;inset:0;width:100%;height:100%;z-index:3;touch-action:none;cursor:crosshair}
+@container (max-width:690px){
+ .gradeTools .gtField{flex-direction:column;gap:1px}
+ .gradeTools .gtField span{min-height:14px;font-size:10px}
+ .gradeTools .gtField input[data-num]{width:calc(100% - 5px);max-width:82px}
+ .gradeTools .gtDisk{width:min(93%,clamp(78px,100cqh - 210px,250px))}
+ .gradeTools .gtWheelUnit{padding-inline:3px}
+ .gradeTools .gtTrims{gap:1px}
+ .gradeTools .gtTrims input[data-num]{font-size:clamp(9px,1.8cqw,11px);letter-spacing:-.3px}
+ .gradeTools .gtMixer{grid-template-columns:1fr}
+}
+@container (max-width:480px){
+ .gradeTools .gtWheels{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .gradeTools .gtWheelUnit{padding-inline:6px}
+ .gradeTools .gtDisk{width:min(91%,150px)}
+ .gradeTools .gtTrims input[data-num]{font-size:11px}
+ .gradeTools .gtTracks{grid-template-columns:1fr}
+}
+@container (max-width:350px){
+ .gradeTools .gtSettings{grid-template-columns:repeat(3,minmax(0,1fr))}
+ .gradeTools .gtBody [data-channel]{font-size:10px}
+ .gradeTools .gtGraphBar{gap:1px}
+}
+@media (pointer:coarse){
+ .gradeTools .gtBody{--gt-hit:38px;--gt-number:32px;font-size:12px}
+ .gradeTools .gtDisk i{width:12px;height:12px}
+ .gradeTools .gtTrack input[type=range]{height:32px}
+ .gradeTools .gtBody input.gtJog::-webkit-slider-thumb{height:17px;width:7px;margin-top:-4px}
+ .gradeTools .gtGraph{margin-inline:19px}
+}

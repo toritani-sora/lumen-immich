@@ -1,0 +1,11 @@
+[package]
+name = "lumen-dmg"
+version = "1.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+fstool = {version = "=0.5.8", default-features = false, features = ["hfs-plus", "dmg-write-zlib"]}
+tempfile = "3"
+sha2 = "0.10"
+anyhow = "1"

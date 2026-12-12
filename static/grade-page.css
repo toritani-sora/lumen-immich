@@ -1,0 +1,104 @@
+/* Color workspace. The main viewer is shared with Develop so it never uses a second RAW cache. */
+body.gcActive :is(#header,#workspace){display:none!important}
+#editor .title .gradeStart{height:26px;font-size:12px;border:1px solid #4d4e50;padding-inline:7px;gap:4px}
+#editor .gradeStart svg{color:#ff9576}
+#gradePage{height:100dvh;width:100%;display:flex;flex-direction:column;position:relative;isolation:isolate;overflow:hidden;min-height:0;background:#101012;color:#d6d7d9;gap:2px;font:12px/1.4 "Segoe UI Variable Text","Segoe UI",LumenJP,sans-serif;--g-line:#111215;--g-panel:#252629;--g-red:#fa654b}
+#gradePage :is(.gcTop,.gcDesktop,.gcViewBar,.gcMix,.gcTabs,.gcTabs nav,.gcScopeBar,.gcPages,.gcHead){display:flex;align-items:center;flex:none;gap:3px;min-width:0}
+#gradePage :is(.gcTop,.gcViewBar,.gcMix,.gcTabs,.gcPages,.gcScopeBar,.gcHead){background:#252629;padding:0 7px}
+#gradePage :is(.gcTop,.gcViewBar,.gcMix,.gcTabs,.gcPages,.gcScopeBar,.gcHead,.gcLibrary,.gcEmpty) button{height:30px;min-width:30px;font-weight:450;flex:none;color:#cccfd2;font-size:12px;gap:6px;border-radius:3px}
+#gradePage [data-gc].gcOn,#gradePage [data-gc]:hover{color:white;background-color:#3a3b40}
+#gradePage [data-gc]:focus-visible{outline:1px solid #f86}
+#gradePage .gcTop{height:38px;background:#202124;padding-inline:8px}
+.gcTop .gcDesktop{padding:0 6px;border-inline:1px solid #393a3e}
+#gradePage .gcTop .gcTitle{flex:1;text-align:center;font-size:12px;padding:0 4px;color:#eee}
+#gradePage [data-gc=export] svg{color:#e5e6e9}
+#gradePage .gcUpper{display:flex;flex:1;min-width:0;min-height:0;gap:2px}
+.gcViewer{flex:1;min-width:0;min-height:0;background:#131416;display:flex;flex-direction:column}
+#gradePage #stage{background:#111214;min-width:0;flex:1;min-height:0}
+#gradePage .gcViewBar{height:32px;background:#28292c}
+#gradePage .gcViewBar button{height:28px}
+#gradePage .gcViewBar svg,#gradePage .gcMix svg,.gcScopeBar svg{width:16px;height:16px}
+.gcViewMode{color:#ffba88;font-size:11px;white-space:nowrap}
+#gradePage .gcViewBar .gcOn{color:#ffd3af;background:#62412c}
+.gcGraph{display:flex;flex:none;flex-direction:column;width:39%;min-height:0;min-width:0;background:#202124}
+#gradePage .gradeNodes{flex:1}
+#gradePage .gcMix{border-top:1px solid #18191c;height:32px;padding-left:11px;gap:9px}
+.gcMix label{display:flex;align-items:center;gap:7px;flex:1;justify-content:flex-end;white-space:nowrap;font-size:11px;min-width:0}
+.gcMix .gcNumber{white-space:nowrap;font-size:11px;color:#c5c5c7}
+.gcMix output{min-width:35px;text-align:right}
+#gradePage .gcMix input{width:min(52%,145px);min-width:20px}
+#gradePage :is(.gcMix,.gcScopeBar) select{min-height:0;width:auto;max-width:46%;flex:none;font-size:12px;height:25px;border-radius:3px;color:#ddd;background:#1c1d20;border:1px solid #37383c;padding:0 4px}
+#gradePage .gcMix select{max-width:30%}
+#gradePage .gcStrip{height:clamp(66px,8.2vh,102px);flex:none;min-height:0}
+#gradePage .gcStrip #filmstrip{display:flex!important;height:100%;background:#202124;padding:5px 8px;gap:6px;counter-reset:clip;touch-action:pan-x}
+#gradePage #filmstrip .shot{counter-increment:clip;aspect-ratio:1.66;width:auto;height:100%;min-width:0}
+#gradePage #filmstrip .shot:before{content:counter(clip,decimal-leading-zero);position:absolute;top:2px;left:2px;background:#151518b0;color:#ddd;font:10px/15px "Segoe UI";width:19px;height:15px;border-radius:1px}
+#gradePage #filmstrip .shot.current:after{border-color:var(--g-red)}
+#gradePage .gcTabs{height:36px;gap:6px;background:#2c2c30;border-bottom:1px solid #121214}
+#gradePage .gcTabs nav{flex:1;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;touch-action:pan-x}
+#gradePage .gcTabs nav button{height:34px;padding:0 12px;border-radius:0;color:#b9bcc1;border-bottom:2px solid transparent}
+#gradePage .gcTabs nav button.gcOn{color:#fafafa;border-bottom-color:var(--g-red);background:#393b3f}
+#gradePage:not(.gcCompact) .gcTabs :is([data-gc=tab-nodes],[data-gc=tab-scopes],[data-gc=tab-gallery],[data-gc=tab-clips],[data-gc=menu]){display:none}
+#gradePage .gcBottom{display:flex;gap:2px;min-height:0;flex:none;height:clamp(235px,36.5dvh,510px);min-width:0}
+#gradePage .gcPrimary{flex:1.52}
+#gradePage .gcSecondary{flex:1}
+#gradePage .gcScopes{display:flex;flex-direction:column;min-width:0;min-height:0;flex:.94;background:#1c1d20}
+#gradePage .gcScopeBar{height:29px;background:#202124;padding:0 4px 0 10px;border-bottom:1px solid #111}
+.gcScopeBar b{flex:1;font-weight:500}
+#gradePage .gcScopeBar select{border:none;background:#202124}
+.gcScopes canvas{flex:1;width:100%;min-height:0;min-width:0;display:block;background:#1a1b1e}
+#gradePage .gcPages{height:35px;justify-content:center;background:#1d1e21;gap:10px}
+#gradePage .gcPages>*{display:flex;align-items:center;justify-content:center;gap:7px;min-width:108px;font-weight:450;height:100%;color:#ababaf}
+#gradePage .gcPages strong{background:#323338;border-bottom:2px solid var(--g-red);color:white}
+.gcPages strong svg,.gcTop [data-gc=leave] svg{color:#ff886e}
+.gcLibrary,.gcEmpty{height:100%;overflow:auto;overscroll-behavior:contain;padding:0 14px 15px;font-size:12px}
+#gradePage .gcHead{height:40px;margin:0 -14px;padding:0 12px;justify-content:space-between;background:#202124}
+.gcEmpty{display:flex;flex-direction:column;justify-content:center;align-items:center;gap:7px;color:#bbb;line-height:1.7;text-align:center}
+.gcEmpty p{margin:0}
+#gradePage .gcEmpty button,#gradePage .gcLibrary button{background:#3c3f43}
+.gcStills{display:grid;grid-template-columns:repeat(auto-fill,minmax(115px,1fr));gap:7px}
+.gcStills div{position:relative;min-width:0}
+#gradePage .gcStills div button:first-child{width:100%;height:auto;flex-direction:column;padding:5px}
+.gcStills img{width:100%;aspect-ratio:1.6;object-fit:contain;background:#191a1c}
+.gcStills span{max-width:100%}
+.gcStills div button+button{position:absolute;top:0;right:0}
+#gradePage .gcMenu{display:grid;position:absolute;inset:auto 6px 6px 6px;max-height:90%;overflow:auto;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:4px;background:#292a2e;border:1px solid #54555a;z-index:20;border-radius:8px;box-shadow:0 0 0 100vmax #0007;padding:10px}
+.gcMenu button{height:48px;background:#36373b;font-size:12px}
+.gcMenu button svg{flex:none;width:17px;height:17px}
+#gradePage.gcCompact{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:44px minmax(0,1fr) 51px minmax(0,45dvh)}
+#gradePage.gcCompact .gcUpper{display:contents}
+#gradePage.gcCompact :is(.gcDesktop,.gcPages,.gcTop [data-gc=export] span,.gcMix [data-gc=full-graph],.gcScopeBar [data-gc=full-scopes]){display:none}
+#gradePage.gcCompact .gcTop{grid-area:1/1/2/-1;height:auto;padding:0 4px;background:#1d1e20;gap:0}
+#gradePage.gcCompact .gcTop button{height:40px;min-width:38px}
+.gcCompact .gcViewer{grid-area:2/1/3/2}
+#gradePage.gcCompact .gcViewBar{height:37px;gap:0;padding:0 3px}
+#gradePage.gcCompact .gcViewBar button{height:36px;min-width:35px;padding-inline:7px}
+#gradePage.gcCompact .gcViewBar svg{width:18px;height:18px}
+#gradePage.gcCompact .gcTabs{grid-area:3/1/4/2;height:auto;gap:0;padding:0 3px}
+#gradePage.gcCompact .gcTabs nav{gap:0}
+#gradePage.gcCompact .gcTabs nav button{height:50px;padding:2px 9px;min-width:58px;font-size:10px;gap:3px;flex-direction:column}
+#gradePage.gcCompact .gcTabs>button{width:36px;height:42px}
+#gradePage.gcCompact .gcTabs [data-gc=reset]{display:none}
+#gradePage.gcCompact :is(.gcBottom,.gcGraph,.gcStrip){grid-area:4/1/5/2;width:100%;height:auto}
+#gradePage.gcCompact .gcStrip #filmstrip{display:grid!important;grid-template-columns:repeat(auto-fill,minmax(100px,1fr));grid-auto-rows:82px;overflow-y:auto;touch-action:pan-y}
+#gradePage.gcCompact #filmstrip .shot{width:100%;padding:0;aspect-ratio:auto}
+#gradePage.gcCompact .gcMix{height:42px}
+#gradePage.gcCompact .gcMix input{height:32px;flex:1}
+#gradePage.gcCompact .gcScopeBar{height:41px}
+#gradePage.gcCompact :is(.gcScopeBar,.gcMix) select{height:32px}
+#gradePage.gcCompact .gcLibrary button{height:40px}
+#gradePage.gcWide{grid-template-columns:minmax(0,1fr) minmax(318px,48%);grid-template-rows:40px 50px minmax(0,1fr)}
+#gradePage.gcWide .gcViewer{grid-area:2/1/4/2}
+#gradePage.gcWide .gcTabs{grid-area:2/2/3/3}
+#gradePage.gcWide :is(.gcBottom,.gcGraph,.gcStrip){grid-area:3/2/4/3}
+#gradePage[data-full=viewer] .gcViewer,#gradePage:not(.gcCompact)[data-full=graph] .gcGraph,#gradePage:not(.gcCompact)[data-full=scopes] .gcScopes{position:absolute;inset:0;z-index:10;width:100%;height:100%}
+#gradePage[data-full=viewer] .gcViewer{grid-area:auto}
+#gradePage:not(.gcCompact)[data-full=panel] :is(.gcUpper,.gcStrip,.gcPages){display:none}
+#gradePage:not(.gcCompact)[data-full=panel] .gcBottom{flex:1}
+#gradePage.gcCompact:not([data-full=""]):not([data-full=viewer]){grid-template-columns:minmax(0,1fr);grid-template-rows:44px 51px minmax(0,1fr)}
+#gradePage.gcCompact:not([data-full=""]):not([data-full=viewer]) .gcViewer{display:none}
+#gradePage.gcCompact:not([data-full=""]):not([data-full=viewer]) .gcTabs{grid-area:2/1/3/2}
+#gradePage.gcCompact:not([data-full=""]):not([data-full=viewer]) :is(.gcBottom,.gcGraph,.gcStrip){grid-area:3/1/4/2}
+@media(max-width:1150px){#gradePage:not(.gcCompact) .gcTabs nav button{padding-inline:8px}}
+@media(max-width:360px){#gradePage .gcViewMode{display:none}#gradePage.gcCompact .gcViewBar button{min-width:32px;padding-inline:5px}#gradePage .gcMenu{grid-template-columns:1fr 1fr}}
+@media(max-height:420px){#gradePage .gcMenu{grid-template-columns:repeat(4,minmax(100px,1fr))}}

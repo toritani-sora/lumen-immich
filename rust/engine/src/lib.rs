@@ -1,0 +1,27 @@
+//! Lumen's native photo development and postprocessing pipeline.
+#![forbid(unsafe_code)]
+
+use std::{
+    path::{Path, PathBuf},
+    sync::OnceLock,
+};
+mod blur;
+mod brush;
+mod effects;
+mod geometry;
+mod grading;
+mod native;
+mod output;
+mod settings;
+mod tone_curve;
+pub use effects::{apply, apply_precise, apply_precise_with_node_thumbs, apply_with_node_thumbs};
+pub use grading::validate_grade_graph;
+pub use native::{auto, develop, lightcraft_path, merge, metadata, render};
+pub use output::{dither8, dither8_from16, quantize16};
+
+pub type Rgb16Image = image::ImageBuffer<image::Rgb<u16>, Vec<u16>>;
+static ROOT: OnceLock<PathBuf> = OnceLock::new();
+
+pub fn setup(root: &Path) {
+    ROOT.get_or_init(|| root.to_path_buf());
+}

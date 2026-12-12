@@ -1,0 +1,55 @@
+plugins {
+    id 'com.android.application'
+}
+
+def secret = System.getenv('LUMEN_ANDROID_PASS')
+def store = System.getenv('LUMEN_ANDROID_KEY')
+def bundledUI = layout.buildDirectory.dir('lumen-assets')
+def syncUI = tasks.register('syncLumenAssets', Sync) {
+    from(rootProject.file('../static')) {
+        into 'static'
+        include '*.html', '*.js', '*.css', '*.svg', '*.wasm', '*.ttf', '*.txt'
+    }
+    from(rootProject.file('licenses')) { into 'licenses' }
+    into bundledUI
+}
+
+android {
+    namespace 'jp.lumenstudio.mobile'
+    compileSdk 36
+    defaultConfig {
+        applicationId 'jp.lumenstudio.mobile'
+        minSdk 26
+        targetSdk 36
+        versionCode 10302
+        versionName '1.3.2'
+    }
+    signingConfigs {
+        release {
+            if (store && secret) {
+                storeFile file(store)
+                storePassword secret
+                keyAlias "lumen"
+                keyPassword secret
+                storeType "pkcs12"
+            }
+        }
+    }
+    buildTypes {
+        release {
+            if (store && secret) signingConfig signingConfigs.release
+            minifyEnabled false
+            debuggable false
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    sourceSets.main.assets.srcDirs += [bundledUI]
+}
+
+tasks.named('preBuild').configure { dependsOn syncUI }
+dependencies {
+    implementation files('libs/core-3.5.4.jar')
+}

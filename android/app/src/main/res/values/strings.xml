@@ -1,0 +1,6 @@
+<resources>
+  <string name="connecting">PC に接続しています…</string>
+  <string name="no_camera">カメラが使えない場合は招待リンクを貼り付けてください。</string>
+  <string name="no_scan">読み取れない場合は招待リンクを貼り付けてください。</string>
+  <string name="scan_instruction">PC の「Android 接続」に表示した QR コードを画面の中央に合わせてください</string>
+</resources>

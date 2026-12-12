@@ -1,0 +1,68 @@
+/* Colour page • node graph */
+.gradeNodes{--gn-bar:32px;position:relative;display:flex;flex-direction:column;overflow:hidden;min-width:0;min-height:0;isolation:isolate;container-type:inline-size;color:#ddd;background:#202124;font-size:12px}
+.gradeNodes .gnBar{height:var(--gn-bar);display:flex;align-items:center;gap:1px;flex:none;padding:0 5px;background:#292a2d;border-bottom:1px solid #111214;overflow-x:auto;scrollbar-width:none}
+.gradeNodes .gnBar b{padding-inline:6px 9px;white-space:nowrap;font-weight:500;color:#ddd;font-size:12px}
+.gradeNodes .gnBar i{height:15px;width:1px;background:#48494b;margin-inline:5px;flex:none}
+.gradeNodes .gnBar em{flex:1}
+.gradeNodes button[data-gn]{border:none;border-radius:3px;color:#d2d2d2;flex:none;gap:4px;min-width:26px;height:26px;font-size:11px;padding:0 5px}
+.gradeNodes button[data-gn] svg{width:15px;height:15px;stroke-width:1.7}
+.gradeNodes .gnBar [data-gn=enable],.gradeNodes .gnMenu [data-gn=enable]{color:#ffba88}
+.gradeNodes .gnBar [data-gn]:hover:not(:disabled),.gradeNodes .gnMenu [data-gn]:hover:not(:disabled){background:#404248;color:#fff}
+.gradeNodes .gnViewport{position:relative;flex:1;overflow:hidden;min-height:0;cursor:grab;touch-action:none;overscroll-behavior:contain;background:#202124}
+.gradeNodes .gnViewport:active{cursor:grabbing}
+.gradeNodes .gnWorld{position:absolute;inset:0 auto auto 0;transform-origin:0 0}
+.gradeNodes .gnWires{position:absolute;top:0;left:0;overflow:visible;width:1px;height:1px;pointer-events:none}
+.gradeNodes .gnWires path{stroke:#8a908f;stroke-width:1.4;fill:none;vector-effect:non-scaling-stroke}
+.gradeNodes .gnWires .gnHot{stroke:#bec2c1}
+.gradeNodes .gnWires .gnDraft{stroke:#8bdd90;stroke-width:2}
+.gradeNodes .gnCard,.gradeNodes .gnEnd{position:absolute;transform:translate(-50%,-50%);width:108px;height:72px}
+.gradeNodes .gnCard.gnSelected{z-index:1}
+.gradeNodes .gnCard .gnBody{display:flex;flex-direction:column;align-items:stretch;justify-content:center;gap:0;overflow:hidden;width:100%;height:100%;border-radius:6px;border:2px solid #878889;box-shadow:0 0 0 1px #101011,0 2px 5px #0007;background:#0d0d0f;padding:2px;cursor:grab;touch-action:none}
+.gradeNodes .gnCard .gnBody:hover{background:#151617;border-color:#c2c4c5}
+.gradeNodes .gnCard .gnBody:active{cursor:grabbing}
+.gradeNodes .gnCard.gnSelected .gnBody{border-color:#f45e47;box-shadow:0 0 0 1px #ee523d,0 3px 6px #0006}
+.gradeNodes .gnName,.gradeNodes .gnEnd span{position:absolute;bottom:calc(100% + 4px);left:50%;transform:translateX(-50%);max-width:140px;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;pointer-events:none;line-height:16px;font-size:11px;color:#e2e3e3;text-shadow:0 1px 2px #000}
+.gradeNodes .gnBody canvas{display:block;flex:1;width:100%;min-height:0;border-radius:2px 2px 0 0;object-fit:contain;background:#101012}
+.gradeNodes .gnFooter{flex:none;height:16px;padding:0 5px;display:flex;align-items:center;gap:7px;background:#35373a;font-size:11px;font-weight:600;line-height:1;color:#eaeaea}
+.gradeNodes .gnFooter i{width:9px;height:9px;margin-left:auto;border-radius:50%;background:conic-gradient(#f16676,#efc770,#7bbb88,#6fb7ea,#b78cdb,#f16676)}
+.gradeNodes .gnCard.gnDetached .gnBody{opacity:.65}
+.gradeNodes .gnCard.gnDisabled .gnBody :is(canvas,svg){filter:grayscale(1);opacity:.35}
+.gradeNodes .gnDisabled .gnFooter{color:#ddd;text-decoration:line-through}
+.gradeNodes .gnMixer{width:46px}
+.gradeNodes .gnMixer .gnBody{background:#37383a}
+.gradeNodes .gnMixer .gnBody svg{margin:auto;width:23px;height:23px;color:#c1c4c6}
+.gradeNodes .gnMixer .gnFooter{justify-content:center;background:#202124}
+.gradeNodes .gnEnd{width:0;height:0}
+.gradeNodes .gnEnd span{bottom:auto;top:16px;color:#aaa}
+.gradeNodes .gnCard .gnPort,.gradeNodes .gnEnd .gnPort{position:absolute;min-width:0;padding:0;display:grid;place-items:center;transform:translate(-50%,-50%);width:var(--gn-hit);height:var(--gn-hit);touch-action:none;background:transparent;cursor:crosshair}
+.gradeNodes .gnCard [data-port=in]{left:0}
+.gradeNodes .gnCard [data-port=out]{left:100%}
+.gradeNodes .gnPort::before{content:"";display:block;width:9px;height:10px;background:#79ca76;box-shadow:0 0 0 1px #0b1a0e;border-radius:2px}
+.gradeNodes .gnPort[data-port=out]::before{width:11px;height:13px;clip-path:polygon(0 0,100% 50%,0 100%);background:#87d986}
+.gradeNodes .gnEnd .gnPort::before{width:17px;height:17px;border-radius:50%;clip-path:none;border:2px solid #d0d4d2;background:#3c623f;box-shadow:0 0 0 1px #0d0e0e}
+.gradeNodes .gnPort:is(:hover,:focus-visible,.gnArmed)::before{background:#abff9b;transform:scale(1.3)}
+.gradeNodes .gnPort.gnArmed::after{content:"";position:absolute;inset:0;border:2px solid #8be897;border-radius:50%;background:#7fec8122}
+.gradeNodes .gnHint{position:absolute;bottom:5px;left:50%;transform:translateX(-50%);max-width:96%;font-size:11px;white-space:nowrap;pointer-events:none;color:#c3e7bb;background:#0e1410db;border-radius:4px;padding:4px 8px}
+.gradeNodes .gnLayer{position:absolute;inset:0;z-index:3;background:#0003;display:flex;justify-content:flex-end;align-items:flex-start;padding:4px}
+.gradeNodes .gnMenu,.gradeNodes .gnRename{display:flex;flex-direction:column;background:#303133;border:1px solid #505254;border-radius:5px;padding:4px;box-shadow:0 4px 12px #090a0c99;max-height:100%;overflow:auto;overscroll-behavior:contain}
+.gradeNodes .gnMenu button[data-gn]{justify-content:flex-start;font-size:12px;padding:0 12px;gap:10px;height:30px}
+.gradeNodes .gnMenu [data-gn=delete]{color:#f0b7b6}
+.gradeNodes .gnRename{flex-direction:row;gap:4px;align-items:center;width:min(290px,100%)}
+.gradeNodes .gnRename input{flex:1;min-width:0}
+.phone .gradeNodes{--gn-bar:42px}
+.phone .gradeNodes button[data-gn]:not(.gnBody){height:38px;min-width:37px}
+.phone .gradeNodes button[data-gn]:not(.gnBody) svg{width:18px;height:18px}
+.phone .gradeNodes .gnMenu button[data-gn]{font-size:13px;height:41px}
+@container (max-width:515px){
+ .gradeNodes .gnBar [data-gn=parallel] span,.gradeNodes .gnBar [data-gn=layer] span{display:none}
+}
+@container (max-width:454px){
+ .gradeNodes .gnBar b,.gradeNodes .gnBar i{display:none}
+}
+@container (max-width:398px){
+ .gradeNodes .gnBar [data-gn=serial] span{display:none}
+ .phone .gradeNodes .gnBar [data-gn=delete]{display:none}
+}
+@container (max-width:327px){
+ .gradeNodes .gnBar [data-gn=smaller],.gradeNodes .gnBar [data-gn=larger]{display:none}
+}

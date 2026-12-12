@@ -1,0 +1,53 @@
+#pathbar{overflow-x:auto;overflow-y:hidden;white-space:nowrap;scrollbar-width:none}
+#pathbar .name{min-width:25px}
+#pathbar>.small{padding-right:6px}
+#pathbar .modeButton.on,#pathbar button[data-do=peaking].on,#toolbar button[data-do=advance].on{background:#27394b;color:#a2d3ff}
+#pathbar button[data-do=peaking].on{color:#50ec9c}
+#pathbar button[data-do=undoBatch]{color:#97ccfc}
+#toolbar button[data-do=advance]{gap:3px}
+#toolbar button[data-do=advance] svg{width:13px}
+#modal:has(#pasteChooser){width:510px}
+#pasteChooser>.between{margin:10px 0}
+#pasteChooser .row button{color:var(--accent);font-size:12px}
+.editGroups{display:grid;grid-template-columns:1fr 1fr;gap:2px 12px;border-block:1px solid #494949;padding:9px 0}
+.editGroups label,.exForm label:not(.field){display:flex;align-items:center;gap:6px}
+.editGroups label{padding:6px 3px;cursor:pointer;border-radius:4px}
+.editGroups label:hover{background:#ffffff0b}
+.editGroups .dot{color:var(--accent);font-size:8px}
+#modal input[type=number]{background:#222;color:#eee;min-width:0;border:1px solid #535353;border-radius:4px;padding:4px 7px;text-align:right;width:90px}
+#offsetForm{margin:15px 0}#offsetForm input{margin-left:auto}
+#quickOffset{margin-top:14px}
+#quickOffset button{background:#242424;flex:1}
+#quickOffset button:hover{background:#484848}
+#modal:has(#delivery){width:835px}
+#delivery{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(303px,1fr);margin-top:16px;gap:24px;align-items:start}
+.exPreview{min-width:0;text-align:center;background:#222;border-radius:6px;overflow:hidden;color:#bfbfbf;padding-bottom:13px;align-self:stretch;display:flex;flex-direction:column}
+.frameWell{height:clamp(205px,41vh,420px);min-height:205px;display:flex;flex:1;align-items:center;justify-content:center;overflow:hidden;background:#171717}
+#exPaper{box-shadow:0 1px 11px #0008;flex:none}
+#exImage{width:100%;height:100%;display:block;object-fit:contain}
+#exDims{font-weight:600;font-size:14px;color:#efefef;margin:14px 0 3px}
+#exHint{margin-top:5px}
+.exPreview .ellipsis{padding:0 10px;font-size:12px}
+.exForm{font-size:12px;color:#e3e3e3;min-width:0}
+.exForm .field{margin:10px 0}
+.exForm .exGrid .field{margin-top:0}
+.exGrid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px}
+.exPreset{margin:5px 0 9px;gap:2px}
+.exPreset button{width:26px;padding:0}
+.exPreset button svg{width:16px}
+#frameColors .row{height:30px;margin-top:6px}
+#frameColors button{width:23px;height:23px;padding:0;min-width:0;border-radius:50%;border:1px solid #717171}
+#exWhite{background:#fff}#exBlack{background:black}
+#frameColors input{height:26px;width:42px;border-radius:3px;border:1px solid #555;background:#252525;cursor:pointer}
+#framePadding,#lossy{margin-top:3px}
+.exForm input[type=range]{margin:3px 0 9px}
+#jpegExtras .between{margin:8px 0 4px;min-height:28px}
+#exportNote{margin:9px 0 0}
+#modal #edgePx{width:100%;margin-bottom:8px}
+#delivery output{color:var(--accent)}
+#modal:has(#delivery) .bottom{margin-top:13px}
+@media(max-width:1100px){#pathbar .compactLabel{font-size:0;gap:0}#pathbar{padding-inline:5px;gap:2px}}
+@media(max-width:760px){#delivery{grid-template-columns:1fr}.exPreview{display:grid;grid-template-columns:45% minmax(0,1fr);padding:0;align-items:center}.frameWell{grid-row:1/4;min-height:130px;height:160px}#exHint{padding-bottom:10px}#modal:has(#delivery){width:440px}#pathbar>.small{display:none}}
+@media(max-width:460px){.editGroups{grid-template-columns:1fr}#pathbar button.modeButton{font-size:0;gap:0}}
+.pairBadge{position:absolute;bottom:5px;right:5px;display:inline-flex;gap:4px;align-items:center;border-radius:3px;background:#111c;color:#fff;font-size:11px;padding:2px 6px}
+#filmstrip .shot:has(.pairBadge) small{font-size:8px;max-width:50%;overflow:hidden}

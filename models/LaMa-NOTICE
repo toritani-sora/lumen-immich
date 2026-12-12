@@ -1,0 +1,23 @@
+Big LaMa image inpainting
+Copyright 2021 Samsung Research
+Licensed under the Apache License, Version 2.0, included in LaMa-LICENSE.
+
+Original model by Roman Suvorov et al.
+https://github.com/advimman/lama
+https://arxiv.org/abs/2109.07161
+
+ONNX export by Carve (Apache-2.0)
+https://huggingface.co/Carve/LaMa-ONNX/tree/c3c0c9e468934d62e79c329e35d82dd09ff8c444
+Upstream file: lama_fp32.onnx
+SHA-256: 1faef5301d78db7dda502fe59966957ec4b79dd64e16f03ed96913c7a4eb68d6
+
+Modified for Lumen's Rust runtime. The graph fixes the batch size
+to one and replaces rank-5 matrix products and 2-D Einsum operations with
+mathematically equivalent MatMul operations for ONNX Runtime DirectML.
+The learned weights are unchanged.
+Bundled file: lama-512.onnx
+SHA-256: ae936e9860112cfee23c4a81b4326b31283550037e588e9dcee52244f1acc762
+
+Upstream training data: Places Challenge, MIT CSAIL, Bolei Zhou et al.
+http://places2.csail.mit.edu/
+No training images are included.

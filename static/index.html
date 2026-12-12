@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<title>Lumen</title>
+<link rel="icon" type="image/svg+xml" href="/static/logo.svg">
+<link rel="stylesheet" href="/static/style.css">
+<link rel="stylesheet" href="/static/workflows.css">
+<link rel="stylesheet" href="/static/pairview.css">
+<link rel="stylesheet" href="/static/pairing.css">
+<link rel="stylesheet" href="/static/phone.css">
+<link rel="stylesheet" href="/static/grade-page.css">
+<link rel="stylesheet" href="/static/grade-nodes.css">
+<link rel="stylesheet" href="/static/grade-tools.css">
+<script defer src="/static/app.js"></script>
+<script defer src="/static/reset.js"></script>
+<script defer src="/static/panels.js"></script>
+<script defer src="/static/actions.js"></script>
+<script defer src="/static/workflows.js"></script>
+<script defer src="/static/delivery.js"></script>
+<script defer src="/static/pairing.js"></script>
+<script defer src="/static/phone.js"></script>
+<script defer src="/static/grade-nodes.js"></script>
+<script defer src="/static/grade-tools.js"></script>
+<script defer src="/static/grade-scopes.js"></script>
+<script defer src="/static/grade-page.js"></script>
+<script defer src="/static/interact.js"></script>
+<script defer src="/static/pairview.js"></script>
+<script defer src="/static/recovery.js"></script>
+</head>
+<body>
+<header id="header">
+  <div id="mBar" hidden></div>
+  <button data-do="library" class="brand" title="マイフォト（P）"><img src="/static/logo.svg" width="31" alt=""><b>Lumen</b></button>
+  <button data-do="library" data-i="panel-left" title="ライブラリ（P）"></button>
+  <button data-do="import" class="add" data-i="plus" title="写真を追加（Ctrl+O）">写真を追加</button>
+  <form id="search"><span data-i="search"></span><input id="query" aria-label="写真を検索" placeholder="すべての写真を検索" autocomplete="off"><button type="button" data-do="filters" data-i="list-filter" title="フィルター"></button></form>
+  <div class="tools">
+    <button data-do="undo" data-i="undo-2" title="元に戻す（Ctrl+Z）"></button>
+    <button data-do="redo" data-i="redo-2" title="やり直す（Ctrl+Y）"></button><i class="divider"></i>
+    <button data-do="help" class="help" data-i="circle-help" title="使い方とショートカット（?）"></button>
+    <button data-do="settings" data-i="settings" title="環境設定"></button>
+    <button id="saveWarning" data-do="saveProblem" class="danger" hidden>未保存</button>
+    <button id="phoneLink" data-do="mobileSettings" data-i="smartphone" title="Android 版と接続"></button>
+    <button id="cloud" data-do="connect" data-i="cloud" title="Immich に接続"></button>
+    <button data-do="export" class="primary" data-i="share" title="書き出し（Ctrl+Shift+E）">書き出し</button>
+  </div>
+</header>
+<div id="workspace">
+  <nav id="library" hidden></nav>
+  <main id="workspace-main">
+    <div id="pathbar"></div>
+    <div id="filters" hidden></div>
+    <div id="stage">
+      <div id="canvasBox"><img id="preview" draggable="false" alt=""><canvas id="overlay"></canvas></div>
+      <div id="collection" hidden></div>
+      <div id="empty" hidden></div>
+      <section id="photoIssue" aria-label="写真の読み込み" hidden>
+        <div role="status"><strong></strong><span></span><p></p></div>
+        <div class="issueActions"></div>
+      </section>
+      <div id="busy" hidden role="status"></div>
+      <div id="zoomlabel" hidden></div>
+    </div>
+    <div id="toolbar"></div>
+    <div id="filmstrip" aria-label="フィルムストリップ"></div>
+  </main>
+  <aside id="editor" aria-label="編集パネル"></aside>
+  <section id="rail" aria-label="ツール"></section>
+</div>
+<input type="file" multiple id="file" hidden accept="image/*,.arw,.cr2,.cr3,.nef,.dng,.rw2,.orf,.raf,.pef,.srw,.raw,.nrw,.3fr,.heic,.heif,.tiff,.tif,.jxl,.hif,.iiq,.rwl">
+<input type="file" id="recipe" accept=".json" hidden>
+<input type="file" id="gradeLut" accept=".cube" hidden>
+<dialog id="modal"></dialog>
+<div id="toast" role="status" hidden></div>
+<div id="drop" hidden>写真を追加</div>
+</body>
+</html>

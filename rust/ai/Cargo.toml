@@ -1,0 +1,17 @@
+[package]
+name = "lumen-ai"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+anyhow = "1"
+image = { version = "0.25", default-features = false }
+# Dynamic loading provides the DirectML and CoreML registration APIs. No
+# platform-specific SDK is linked into the application at build time.
+ort = { version = "=2.0.0-rc.12", default-features = false, features = ["load-dynamic", "api-23"] }
+serde_json = "1"
+sha2 = "0.10"
+rayon = "1"
+
+[dev-dependencies]
+image = { version = "0.25", default-features = false, features = ["jpeg"] }

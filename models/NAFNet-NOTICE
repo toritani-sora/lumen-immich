@@ -1,0 +1,12 @@
+LibreNAFNetl-restore-sidd weights
+---------------------------------
+
+This product contains weights derived from NAFNet
+(https://github.com/megvii-research/NAFNet).
+Copyright (c) 2022 megvii-model. NAFNet code is MIT licensed; its BasicSR-derived
+utilities are Apache-2.0 (Copyright 2018-2020 BasicSR Authors).
+
+These are the SIDD image-denoising weights (NAFNet-SIDD-width64). They are
+trained on the Smartphone Image Denoising Dataset (SIDD), which is distributed
+under the MIT License. LibreYOLO mirrors a converted checkpoint with unchanged
+learned parameters (state-dict metadata-wrap only).

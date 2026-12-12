@@ -1,0 +1,5 @@
+ZXing Core 3.5.4 (com.google.zxing:core)
+Copyright ZXing authors. Apache License, Version 2.0.
+Unmodified Java archive distributed at https://repo.maven.apache.org/maven2/com/google/zxing/core/3.5.4/core-3.5.4.jar
+Source and source-level copyright notices https://github.com/zxing/zxing/tree/zxing-3.5.4/core
+SHA256 71de5d89341b5fcf5dd89da7f44e84d825d0e084cdf3ec77c9abe26b0f0ceb13

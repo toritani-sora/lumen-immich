@@ -1,0 +1,79 @@
+/* Desktop server controls. All other dialogs retain their own layout. */
+#phoneLink.listening{color:var(--accent);position:relative}
+#phoneLink.listening::after{content:"";position:absolute;top:2px;right:2px;width:7px;height:7px;border-radius:50%;background:#78d8a5;box-shadow:0 0 0 2px var(--panel)}
+#modal:has(#phoneSetup){width:634px;padding:18px 24px 20px}
+#modal:has(#phoneSetup) #error:not(:empty){margin-top:12px}
+#phoneSetup{margin-top:13px;line-height:1.5;font-size:13px}
+#phoneSetup[aria-busy]{cursor:progress;opacity:.72}
+#phoneSetup .ph-heading,#phoneSetup .ph-notice,#phoneSetup li{display:flex;align-items:center;gap:12px}
+#phoneSetup .ph-heading{background:#252525;border-radius:7px;padding:14px}
+#phoneSetup .ph-heading .small{margin-top:5px}
+#phoneSetup button{font-size:12px}
+#phoneSetup .ph-heading button{flex-shrink:0}
+#phoneSetup .ph-serverIcon{color:var(--accent);padding:5px 3px 5px 0}
+#phoneSetup .ph-serverIcon svg{display:block;width:29px;height:29px;stroke-width:1.5}
+#phoneSetup .ph-state{font-size:11px;display:inline-flex;align-items:center;gap:5px;margin-left:5px;color:#c7c7c7}
+#phoneSetup .ph-state::before{content:"";width:7px;height:7px;background:currentColor;border-radius:50%}
+#phoneSetup .ph-state.active{color:#77dca9}
+#phoneSetup .ph-networkForm{display:grid;grid-template-columns:minmax(0,1fr) 94px auto;align-items:end;gap:12px;margin-top:20px}
+#phoneSetup .ph-networkForm label{display:flex;flex-direction:column;gap:5px;min-width:0;font-size:12px}
+#phoneSetup .ph-networkForm select,#modal #phoneSetup .ph-networkForm input{height:32px;width:100%;font-size:13px}
+#phoneSetup .ph-networkForm button svg{width:15px}
+#phoneSetup .ph-network>.note{margin:12px 0 16px}
+#phoneSetup .ph-notice{background:#ffffff08;border:1px solid #ffffff14;border-radius:6px;color:#dbdbdb;font-size:12px;line-height:1.7;align-items:flex-start;padding:11px 13px}
+#phoneSetup .ph-notice svg{margin-top:2px;color:#b5d8fa}
+#phoneSetup .ph-caution{color:#ffc687;font-size:12px}
+#phoneSetup .ph-endpoint{font-size:12px;color:#bcbcbc;margin:12px 0 17px;flex-wrap:wrap;row-gap:2px}
+#phoneSetup .ph-endpoint svg{width:14px;height:14px}
+#phoneSetup .ph-endpoint span:first-of-type{user-select:text;color:#e6e6e6}
+#phoneSetup .ph-endpoint b{color:var(--accent);font-size:11px;border:1px solid #45617d;background:#283748;border-radius:4px;padding:0 6px}
+#phoneSetup .ph-remote{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;background:#262c33;border:1px solid #3c4753;border-radius:6px;color:#d6e1f0;font-size:12px;line-height:1.65;margin:0 0 16px}
+#phoneSetup .ph-remote button{flex-shrink:0}
+#phoneSetup .ph-remote svg{width:14px;height:14px}
+#phoneSetup .ph-remote.ph-confirm{align-items:stretch;flex-direction:column;gap:7px}
+#phoneSetup .ph-remote.ph-confirm strong{font-size:13px}
+#phoneSetup .ph-remote.ph-confirm .row{justify-content:flex-end}
+#phoneSetup .ph-update{margin:0 0 15px}
+#phoneSetup .ph-update code{display:inline-block;color:#ddd;user-select:all}
+#phoneSetup .ph-endpoint details{margin-left:auto}
+#phoneSetup .ph-endpoint details[open]{width:100%}
+#phoneSetup .ph-endpoint summary{color:var(--accent);cursor:pointer;font-size:12px;font-weight:400}
+#phoneSetup .ph-endpoint details[open] .small{margin-top:6px}
+#phoneSetup .ph-endpoint code{display:block;user-select:all;overflow-wrap:anywhere}
+#phoneSetup .ph-pair{display:grid;grid-template-columns:224px minmax(0,1fr);gap:20px;align-items:center}
+#phoneSetup .ph-qr{display:block;width:100%;aspect-ratio:1;background:white;border-radius:6px;object-fit:contain;image-rendering:pixelated}
+#phoneSetup .ph-guide strong{font-size:14px}
+#phoneSetup .ph-ttl{color:var(--accent);font-size:12px}
+#phoneSetup .ph-ttl.short{color:#ffc687}
+#phoneSetup .ph-guide p{color:#ddd;line-height:1.65;margin:10px 0}
+#phoneSetup .ph-guide button{gap:5px}
+#phoneSetup .ph-guide .outline{padding:0 12px;background:#ffffff08}
+#phoneSetup .ph-guide button svg{width:15px;height:15px}
+#phoneSetup .ph-help{margin-top:8px;color:#b9b9b9;font-size:12px;line-height:1.6}
+#phoneSetup .ph-complete{margin:20px 0;gap:18px}
+#phoneSetup .ph-complete>div{min-width:0;overflow-wrap:anywhere}
+#phoneSetup .ph-complete p{margin-bottom:0}
+#phoneSetup .ph-complete strong svg{color:#77dca9;vertical-align:top}
+#phoneSetup .ph-complete button{flex-shrink:0}
+#phoneSetup .ph-devices{margin-top:19px;border-top:1px solid #494949;padding-top:13px}
+#phoneSetup .ph-devices h3{display:flex;align-items:center;gap:9px;font-size:13px}
+#phoneSetup .ph-devices h3 span{font-size:12px;font-weight:400;color:#c9c9c9}
+#phoneSetup .ph-devices p{margin-bottom:0}
+#phoneSetup ul{list-style:none;padding:0;margin:4px 0 0;max-height:155px;overflow:auto}
+#phoneSetup li{padding:9px 0;gap:9px}
+#phoneSetup li+li{border-top:1px solid #414141}
+#phoneSetup li button{padding:0 8px}
+#phoneSetup .ph-phone{border:1.5px solid #ccc;border-radius:3px;width:14px;height:23px;position:relative;flex:none;margin:0 4px 0 3px}
+#phoneSetup .ph-phone::after{content:"";position:absolute;bottom:2px;left:50%;transform:translateX(-50%);width:5px;border-top:1px solid #ccc}
+#phoneSetup .ph-foot{font-size:11px;margin:12px 0 0}
+@media(max-width:615px){
+ #modal:has(#phoneSetup){padding:14px}
+ #phoneSetup .ph-pair{display:flex;flex-direction:column}
+ #phoneSetup .ph-qr{width:min(220px,100%)}
+ #phoneSetup .ph-networkForm{grid-template-columns:minmax(0,1fr) 82px}
+ #phoneSetup .ph-networkForm button{grid-column:1/-1}
+ #phoneSetup .ph-remote{flex-wrap:wrap}
+ #phoneSetup li{flex-wrap:wrap}
+ #phoneSetup li .flex{min-width:110px}
+ #phoneSetup .ph-serverIcon{display:none}
+}
