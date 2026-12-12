@@ -135,7 +135,8 @@ async function openPairView(){
   const n=photos.indexOf(panes[1].item)+1;
   find('.pv-nav span').textContent=`${pair?'RAW + JPEG ':subset?'選択内 ':''}${n} / ${photos.length}${!subset&&S.next?'+':''}`;
   for(const id of ['prev','next'])find(`[data-pv="${id}"]`).disabled=photos.length<3;
-  find('[data-pv=more]').hidden=subset||!S.next;
+  // Remaining pages load automatically in the library, so the button stays hidden.
+  find('[data-pv=more]').hidden=true;
   find('[data-pv=more]').disabled=loadingMore;
   for(const b of win.querySelectorAll('.pv-zoom button')){
    const on=+b.dataset.pv===zoom;

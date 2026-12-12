@@ -164,32 +164,48 @@ function drawPhotos(full=true,appendFrom=null){
  strip.hidden=!!S.grid||!S.strip;collection.hidden=!S.grid;
  collection.className=S.grid===1?'tight':'';
  const old=parent.querySelectorAll('.shot');
- if(full&&(parent._list!==S.items||!!parent.querySelector('[data-do=more]')!==!!S.next||old.length!==a.length||a.some((p,i)=>p.id!==old[i].dataset.id))){
-  const more=S.next?btn('more','plus','さらに表示',false,'さらに表示'):'';
+ if(full&&(parent._list!==S.items||old.length!==a.length||a.some((p,i)=>p.id!==old[i].dataset.id))){
+  // Remaining pages load in the background, so there is no "show more" tile.
   // A sorted or stacked page can change earlier tiles. Only extend a stable prefix.
   if(appendFrom&&parent._list===appendFrom&&[...old].every((tile,i)=>tile.dataset.id===a[i]?.id)){
-   parent.querySelector('[data-do=more]')?.remove();
-   parent.insertAdjacentHTML('beforeend',a.slice(old.length).map(shot).join('')+more)
-  }else parent.innerHTML=a.map(shot).join('')+more;
+   parent.insertAdjacentHTML('beforeend',a.slice(old.length).map(shot).join(''))
+  }else parent.innerHTML=a.map(shot).join('');
   parent._list=S.items
  }else old.forEach((el,i)=>{if(a[i])el.className=shotClass(a[i])});
  if(!S.grid&&S.strip)parent.querySelector('.current')?.scrollIntoView({block:'nearest',inline:'nearest'});
- if(!a.length&&S.grid)empty('写真がありません',S.next?'次のページも確認できます。':'検索条件を変えるか、写真を追加してください。',S.next?'more':'import',S.next?'さらに表示':'写真を追加');
+ if(!a.length&&S.grid){
+  if(S.next)empty('写真を読み込んでいます','条件に合う写真を残りのページから探しています。');
+  else empty('写真がありません','検索条件を変えるか、写真を追加してください。','import','写真を追加');
+ }
  else $('#empty').hidden=true;
  drawControls()
 }
 function empty(title,detail,action,label){
- const el=$('#empty');el.innerHTML=ico('images')+`<h2>${esc(title)}</h2><p>${esc(detail)}</p>`+btn(action,null,label,false,label,'','primary');el.hidden=false;
+ const el=$('#empty');el.innerHTML=ico('images')+`<h2>${esc(title)}</h2><p>${esc(detail)}</p>`+(action?btn(action,null,label,false,label,'','primary'):'');el.hidden=false;
 }
-async function loadList(grid=false,append=false,wanted=null){
- if(!append&&(writeCount||pendingEdits.size))await syncBeforeNavigation();
+// After the first page appears, the remaining pages load in the background until
+// every photo is listed. A new list (source, album, filter or search) restarts it.
+let fillSeq=0;
+async function fillAll(){
+ const mine=++fillSeq;
+ try{
+  while(S.next&&mine===fillSeq){
+   const before=S.next;
+   await loadList(false,true,null,true);
+   // A page that was superseded by another request is simply requested again.
+   if(S.next===before)await new Promise(r=>setTimeout(r,300));
+  }
+ }catch(e){if(mine===fillSeq)toast('残りの写真を読み込めませんでした。'+e.message,5000)}
+}
+async function loadList(grid=false,append=false,wanted=null,quiet=false){
+ if(!append){fillSeq++;if(writeCount||pendingEdits.size)await syncBeforeNavigation()}
  const seq=++listSeq;
- busy('写真を読み込み中');
+ if(!quiet)busy('写真を読み込み中');
  const query=new URLSearchParams({source:S.source,page:append?S.next:1,album:S.album,query:S.query,raw:S.raw,favorite:S.favorite});
  try{
   const res=await api('photos?'+query);
   if(seq!==listSeq)return;
-  const appendFrom=append&&pocket&&S.grid&&!S.stack?S.items:null;
+  const appendFrom=append&&!S.stack?S.items:null;
   S.items=append?[...new Map([...S.items,...res.items].map(a=>[a.id,a])).values()]:res.items;
   S.next=res.next;S.total=res.total;drawLibrary();drawFilters();
   if(append){
@@ -204,11 +220,12 @@ async function loadList(grid=false,append=false,wanted=null){
    do{await loadList(false,true)}while(!S.items.some(p=>p.id===wanted)&&S.next&&S.source==='local')
   }
   S.selected.clear();
+  if(S.next)setTimeout(fillAll);
   const p=filtered().find(p=>p.id===wanted)||filtered()[0];
   if(!p){selectSeq++;S.photo=null;S.s={};S.undo=[];S.redo=[];setGrid(1);return}
   S.grid=grid?1:0;
   await choose(p.id,!grid)
- }finally{if(seq===listSeq&&!rendering)busy()}
+ }finally{if(!quiet&&seq===listSeq&&!rendering)busy()}
 }
 async function choose(uid,detail=true,keep=false){
  const seq=++selectSeq;

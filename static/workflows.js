@@ -90,7 +90,7 @@ async function rateAndMove(type,value,shift){
    await choose(next.id,!S.grid);
    if(S.grid)collection.querySelector('.current')?.scrollIntoView({block:'nearest'})
   }else if(removed)await refreshFilter();
-  else {drawPhotos();toast(S.next?'さらに表示して選別を続けられます。':'最後の写真です。')}
+  else {drawPhotos();toast(S.next?'残りの写真を読み込み中です。少し待ってから続けてください。':'最後の写真です。')}
  }finally{ratingInProgress=false}
 }
 
