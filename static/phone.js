@@ -218,6 +218,7 @@ function phoneConnection(){
  <div class="small">${online?(network?network+'　·　':'')+'Immich '+(online.connected?'接続済み':'未接続'):'PC 側の稼働状態と、Tailscale または LAN の接続を確認してください'}</div></div></div>
  <p>AI 処理　<strong>${esc(ai?.device||'確認できません')}</strong></p>
  <p class="note">現像と書き出しは PC で行います。AI は PC の GPU を優先し、利用できない場合は CPU で実行します。Immich の接続先は PC で設定できます。</p>`+
+ (typeof android?.useLocal==='function'?btn('useLocal','smartphone','このスマホだけで使う（PC なし）',false,'このスマホだけで使う（PC なし）','','item'):'')+
  (android?btn('nativeSettings','server','ペアリングと接続先',false,'ペアリングと接続先','','item'):'')+
  btn('phoneRefresh','refresh-cw','再接続',false,'ライブラリを再読み込み','','item')+
  btn('phoneHelp','circle-help','操作ガイド',false,'操作ガイド','','item'))
@@ -300,6 +301,7 @@ function phoneAction(id,v,el){
  switch(id){
  case 'phoneSettings':phoneConnection();break;
  case 'nativeSettings':android?.settings();break;
+ case 'useLocal':if(dialog.open)dialog.close();android?.useLocal?.();break;
  case 'phoneHelp':phoneHelp();break;
  case 'phoneRefresh':syncBeforeNavigation().then(()=>location.reload()).catch(failed);break;
  case 'phoneHome':if(!S.server){phoneConnection();break}switchSource(S.server.connected?'cloud':S.server.local?'local':'sample').catch(failed);break;

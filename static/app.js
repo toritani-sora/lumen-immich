@@ -311,13 +311,17 @@ function syncUndo(){
 function commit(name,old=editsAtDown,redraw=false){
  if(!S.photo)return;
  const next=JSON.stringify(S.s);
- if(next===lastSaved)return;
+ // A drag can end where it started: the screen still shows a live frame.
+ if(next===lastSaved){if(liveOnScreen)refresh();return}
  beforeImage?.close?.();beforeImage=null;S.compare=0;
  S.undo.push({s:old||JSON.parse(lastSaved),name});
  if(S.undo.length>80)S.undo.shift();
  S.redo=[];lastSaved=next;
- save();syncUndo();if(redraw)drawPanel();schedule(0)
+ save();syncUndo();if(redraw)drawPanel();refresh()
 }
+// After an edit: a fast frame from the editing session, then the exact render.
+// AI denoising has no fast frame.
+function refresh(){schedule(0,false,S.s.ai>0?false:'sharp')}
 function patch(values,name,redraw=true){
  const was=copy(S.s);
  Object.assign(S.s,values);
@@ -328,7 +332,7 @@ function undo(redo=false){
  if(!from.length||S.grid)return;
  beforeImage?.close?.();beforeImage=null;S.compare=0;
  const rec=from.pop();to.push({s:S.s,name:rec.name});S.s=rec.s;S.mask=0;S.inspect=false;
- lastSaved=JSON.stringify(S.s);syncUndo();save();drawPanel();schedule(0);toast((redo?'やり直し　':'元に戻す　')+rec.name,1000)
+ lastSaved=JSON.stringify(S.s);syncUndo();save();drawPanel();refresh();toast((redo?'やり直し　':'元に戻す　')+rec.name,1000)
 }
 function actualEdits(){
  const s=copy(S.s);
@@ -411,46 +415,67 @@ async function loadPreview(p,plain=false){
  preview.removeAttribute('src');box.hidden=true;previewStatus();
  if(S.cull)showPhotoIssue(p,Error('接続を確認して再試行するか、別の写真を選んでください。'))
 }
-function schedule(delay=100,force=false){
+// While a slider or curve is dragged, Lumen develops the real image continuously:
+// one develop is in flight at a time and, when it ends, the newest values follow
+// at once. Every frame comes from the same engine as the final render, at a
+// smaller size while the photo is fitted to the window. Releasing the control
+// shows a full-size frame from the same session at once, then the 16-bit render
+// that exports use.
+let shownSeq=0,queuedPaint=null,liveOnScreen=false;
+function schedule(delay=100,force=false,live=false){
  if(S.cull||rawLocked()&&!force)return;
  const seq=++renderSeq;
  clearTimeout(renderTimer);
- renderTimer=setTimeout(()=>paint(seq).catch(failed),delay)
+ if(live&&!delay){paint(seq,live).catch(failed);return}
+ renderTimer=setTimeout(()=>paint(seq,live).catch(failed),delay)
 }
-async function paint(seq){
+function liveEdge(full){
+ if(!full)return 0;
+ return Math.min(full,Math.max(720,Math.round(Math.max(stage.clientWidth,stage.clientHeight)*Math.min(devicePixelRatio,2)*.55)))
+}
+async function paint(seq,live=false){
  if(seq!==renderSeq||S.grid||!S.photo||S.cull)return;
- if(rendering){renderTimer=setTimeout(()=>paint(seq).catch(failed),55);return}
+ if(rendering){queuedPaint={seq,live};return}
  rendering=true;
  const p=S.photo,settings=actualEdits(),tool=rawLocked()?photoIssue.tool:S.tool;
- const valid=()=>seq===renderSeq&&p===S.photo&&!S.grid&&!S.cull;
- const edge=pocket?phoneEdge():S.zoom>=1?0:Math.min(3600,Math.max(1500,Math.round(stage.clientWidth*devicePixelRatio*1.25)));
+ // A live frame is still newer than the image on screen when the slider has moved on.
+ const valid=()=>(live?seq>shownSeq:seq===renderSeq)&&p===S.photo&&!S.grid&&!S.cull;
+ const full=pocket?phoneEdge():S.zoom>=1?0:Math.min(3600,Math.max(1500,Math.round(stage.clientWidth*devicePixelRatio*1.25)));
+ const edge=live===true&&(pocket||S.zoom<1)?liveEdge(full):full;
  const inspect=tool==='mask'&&S.inspect?S.mask:-1;
  const gradeView=tool==='gradePage'&&GradePage.previewSettings(settings);
  let pendingUrl='';
  const img=new Image();
- busy(settings.ai?'AI ノイズ除去中':p.source==='cloud'?'オリジナルを現像中':'現像中',450);
+ if(!live)busy(settings.ai?'AI ノイズ除去中':p.source==='cloud'?'オリジナルを現像中':'現像中',450);
  try{
   const nodeThumbs=tool==='gradePage'&&!!settings.gradeGraph?.nodes?.length;
-  let blob=await api('render/'+p.id,{edits:settings,edge,inspect,nodeThumbs,thumbnail:tool!=='crop'&&!gradeView},true);
+  let blob=await api('render/'+p.id,{edits:settings,edge,inspect,nodeThumbs,thumbnail:!live&&tool!=='crop'&&!gradeView,
+   live:!!live,liveEdge:live?0:(pocket||S.zoom<1?liveEdge(full):0)},true);
   if(!valid())return;
   if(nodeThumbs)blob=await GradePage.unpack(blob,settings.gradeGraph.nodes,valid);
   if(!valid())return;
   pendingUrl=URL.createObjectURL(blob);
   img.src=pendingUrl;await img.decode();
   if(!valid())return;
-  previewSeq++;
+  previewSeq++;shownSeq=seq;
   if(currentUrl)URL.revokeObjectURL(currentUrl);
   currentUrl=pendingUrl;pendingUrl='';preview.src=currentUrl;preview.style.filter='';
   await preview.decode();
-  if(!valid())return
+  if(!valid()&&!live)return
  }catch(e){
-  if(valid()){preview.style.filter='';showPhotoIssue(p,e)}
+  if(seq===renderSeq&&p===S.photo&&!S.grid&&!S.cull){preview.style.filter='';showPhotoIssue(p,e)}
   return
- }finally{if(pendingUrl)URL.revokeObjectURL(pendingUrl);rendering=false;busy()}
+ }finally{
+  if(pendingUrl)URL.revokeObjectURL(pendingUrl);rendering=false;if(!live)busy();
+  const next=queuedPaint;queuedPaint=null;
+  if(next&&next.seq===renderSeq)setTimeout(()=>paint(next.seq,next.live).catch(failed));
+  else if(live==='sharp'&&seq===renderSeq)setTimeout(()=>schedule(0))
+ }
  const locked=rawLocked();
- clearPhotoIssue();renderedAt=seq;box.hidden=false;
+ clearPhotoIssue();renderedAt=live?-1:seq;liveOnScreen=!!live;box.hidden=false;
  if(locked){drawRail();drawPanel();drawControls()}
  fit();drawHistogram();drawOverlay();if(pocket)phoneStatus();
+ if(live)return;
  // Metadata and development both need the original. Start metadata only after
  // a successful render so an unavailable file triggers just one download.
  if(p.raw&&!p.wb)inspectRaw(p);

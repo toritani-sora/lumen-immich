@@ -153,7 +153,7 @@ window.GradePage=(()=>{
     else mark?.remove()
    }
   }
-  else schedule(55)
+  else schedule(0,false,true)
  }
  function previewSettings(settings){
   if(!active()||!matte&&!bypass)return false;

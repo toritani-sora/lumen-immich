@@ -10,11 +10,12 @@ use serde_json::{Value, json};
 use std::{
     collections::{HashSet, VecDeque},
     env, fs,
-    io::{Read, Seek},
+    io::{BufRead, BufReader, Read, Seek, Write},
     path::{Path, PathBuf, absolute},
-    process::{Command, Stdio},
-    sync::{Condvar, Mutex},
-    time::{Duration, SystemTime},
+    process::{Child, ChildStdin, Command, Stdio},
+    sync::{Condvar, Mutex, mpsc},
+    thread,
+    time::{Duration, Instant, SystemTime},
 };
 use tempfile::{Builder, tempdir, tempfile};
 use wait_timeout::ChildExt;
@@ -267,6 +268,250 @@ pub fn render(path: &Path, settings: &Value, edge: u32) -> Result<Rgb16Image> {
     process(path, edits, edge, work.path())
 }
 
+/// One LightCraft process that stays open while a photo is being edited.
+///
+/// A one-shot `render` reads and demosaics the original every time. This
+/// session imports the photo once and keeps LightCraft's decoded source in
+/// memory, so a slider change only develops again. Each frame resets the photo
+/// to its import defaults, merges the same translated settings and exports the
+/// same 16-bit TIFF as `render`, so the pixels match the one-shot path.
+struct Live {
+    child: Child,
+    input: ChildStdin,
+    lines: mpsc::Receiver<String>,
+    path: PathBuf,
+    stamp: (SystemTime, u64),
+    next: u64,
+    frames: u32,
+}
+static LIVE: Mutex<Option<Live>> = Mutex::new(None);
+// The undo history of a session grows with every frame; start a new one now and then.
+const LIVE_FRAMES: u32 = 400;
+
+impl Drop for Live {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn stamp(path: &Path) -> Result<(SystemTime, u64)> {
+    let m = fs::metadata(path)?;
+    Ok((m.modified()?, m.len()))
+}
+
+impl Live {
+    fn start(path: &Path) -> Result<Self> {
+        let mut cmd = command("mcp")?;
+        cmd.arg("--compact").stdin(Stdio::piped()).stdout(Stdio::piped());
+        let mut child = cmd.spawn().context("LightCraft CLI を起動できません。")?;
+        let (Some(input), Some(output)) = (child.stdin.take(), child.stdout.take()) else {
+            let _ = child.kill();
+            bail!("LightCraft CLI を起動できません。");
+        };
+        let (tx, lines) = mpsc::channel();
+        thread::spawn(move || {
+            for line in BufReader::new(output).lines() {
+                let Ok(line) = line else { break };
+                if tx.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+        let mut live = Live {
+            child,
+            input,
+            lines,
+            path: path.to_path_buf(),
+            stamp: stamp(path)?,
+            next: 0,
+            frames: 0,
+        };
+        live.request(
+            "initialize",
+            json!({"protocolVersion":"2025-06-18","capabilities":{},
+                   "clientInfo":{"name":"Lumen","version":env!("CARGO_PKG_VERSION")}}),
+            Duration::from_secs(60),
+        )?;
+        writeln!(live.input, "{}", json!({"jsonrpc":"2.0","method":"notifications/initialized"}))?;
+        let reply = live.batch(json!([{"id":"library.import","params":{"paths":[absolute(path)?]}}]))?;
+        let id = reply["results"][0]["result"]["imported"][0]
+            .as_u64()
+            .context("LightCraft でこの画像を開けません。形式やファイルの状態を確認してください。")?;
+        live.batch(json!([{"id":"library.select","params":{"ids":[id],"active":id}}]))?;
+        Ok(live)
+    }
+
+    fn request(&mut self, method: &str, params: Value, limit: Duration) -> Result<Value> {
+        self.next += 1;
+        let id = self.next;
+        writeln!(
+            self.input,
+            "{}",
+            json!({"jsonrpc":"2.0","id":id,"method":method,"params":params})
+        )?;
+        self.input.flush()?;
+        let deadline = Instant::now() + limit;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            let line = self
+                .lines
+                .recv_timeout(left)
+                .map_err(|_| anyhow::anyhow!("現像処理がタイムアウトしました。"))?;
+            let Ok(mut reply) = serde_json::from_str::<Value>(&line) else {
+                continue;
+            };
+            if reply["id"] != id {
+                continue;
+            }
+            ensure!(reply.get("error").is_none(), "現像エンジンが処理を完了できませんでした。");
+            return Ok(reply["result"].take());
+        }
+    }
+
+    fn batch(&mut self, steps: Value) -> Result<Value> {
+        let reply = self.request(
+            "tools/call",
+            json!({"name":"command_batch","arguments":{"steps":steps}}),
+            Duration::from_secs(300),
+        )?;
+        let text = reply["content"][0]["text"].as_str().unwrap_or_default();
+        let result: Value = serde_json::from_str(text).unwrap_or(Value::Null);
+        ensure!(
+            reply["isError"] != true && result["failed"] == 0,
+            "LightCraft でこの画像を開けません。形式やファイルの状態を確認してください。"
+        );
+        Ok(result)
+    }
+
+    /// The photo developed with `edits` (LightCraft settings), fitted in
+    /// `size` pixels. LightCraft renders it from the decoded source it keeps,
+    /// as its own editor does, and returns an 8-bit sRGB PNG.
+    fn preview(&mut self, edits: &Value, size: u32) -> Result<Rgb16Image> {
+        self.frames += 1;
+        let settings = if edits.as_object().is_some_and(|o| !o.is_empty()) {
+            edits.clone()
+        } else {
+            json!({})
+        };
+        self.batch(json!([
+            {"id":"develop.reset"},
+            {"id":"develop.merge","params":{"settings":settings}}
+        ]))?;
+        let size = if size == 0 { 16384 } else { size.clamp(16, 16384) };
+        let reply = self.request(
+            "tools/call",
+            json!({"name":"render_preview","arguments":{"max_side":size,"format":"png"}}),
+            Duration::from_secs(300),
+        )?;
+        let data = reply["content"]
+            .as_array()
+            .and_then(|c| c.iter().find(|v| v["type"] == "image"))
+            .and_then(|v| v["data"].as_str())
+            .filter(|_| reply["isError"] != true)
+            .context("現像エンジンが処理を完了できませんでした。")?;
+        let png = base64(data).context("現像エンジンの応答を読み取れません。")?;
+        let image = image::load_from_memory_with_format(&png, image::ImageFormat::Png)
+            .context("現像結果を読み取れません。")?
+            .into_rgb8();
+        let (w, h) = image.dimensions();
+        let wide = image.into_raw().into_iter().map(|v| u16::from(v) * 257).collect();
+        Rgb16Image::from_raw(w, h, wide).context("現像結果を読み取れません。")
+    }
+}
+
+fn base64(text: &str) -> Option<Vec<u8>> {
+    let value = |c: u8| match c {
+        b'A'..=b'Z' => Some(c - b'A'),
+        b'a'..=b'z' => Some(c - b'a' + 26),
+        b'0'..=b'9' => Some(c - b'0' + 52),
+        b'+' => Some(62),
+        b'/' => Some(63),
+        _ => None,
+    };
+    let bytes = text.trim_end_matches('=').as_bytes();
+    let mut out = Vec::with_capacity(bytes.len() * 3 / 4);
+    let (mut acc, mut bits) = (0u32, 0);
+    for &c in bytes {
+        acc = (acc << 6) | u32::from(value(c)?);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((acc >> bits) as u8);
+        }
+    }
+    Some(out)
+}
+
+fn develop_live(path: &Path, edits: &Value, size: u32) -> Result<Rgb16Image> {
+    let mut live = LIVE.lock().unwrap_or_else(|p| p.into_inner());
+    let now = stamp(path)?;
+    let reuse = live.as_mut().is_some_and(|l| {
+        l.path == path
+            && l.stamp == now
+            && l.frames < LIVE_FRAMES
+            && matches!(l.child.try_wait(), Ok(None))
+    });
+    if !reuse {
+        *live = None;
+        *live = Some(Live::start(path)?);
+    }
+    let Some(session) = live.as_mut() else {
+        bail!("LightCraft CLI を起動できません。")
+    };
+    let image = session.preview(edits, size);
+    if image.is_err() {
+        *live = None;
+    }
+    image
+}
+
+fn live_edits(path: &Path, settings: &Value) -> Result<(PathBuf, Value)> {
+    ensure!(path.is_file(), "元の画像が見つかりません。");
+    let info = if raw(path) {
+        Some(metadata(path)?)
+    } else {
+        None
+    };
+    Ok((absolute(path)?, translate(settings, info.as_ref().map(|v| &v["wb"]))?))
+}
+
+/// A preview frame while a control is being dragged. The first frame of a
+/// photo reads the original; later ones reuse the decoded source. Falls back to
+/// the one-shot render if the session cannot be used.
+pub fn render_live(path: &Path, settings: &Value, size: u32) -> Result<Rgb16Image> {
+    let (path, edits) = live_edits(path, settings)?;
+    match develop_live(&path, &edits, size) {
+        Ok(image) => Ok(image),
+        Err(_) => {
+            let work = tempdir()?;
+            process(&path, edits, size, work.path())
+        }
+    }
+}
+
+/// Open the editing session for `path` in the background, so the first drag of
+/// a slider does not wait for the original to be read.
+pub fn warm_live(path: &Path, settings: &Value, size: u32) {
+    let Ok((path, edits)) = live_edits(path, settings) else {
+        return;
+    };
+    if LIVE
+        .try_lock()
+        .is_ok_and(|l| l.as_ref().is_some_and(|l| l.path == path))
+    {
+        return;
+    }
+    thread::spawn(move || {
+        let _ = develop_live(&path, &edits, size);
+    });
+}
+
+/// Close the editing session, e.g. before the app quits.
+pub fn close_live() {
+    *LIVE.lock().unwrap_or_else(|p| p.into_inner()) = None;
+}
+
 /// Continue a 16-bit RGB pipeline, e.g. after AI denoising.
 pub fn develop(rgb: &Rgb16Image, settings: &Value) -> Result<Rgb16Image> {
     ensure!(!rgb.is_empty(), "有効な画像が必要です。");
@@ -391,5 +636,19 @@ mod signature_tests {
             fs::write(&p, b"\xff\xd8").unwrap();
             assert!(raw(&p));
         }
+    }
+}
+
+#[cfg(test)]
+mod live_tests {
+    use super::base64;
+
+    #[test]
+    fn decodes_standard_base64() {
+        assert_eq!(base64("TWFu").unwrap(), b"Man");
+        assert_eq!(base64("TWE=").unwrap(), b"Ma");
+        assert_eq!(base64("TQ==").unwrap(), b"M");
+        assert_eq!(base64("").unwrap(), b"");
+        assert!(base64("T$Q=").is_none());
     }
 }

@@ -12,17 +12,9 @@ function setControl(c,value,instant=false){
  if(S.tool==='mask'&&['temp','saturation','contrast','exposure','glow','amount'].includes(c.key)){
   S.inspect=false;$('[data-do=inspect]')?.classList.remove('on')
  }
- if(!instant&&S.tool==='edit'){
-  const prev=JSON.parse(lastSaved||'{}'),d=v-(prev[c.key]??c.def);
-  const factor=Math.max(.1,1+d*.007);
-  preview.style.filter={
-   exposure:`brightness(${2**(d/2.2)})`,contrast:`contrast(${factor})`,saturation:`saturate(${Math.max(0,1+d*.01)})`,
-   vibrance:`saturate(${factor})`,shadows:`brightness(${1+d*.002})`,highlights:`brightness(${1+d*.002})`
-  }[c.key]||''
- }
  if(c.key.startsWith('grade'))drawWheel();
- const quick=['glow','radius','focus','blur','ai','angle'].includes(c.key)||S.tool==='mask';
- drawOverlay();if(!instant)schedule(quick?45:155)
+ // AI denoising is applied when the slider is released, never per frame.
+ drawOverlay();if(!instant&&c.key!=='ai')schedule(0,false,true)
 }
 editor.addEventListener('input',e=>{
  const el=e.target;
@@ -142,7 +134,7 @@ editor.onpointerdown=e=>{
    const gap=left&&right?Math.min(.005,(right[0]-left[0])/3):0;
    const nx=left&&right?clamp(px+u,left[0]+gap,right[0]-gap):px;
    pts[i]=[nx,clamp(py-v,0,1)];S.s[key]=pts;
-   drawCurve();schedule(40)
+   drawCurve();schedule(0,false,true)
   };
   if(adding)move(e);
   drag(el,e,move,()=>commit('トーンカーブ',prev))

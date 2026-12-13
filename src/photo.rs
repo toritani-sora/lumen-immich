@@ -179,16 +179,9 @@ fn originals(
         .for_each(|(x, y)| *x = (*x as f32 + (*y as f32 - *x as f32) * t).round() as u16);
     Ok(a)
 }
-fn render(
-    app: &Studio,
-    cache: &mut RenderCache,
-    p: &V,
-    s: &V,
-    edge: u32,
-    inspect: i32,
-    node_thumbs: bool,
-) -> Result<(Graded, Option<RgbImage>)> {
-    let path = app.original(p)?;
+/// The settings LightCraft develops. Lumen applies geometry, curves, colour
+/// grading, masks and effects itself afterwards.
+fn lightcraft_settings(s: &V) -> Result<V> {
     let mut lc = s.clone();
     let obj = lc.as_object_mut().context("編集設定の形式が無効です。")?;
     for name in [
@@ -213,7 +206,23 @@ fn render(
     ] {
         obj.remove(name);
     }
-    let key = format!("{}/{edge}/{lc}", text(p, "file"));
+    Ok(lc)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render(
+    app: &Studio,
+    cache: &mut RenderCache,
+    p: &V,
+    s: &V,
+    edge: u32,
+    inspect: i32,
+    node_thumbs: bool,
+    live: bool,
+) -> Result<(Graded, Option<RgbImage>)> {
+    let path = app.original(p)?;
+    let mut lc = lightcraft_settings(s)?;
+    let key = format!("{}/{edge}/{live}/{lc}", text(p, "file"));
     let img = if let Some((_, last)) = cache.developed.as_ref().filter(|(k, _)| *k == key) {
         last.clone()
     } else {
@@ -233,7 +242,11 @@ fn render(
             {
                 cache.ai = None;
             }
-            engine::render(&path, &lc, edge)?
+            if live {
+                engine::render_live(&path, &lc, edge)?
+            } else {
+                engine::render(&path, &lc, edge)?
+            }
         };
         if edge != 0 && frame.as_raw().len() <= 32_000_000 {
             cache.developed = Some((key, frame.clone()));
@@ -319,6 +332,7 @@ impl Studio {
         let s = data.get("edits").cloned().unwrap_or_else(|| json!({}));
         let inspect = data["inspect"].as_i64().unwrap_or(-1) as i32;
         let edge = data["edge"].as_u64().unwrap_or(1600).min(4800) as u32;
+        let live = data["live"] == true;
         let (img, sheet) = render(
             self,
             &mut self.render.lock(),
@@ -327,7 +341,16 @@ impl Studio {
             edge,
             inspect,
             data["nodeThumbs"] == true,
+            live,
         )?;
+        // Open the editing session in the background once the photo is shown,
+        // so the first drag of a slider develops at once.
+        let warm = data["liveEdge"].as_u64().unwrap_or(0).min(4800) as u32;
+        if !live && warm > 0 && s["ai"].as_f64().unwrap_or_default() <= 0. {
+            if let (Ok(path), Ok(lc)) = (self.original(&p), lightcraft_settings(&s)) {
+                engine::warm_live(&path, &lc, warm);
+            }
+        }
         let rgb = engine::dither8(&img);
         drop(img);
         if inspect < 0
@@ -398,7 +421,7 @@ impl Studio {
         } else {
             edits
         };
-        let (image, _) = render(self, cache, p, edits, 0, -1, false)?;
+        let (image, _) = render(self, cache, p, edits, 0, -1, false, false)?;
         let frame = options.compose(image)?;
         // "tif32" is a TIFF file; only the sample format differs.
         let ext = if fmt == "tif32" { "tif" } else { fmt };
@@ -501,6 +524,7 @@ impl Studio {
         let mut r = clear.then(|| self.render.lock());
         let _dl = clear.then(|| self.downloads.lock());
         if let Some(cache) = r.as_mut() {
+            engine::close_live();
             **cache = RenderCache::default();
         }
         for f in fs::read_dir(&self.cache)? {

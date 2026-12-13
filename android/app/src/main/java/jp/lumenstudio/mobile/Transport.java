@@ -230,6 +230,8 @@ final class Transport extends WebViewClient {
         @JavascriptInterface public void loadRecipe(){submit(()->app.pick(true));}
         @JavascriptInterface public void settings(){submit(app::settings);}
         @JavascriptInterface public void exit(){submit(()->app.moveTaskToBack(true));}
+        /** Switch to developing on this phone with the bundled engine (no PC). */
+        @JavascriptInterface public void useLocal(){submit(()->app.startLocal(""));}
         /** "local" when this phone develops by itself, "pc" when paired with a PC. */
         @JavascriptInterface public String mode(){Server s=server;return s!=null&&s.local?"local":"pc";}
     }

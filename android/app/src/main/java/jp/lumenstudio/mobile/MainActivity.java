@@ -68,7 +68,7 @@ public final class MainActivity extends Activity {
     private boolean localMode(){return "local".equals(modePrefs().getString("mode",""));}
     private void setLocalMode(boolean on){modePrefs().edit().putString("mode",on?"local":"pc").apply();}
     /** Develop on this phone with the bundled engine. Immich is reached directly. */
-    private void startLocal(String note){
+    void startLocal(String note){
         if(busy)return;
         busy=true;
         disposeEditor();
