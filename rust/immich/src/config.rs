@@ -260,7 +260,57 @@ mod keychain {
 #[cfg(target_os = "macos")]
 use keychain::protect;
 
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(target_os = "android")]
+mod android_key {
+    //! The Android app keeps a random AES-256 key wrapped by Android Keystore and
+    //! passes it to this process at start. Settings never leave the app's storage.
+    use super::*;
+    use base64::Engine;
+    use ring::{
+        aead::{Aad, LessSafeKey, Nonce, UnboundKey, AES_256_GCM},
+        rand::{SecureRandom, SystemRandom},
+    };
+    const MAGIC: &[u8] = b"LumenDroid1";
+
+    fn key() -> Result<LessSafeKey> {
+        let bad = || error(500, "この端末の暗号化キーを読み込めません。アプリを起動し直してください。");
+        let raw = Zeroizing::new(
+            base64::engine::general_purpose::STANDARD
+                .decode(std::env::var("LUMEN_STORAGE_KEY").map_err(|_| bad())?)
+                .map_err(|_| bad())?,
+        );
+        let unbound = UnboundKey::new(&AES_256_GCM, &raw).map_err(|_| bad())?;
+        Ok(LessSafeKey::new(unbound))
+    }
+    pub(super) fn protect(data: &[u8], decrypt: bool) -> Result<Zeroizing<Vec<u8>>> {
+        let key = key()?;
+        let bad = || error(500, CONFIG_ERROR);
+        let mut nonce = [0u8; 12];
+        if decrypt {
+            let bytes = data.strip_prefix(MAGIC).ok_or_else(bad)?;
+            let (iv, body) = bytes.split_at_checked(12).ok_or_else(bad)?;
+            nonce.copy_from_slice(iv);
+            let mut plain = Zeroizing::new(body.to_vec());
+            let len = key
+                .open_in_place(Nonce::assume_unique_for_key(nonce), Aad::from(MAGIC), &mut plain)
+                .map_err(|_| bad())?
+                .len();
+            plain.truncate(len);
+            Ok(plain)
+        } else {
+            SystemRandom::new().fill(&mut nonce).map_err(|_| bad())?;
+            let mut body = Zeroizing::new(data.to_vec());
+            let tag = key
+                .seal_in_place_separate_tag(Nonce::assume_unique_for_key(nonce), Aad::from(MAGIC), &mut body)
+                .map_err(|_| bad())?;
+            Ok(Zeroizing::new([MAGIC, &nonce, &body, tag.as_ref()].concat()))
+        }
+    }
+}
+#[cfg(target_os = "android")]
+use android_key::protect;
+
+#[cfg(not(any(windows, target_os = "macos", target_os = "android")))]
 fn protect(_: &[u8], _: bool) -> Result<Zeroizing<Vec<u8>>> {
     Err(error(
         500,

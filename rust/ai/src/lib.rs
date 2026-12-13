@@ -53,6 +53,16 @@ pub fn setup(root: &Path) {
         let library = root
             .join("native")
             .join(format!("{DLL_PREFIX}onnxruntime{DLL_SUFFIX}"));
+        // Android builds ship without ONNX Runtime and leave AI to a paired PC.
+        // Loading a missing library would block, so report it as unavailable.
+        if !library.is_file() {
+            return Err(if cfg!(target_os = "android") {
+                "この端末には AI の実行環境がありません。PC と接続すると使えます。"
+            } else {
+                "AI の実行環境（ONNX Runtime）が見つかりません。Lumen を再インストールしてください。"
+            }
+            .into());
+        }
         let options = ort::init_from(&library).map_err(|e| e.to_string())?;
         options.with_name("Lumen").with_telemetry(false).commit();
         Ok(Runtime {

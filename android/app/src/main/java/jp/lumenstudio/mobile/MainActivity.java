@@ -29,7 +29,8 @@ public final class MainActivity extends Activity {
     private FrameLayout root;
     private WebView web;
     Transport transport;
-    private Server server;
+    // server is the active target: the in-app engine or the paired PC.
+    private Server server, paired;
     private Transport.Reply pending;
     private String recoveryId;
     private boolean busy;
@@ -54,12 +55,50 @@ public final class MainActivity extends Activity {
         File[] previous=cache().listFiles();
         if(previous!=null)for(File f:previous)if(f.getName().startsWith("reply-"))f.delete();
         String warning="";
-        try{server=Server.restore(this);}
+        try{paired=Server.restore(this);}
         catch(Exception e){warning="接続情報を読み込めません。PC で新しい招待を作成してください。";}
+        server=paired;
         if(!handle(getIntent())){
-            if(server!=null)openEditor();
+            if(localMode())startLocal(warning);
+            else if(server!=null)openEditor();
             else pairScreen("",warning);
         }
+    }
+    private SharedPreferences modePrefs(){return getSharedPreferences("lumen-mode",MODE_PRIVATE);}
+    private boolean localMode(){return "local".equals(modePrefs().getString("mode",""));}
+    private void setLocalMode(boolean on){modePrefs().edit().putString("mode",on?"local":"pc").apply();}
+    /** Develop on this phone with the bundled engine. Immich is reached directly. */
+    private void startLocal(String note){
+        if(busy)return;
+        busy=true;
+        disposeEditor();
+        pairScreen("",note.isEmpty()?"このスマホの現像エンジンを起動しています…":note);
+        io.execute(()->{
+            try{
+                Server engine=LocalEngine.start(this);
+                runOnUiThread(()->{
+                    busy=false;
+                    if(isDestroyed())return;
+                    setLocalMode(true);
+                    server=engine;
+                    disposeEditor();openEditor();
+                });
+            }catch(Exception e){
+                runOnUiThread(()->{
+                    busy=false;
+                    if(isDestroyed())return;
+                    server=paired;
+                    pairScreen("",Server.message(e));
+                });
+            }
+        });
+    }
+    private void usePc(){
+        if(paired==null){pairScreen("","PC 版 Lumen の「Android と接続」に表示された QR コードを読み取ってください。");return;}
+        setLocalMode(false);
+        LocalEngine.stop();
+        server=paired;
+        disposeEditor();openEditor();
     }
     @Override protected void onNewIntent(Intent intent){
         super.onNewIntent(intent);
@@ -85,6 +124,7 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onDestroy(){
         disposeEditor();
+        if(isFinishing())LocalEngine.stop();
         if(pending!=null)pending.remove();
         io.shutdownNow();super.onDestroy();
     }
@@ -176,6 +216,11 @@ public final class MainActivity extends Activity {
         button("接続",false,12,()->confirmPair(invite.getText().toString()));
         status=text(note,13,BLUE,false,10);
         if(server!=null)button("現在の接続に戻る",false,8,this::openEditor);
+        text("PC なしで使う",20,LIGHT,true,30);
+        text("このスマホから Immich に直接接続し、RAW 現像と書き出しをスマホで行います。AI ノイズ除去、AI マスク、AI 削除は PC と接続したときに使えます。",14,GREY,false,8);
+        button(server!=null&&server.local?"このスマホで続ける":"このスマホだけで使う",server==null||!server.local,14,()->{
+            if(server!=null&&server.local)openEditor();else startLocal("");
+        });
         text("接続設定はこの端末に保存されます。",12,GREY,false,17);
     }
     private void confirmPair(String input){
@@ -199,8 +244,12 @@ public final class MainActivity extends Activity {
                 runOnUiThread(()->{
                     if(isDestroyed())return;
                     busy=false;
+                    boolean wasLocal=server!=null&&server.local;
+                    paired=accepted;
                     server=accepted;
-                    if(link==null&&transport!=null){transport.reconnect(accepted);return;}
+                    setLocalMode(false);
+                    if(wasLocal)LocalEngine.stop();
+                    if(link==null&&transport!=null&&!wasLocal){transport.reconnect(accepted);return;}
                     disposeEditor();openEditor();
                 });
             }catch(Exception e){
@@ -214,23 +263,38 @@ public final class MainActivity extends Activity {
     }
     void settings(){
         if(server==null||busy)return;
-        String[] choices={"サーバーに再接続","接続先の IP・ポートを変更","新しい QR またはリンクで接続","この端末の接続を解除","ライセンス"};
+        if(server.local){
+            String[] choices={paired!=null?"PC に接続して AI を使う（"+paired.endpoint()+"）":"PC とペアリングして AI を使う","現像エンジンを再起動","ライセンス"};
+            new AlertDialog.Builder(this).setTitle("Lumen　このスマホで現像").setItems(choices,(dlg,i)->{
+                switch(i){
+                    case 0: usePc();break;
+                    case 1: LocalEngine.stop();startLocal("");break;
+                    case 2: licenses();break;
+                }
+            }).setNegativeButton("閉じる",null).show();
+            return;
+        }
+        String[] choices={"サーバーに再接続","接続先の IP・ポートを変更","新しい QR またはリンクで接続","この端末の接続を解除","このスマホだけで使う（PC なし）","ライセンス"};
         new AlertDialog.Builder(this).setTitle("Lumen　"+server.endpoint()).setItems(choices,(dlg,i)->{
             switch(i){
                 case 0: connect(null,server);break;
                 case 1: moveHost();break;
                 case 2: pairScreen("","");break;
                 case 3: confirmUnpair();break;
-                case 4: licenses();break;
+                case 4: startLocal("");break;
+                case 5: licenses();break;
             }
         }).setNegativeButton("閉じる",null).show();
     }
     private void licenses(){
-        String[] labels={"ZXing Core 3.5.4","Lucide","BIZ UDPGothic"};
-        String[] files={"licenses/ZXing-LICENSE.txt","static/LUCIDE-LICENSE.txt","static/OFL-BIZ.txt"};
+        String[] labels={"ZXing Core 3.5.4","Lucide","BIZ UDPGothic","LightCraft","Lensfun レンズデータ","Rust ライブラリ"};
+        String[] files={"licenses/ZXing-LICENSE.txt","static/LUCIDE-LICENSE.txt","static/OFL-BIZ.txt",
+                "licenses/lightcraft/NOTICE","engine/lensfun/COPYING.CC_BY-SA_3.0","licenses/RUST-LICENSES.txt"};
         new AlertDialog.Builder(this).setTitle("ライセンス").setItems(labels,(dlg,i)->{
             try(InputStream in=getAssets().open(files[i])){
-                String txt=Server.text(in,1024*1024);
+                String txt=Server.text(in,4*1024*1024);
+                if(i==3)for(String extra:new String[]{"LICENSE-MIT","LICENSE-APACHE"})
+                    try(InputStream more=getAssets().open("licenses/lightcraft/"+extra)){txt+="\n\n"+Server.text(more,1024*1024);}
                 if(i==0)try(InputStream credit=getAssets().open("licenses/ZXing-NOTICE.txt")){
                     txt=Server.text(credit,8192)+"\n"+txt;
                 }
@@ -259,7 +323,7 @@ public final class MainActivity extends Activity {
                         Server.forget(this);
                         String message=revoked?"接続を解除しました。":"端末から接続情報を消去しました。PC 側の端末登録もご確認ください。";
                         runOnUiThread(()->{
-                            server=null;busy=false;
+                            server=null;paired=null;busy=false;
                             if(!isDestroyed())pairScreen("",message);
                         });
                     });

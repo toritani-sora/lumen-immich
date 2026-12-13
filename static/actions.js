@@ -23,13 +23,14 @@ function nameAction(title,value,fn){
  modal(title,field('名前',textfield('name',value)),'保存',async()=>{const name=$('#name').value.trim().slice(0,80);if(!name)throw Error('名前を入力してください。');await fn(name)})
 }
 function connectDialog(){
- if(pocket){phoneConnection();return}
+ if(pocket&&!deviceLocal){phoneConnection();return}
  const connected=S.server.connected;
+ const where=deviceLocal?'このスマホ':'この PC',crypto=deviceLocal?'Android Keystore で保護した鍵':navigator.platform.startsWith('Mac')?'macOS のキーチェーン':'Windows の暗号化機能';
  modal('Immich に接続',`<p class="note">サーバーにある写真やアルバムを参照し、編集時にオリジナルを取得します。</p>
  ${field('サーバー URL',textfield('host',S.server.url,'url','https://photos.example.com'))}
  ${field('API キー',textfield('key','','password','Immich のアカウント設定で発行'))}
- <label><input type="checkbox" id="remember" checked>この PC に接続情報を保存</label>
- <div class="note">保存には Windows の暗号化機能を使います。HTTP ではキーと写真が暗号化されないため HTTPS を推奨します。</div>
+ <label><input type="checkbox" id="remember" checked>${where}に接続情報を保存</label>
+ <div class="note">保存には${crypto}を使います。HTTP ではキーと写真が暗号化されないため HTTPS を推奨します。</div>
  <details><summary>API キーの権限</summary><p class="note">閲覧には asset.read、asset.view、asset.download、album.read を選択します。お気に入りと設定の保存には asset.update、別画像の保存には asset.upload、アルバムへの追加には albumAsset.create が必要です。</p></details>
  ${connected?btn('disconnect','cloud-off','接続解除',false,'接続を解除','','danger'):''}`,'接続',async()=>{
   const status=await api('connect',{url:$('#host').value.trim(),key:$('#key').value.trim(),remember:$('#remember').checked});
@@ -37,7 +38,7 @@ function connectDialog(){
  })
 }
 function clearFilters(){
- S.stack=0;S.labelFilter=-1;S.raw=S.favorite=S.edited=false;S.stars=S.flag=0;S.query='';$('#query').value='';S.album='';drawFilters()
+ S.stack=0;S.labelFilter=-1;S.raw=S.favorite=S.edited=false;S.stars=S.flag=0;S.query='';$('#query').value='';S.album='';S.adv={};S.tags=null;compileAdv();drawFilters()
 }
 async function switchSource(source,id='',album=''){
  if(source==='cloud'&&!S.server.connected)return connectDialog();
@@ -145,7 +146,7 @@ function resetGroup(id){
 async function action(id,v='',el){
  if(taskRunning&&dialog.open)return;
  if(rawLocked()&&['auto','bw','tool','compare','mobileAI','jumpAI','undo','redo','undoBatch','merge','export','paste','pasteOptions','offsetExposure','moreTools','pairview','peaking','reset','cropApply'].includes(id))return;
- if(dialog.open&&!['cacheClear','close'].includes(id)&&el?.closest('dialog'))dialog.close();
+ if(dialog.open&&!['cacheClear','close','savePreset','deletePreset','advReset'].includes(id)&&el?.closest('dialog'))dialog.close();
  const p=S.photo,s=S.s,m=s.masks?.[S.mask];
  if(pocket&&['all','favOnly','rawOnly'].includes(id))library.hidden=true;
  if(pocket&&phoneAction(id,v,el))return;
@@ -168,6 +169,12 @@ async function action(id,v='',el){
  case 'source':await switchSource(v);break;
  case 'album':await switchSource('cloud','',v);break;
  case 'all':clearFilters();await loadList(true);break;
+ case 'advFilter':await openFilterDialog();break;
+ case 'advChip':await removeChip(v);break;
+ case 'advReset':resetFilterForm();break;
+ case 'applyPreset':await applyPreset(v);break;
+ case 'deletePreset':deletePreset(v);break;
+ case 'savePreset':savePreset();break;
  case 'favOnly':case 'rawOnly':clearFilters();S[id==='favOnly'?'favorite':'raw']=true;await loadList(true);break;
  case 'filters':$('#filters').hidden=!$('#filters').hidden;drawFilters();break;
  case 'more':await loadList(false,true);break;

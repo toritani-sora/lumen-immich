@@ -28,7 +28,9 @@ final class Server {
     private static final String KEY = "lumen.mobile.v1";
     final String host, fingerprint;
     final int port;
-    private final String token;
+    /** True for the engine started inside this app. It has no TLS and no pairing. */
+    final boolean local;
+    private final String token, localToken;
     private final SSLSocketFactory tls;
     private final HostnameVerifier verifier;
 
@@ -83,6 +85,8 @@ final class Server {
         if (port<1024 || port>65535) throw invalid();
         this.fingerprint=pin;
         this.token=token;
+        this.local=false;
+        this.localToken="";
         // Keep a stable TLS identity for pooling across requests to the same pinned PC.
         verifier=(name,session)->{
             try{return name.equals(this.host)&&matches(session.getPeerCertificates()[0]);}
@@ -110,7 +114,13 @@ final class Server {
             return fingerprint.contentEquals(hex);
         } catch (GeneralSecurityException e) { return false; }
     }
-    String endpoint(){return host+":"+port;}
+    // The in-app engine listens on loopback only and accepts a per-launch secret.
+    private Server(int localPort,String secret){
+        host="127.0.0.1";port=localPort;fingerprint="";token="";
+        local=true;localToken=secret;tls=null;verifier=null;
+    }
+    static Server local(int port,String secret){return new Server(port,secret);}
+    String endpoint(){return local?"このスマホ":host+":"+port;}
     Server relocate(String input) throws Exception {
         String[] parts=input.trim().split(":",-1);
         if (parts.length!=2) throw new IllegalArgumentException();
@@ -124,15 +134,29 @@ final class Server {
                 p.contains("\r")||p.contains("\n")||p.contains("\0")) throw invalid();
         String first=name.split("/",2)[0];
         switch(first){
-            case "status":case "photos":case "photo":case "ping":case "albums":
+            case "status":case "photos":case "photo":case "ping":case "albums":case "tags":
             case "inspect":case "thumb":case "presets":case "paste":case "render":
             case "save":case "sync":case "auto":case "favorite":case "export":
-            case "merge":case "import":return p;
+            case "merge":case "import":
+            // Immich settings are refused by the PC's phone endpoint and used only by the in-app engine.
+            case "connect":case "disconnect":return p;
             case "cache":if (name.equals("cache")) return p; throw invalid();
             default:throw invalid();
         }
     }
-    HttpsURLConnection open(String path, String method) throws Exception {
+    HttpURLConnection open(String path, String method) throws Exception {
+        if(local){
+            HttpURLConnection c=(HttpURLConnection)new URL("http",host,port,"/api/"+path).openConnection(Proxy.NO_PROXY);
+            c.setInstanceFollowRedirects(false);
+            c.setConnectTimeout(4000);
+            c.setReadTimeout(path.equals("status")?15000:1_200_000);
+            c.setUseCaches(false);
+            c.setRequestMethod(method);
+            c.setRequestProperty("X-Lumen","1");
+            c.setRequestProperty("X-Lumen-Token",localToken);
+            c.setRequestProperty("Accept-Encoding","identity");
+            return c;
+        }
         URL url=new URL("https",host,port,"/api/"+path);
         HttpsURLConnection c=(HttpsURLConnection)url.openConnection(Proxy.NO_PROXY);
         c.setSSLSocketFactory(tls);
@@ -147,13 +171,13 @@ final class Server {
         if(!token.isEmpty()) c.setRequestProperty("Authorization","Bearer "+token);
         return c;
     }
-    static InputStream input(HttpsURLConnection c) throws IOException {
+    static InputStream input(HttpURLConnection c) throws IOException {
         int status=c.getResponseCode();
         if(status>=300&&status<400)throw new IOException("転送先は利用できません。");
         InputStream in=status>=400?c.getErrorStream():c.getInputStream();
         return in!=null?in:new ByteArrayInputStream(new byte[0]);
     }
-    static void jsonBody(HttpsURLConnection c,String body) throws IOException {
+    static void jsonBody(HttpURLConnection c,String body) throws IOException {
         byte[] bytes=body.getBytes(StandardCharsets.UTF_8);
         c.setDoOutput(true);
         c.setRequestProperty("Content-Type","application/json; charset=utf-8");
@@ -175,7 +199,7 @@ final class Server {
         copy(in,out,max);
         return out.toString("UTF-8");
     }
-    static JSONObject checkedJson(HttpsURLConnection c) throws Exception {
+    static JSONObject checkedJson(HttpURLConnection c) throws Exception {
         try(InputStream in=input(c)){
             int status=c.getResponseCode();
             if(status==401||status==403)throw new SecurityException();
@@ -196,7 +220,7 @@ final class Server {
         if(recoveryId!=null&&!isCloudId(recoveryId))throw new UploadError("対象の写真を確認してください。");
         String name=filename.replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]","_");
         String sep="Lumen-"+UUID.randomUUID();
-        HttpsURLConnection c=open(recoveryId==null?"import":"recover/"+recoveryId,"POST");
+        HttpURLConnection c=open(recoveryId==null?"import":"recover/"+recoveryId,"POST");
         try{
             c.setDoOutput(true);c.setChunkedStreamingMode(65536);
             c.setRequestProperty("Content-Type","multipart/form-data; boundary="+sep);
@@ -223,13 +247,14 @@ final class Server {
         }finally{c.disconnect();}
     }
     JSONObject requestJson(String name, JSONObject request) throws Exception {
-        HttpsURLConnection c=open(name,request==null?"GET":"POST");
+        HttpURLConnection c=open(name,request==null?"GET":"POST");
         try {
             if(request!=null)jsonBody(c,request.toString());
             return checkedJson(c);
         } finally{c.disconnect();}
     }
     static String message(Throwable e) {
+        if(e instanceof LocalEngine.EngineError)return e.getMessage();
         if(e instanceof SizeExceeded)return SIZE_ERROR;
         if(e instanceof UploadError)return e.getMessage();
         if(e instanceof SSLException||e instanceof CertificateException)

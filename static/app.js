@@ -2,6 +2,10 @@
 let meters;
 const android=window.LumenAndroid;
 const pocket=!!android||new URLSearchParams(location.search).has('phone');
+// The Android app can develop by itself with the engine bundled in the APK.
+// Older apps have no mode() and always use a paired PC.
+const deviceLocal=!!android&&typeof android.mode==='function'&&android.mode()==='local';
+const hostName=deviceLocal?'このスマホ':'PC';
 if(pocket)document.documentElement.classList.add('phone');
 function wasmPixels(data){
  const offset=meters.prepare(data.length);
@@ -20,7 +24,7 @@ const copy=x=>structuredClone(x), clamp=(n,a,b)=>Math.min(b,Math.max(a,n));
 const prefs=JSON.parse(localStorage.getItem('lumen-settings')||'{}');
 const state={
  source:'sample',album:'',albums:[],items:[],photo:null,s:{},undo:[],redo:[],selected:new Set(),
- cull:localStorage.getItem('lumen-preview-mode')==='1',peaking:false,labelFilter:-1,stack:0,
+ cull:localStorage.getItem('lumen-preview-mode')==='1',peaking:false,labelFilter:-1,stack:0,adv:{},
  tool:localStorage.getItem('lumen-preview-mode')==='1'?'':'edit',grid:0,strip:prefs.strip!==false,zoom:0,x:0,y:0,raw:false,favorite:false,stars:0,flag:0,edited:false,
  next:null,query:'',colorBand:0,grade:1,channel:'curve',mask:0,ratio:0,pins:prefs.pins||[],history:[],compare:0,
  sections:new Set(['light','color']),brush:.04,brushEraser:false,clipLo:false,clipHi:false,
@@ -77,10 +81,10 @@ async function loadAlbums(){
 }
 function sourceName(){
  if(S.album)return S.albums.find(a=>a.id===S.album)?.name||'アルバム';
- return S.source==='cloud'?'Immich':S.source==='local'?(pocket?'PC の写真':'ローカル'):'サンプル';
+ return S.source==='cloud'?'Immich':S.source==='local'?(pocket?hostName+'の写真':'ローカル'):'サンプル';
 }
 function drawLibrary(){
- const cloud=S.source==='cloud',localName=pocket?'PC の写真':'ローカル';
+ const cloud=S.source==='cloud',localName=pocket?hostName+'の写真':'ローカル';
  const item=(id,icon,label,on=false,count='',v='')=>`<button class="item ${on?'on':''}" data-do="${id}" data-v="${esc(v)}">${ico(icon)}<span class="flex ellipsis">${esc(label)}</span><small class="mute">${esc(count)}</small></button>`;
  library.innerHTML=(pocket?`<div class="between mLibHead"><strong>ライブラリ</strong>${btn('mLibraryClose','x','閉じる')}</div>`:'')+`<div class="tabs">${btn('source','cloud','クラウド',cloud,'クラウド','cloud')}${btn('source','hard-drive',localName,!cloud,localName,'local')}</div>
  ${item('all','images','すべての写真',!S.album&&!S.favorite&&!S.raw&&S.source!=='sample')}
@@ -97,7 +101,7 @@ function drawPath(){
  $('#pathbar').innerHTML=btn('library',S.source==='cloud'?'cloud':S.source==='local'?'hard-drive':'images','ライブラリ',false,sourceName())+
  ico('chevron-right')+btn('grid',null,'写真を一覧表示',false,S.favorite?'お気に入り':S.raw?'RAW 写真':S.query?'検索結果':'すべての写真',1)+
  (p&&!S.grid?ico('chevron-right','arrowName')+`<span class="name">${esc(p.name)}</span>`:'')+
- `<span class="flex"></span><span class="small">${S.selected.size>1?S.selected.size+' 枚を選択':S.grid?filtered().length+(S.next?'+':'')+' 枚':Math.max(0,filtered().findIndex(x=>x.id===p?.id)+1)+' / '+(S.stack||S.flag||S.stars||S.edited||S.labelFilter!==-1?filtered().length+(S.next?'+':''):(S.total??(S.items.length+(S.next?'+':''))))}</span>`+
+ `<span class="flex"></span><span class="small">${S.selected.size>1?S.selected.size+' 枚を選択':S.grid?filtered().length+(S.next?'+':'')+' 枚':Math.max(0,filtered().findIndex(x=>x.id===p?.id)+1)+' / '+(S.stack||S.flag||S.stars||S.edited||S.labelFilter!==-1||advFns.length?filtered().length+(S.next?'+':''):(S.total??(S.items.length+(S.next?'+':''))))}</span>`+
  workflowTools()+
  (S.grid?btn('sort','arrow-up-down','並べ替え'):btn('prev','chevron-left','前の写真（←）')+btn('next','chevron-right','次の写真（→）'))+
  btn('clean','maximize','全画面（F）',false,'','','hideSm');
@@ -124,9 +128,11 @@ function drawFilters(){
  <select id="stars" aria-label="評価">${options([[0,'すべての評価'],[-1,'星なし'],...[1,2,3,4,5].map(i=>[i,'★ '+i+' 以上'])],S.stars)}</select>
  <select id="flagFilter" aria-label="フラグ">${options([[0,'フラグ'],[1,'採用'],[-1,'除外'],[2,'未選別'],[3,'除外を隠す']],S.flag)}</select>
  <select id="labelFilter" aria-label="カラーラベル">${options([[-1,'全ラベル'],[0,'赤'],[1,'黄'],[2,'緑'],[3,'青'],[4,'紫'],[5,'ラベルなし']],S.labelFilter)}</select>
- <span class="flex"></span>${btn('all','rotate-ccw','すべて解除')}${btn('filters','x','閉じる')}`;
+ ${advBar()}<span class="flex"></span>${btn('all','rotate-ccw','すべて解除')}${btn('filters','x','閉じる')}`;
  $('#filters').onchange=e=>{
+  if(e.target.id==='preset'){if(e.target.value!=='')applyPreset(e.target.value).catch(failed);return}
   const k={fav:'favorite',ed:'edited',flagFilter:'flag'}[e.target.id]||e.target.id;
+  if(!['raw','favorite','edited','stack','stars','flag','labelFilter'].includes(k))return;
   S[k]=e.target.type==='checkbox'?e.target.checked:+e.target.value;
   if(k==='stack'){
    strip._list=collection._list=null;
@@ -140,10 +146,16 @@ function drawFilters(){
   else refreshFilter().catch(failed)
  };
 }
-function filtered(){
- let a=S.items.filter(p=> (S.stars===-1?!p.rating:(p.rating||0)>=S.stars)&&
+// Conditions from the detailed filter (filters.js), compiled once per change.
+let advFns=[];
+function quickPass(p){
+ return (S.stars===-1?!p.rating:(p.rating||0)>=S.stars)&&
   (!S.flag||(S.flag===2?!p.marks.flag:S.flag===3?p.marks.flag!==-1:p.marks.flag===S.flag))&&
-  (S.labelFilter===-1||(p.marks.label??5)===S.labelFilter)&&(!S.edited||p.edited));
+  (S.labelFilter===-1||(p.marks.label??5)===S.labelFilter)&&(!S.edited||p.edited)
+}
+function filtered(){
+ const fns=advFns;
+ let a=S.items.filter(p=>quickPass(p)&&(!fns.length||fns.every(f=>f.fn(p))));
  a=groupLoadedPairs(a);
  if(S.sort==='name')a.sort((a,b)=>a.name.localeCompare(b.name,'ja',{numeric:true}));
  if(S.sort==='stars')a.sort((a,b)=>b.rating-a.rating);
@@ -202,6 +214,7 @@ async function loadList(grid=false,append=false,wanted=null,quiet=false){
  const seq=++listSeq;
  if(!quiet)busy('写真を読み込み中');
  const query=new URLSearchParams({source:S.source,page:append?S.next:1,album:S.album,query:S.query,raw:S.raw,favorite:S.favorite});
+ if(S.source==='cloud'){if(S.adv.noAlbum&&!S.album)query.set('noAlbum',true);if(S.adv.tag)query.set('tag',S.adv.tag)}
  try{
   const res=await api('photos?'+query);
   if(seq!==listSeq)return;

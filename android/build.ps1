@@ -41,7 +41,7 @@ try {
         $jar = "$env:ANDROID_HOME\platforms\android-36\android.jar"
         $checks = Join-Path $PSScriptRoot 'build\address-checks'
         [void][IO.Directory]::CreateDirectory($checks)
-        & "$env:JAVA_HOME\bin\javac.exe" --release 17 -encoding UTF-8 -cp $jar -d $checks 'app\src\main\java\jp\lumenstudio\mobile\Server.java' 'checks\AddressProbe.java'
+        & "$env:JAVA_HOME\bin\javac.exe" --release 17 -encoding UTF-8 -cp $jar -d $checks 'app\src\main\java\jp\lumenstudio\mobile\Server.java' 'app\src\main\java\jp\lumenstudio\mobile\LocalEngine.java' 'checks\AddressProbe.java'
         if ($LASTEXITCODE) { throw 'Android endpoint test compilation failed.' }
         & "$env:JAVA_HOME\bin\java.exe" -cp "$checks;$jar" jp.lumenstudio.mobile.AddressProbe
         if ($LASTEXITCODE) { throw 'Android endpoint validation failed.' }

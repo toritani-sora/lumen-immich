@@ -18,6 +18,15 @@ pub fn is_raw(name: &str) -> bool {
         .any(|entry| entry[1..].eq_ignore_ascii_case(ext))
 }
 
+/// Library filters that only the server can apply.
+#[derive(Default)]
+pub struct Narrow {
+    /// Photos that belong to no album.
+    pub no_album: bool,
+    /// An Immich tag id, or empty.
+    pub tag: String,
+}
+
 fn asset(src: &Value) -> Result<Value> {
     if src["type"] != "IMAGE" {
         return Err(error(422, "この項目は写真として開けません。"));
@@ -49,8 +58,21 @@ fn asset(src: &Value) -> Result<Value> {
             .or_else(|| exif[alt].as_u64())
             .unwrap_or(0)
     };
+    // Names of recognized people (withPeople). Unnamed faces are left out.
+    let people: Vec<&str> = src["people"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|p| p["name"].as_str())
+                .map(str::trim)
+                .filter(|n| !n.is_empty() && n.chars().count() <= 200)
+                .take(64)
+                .collect()
+        })
+        .unwrap_or_default();
     Ok(json!({
         "id": id, "name": name, "raw": is_raw(name), "date":date, "favorite":src["isFavorite"] == true,
+        "people": people,
         "width":dim("width","exifImageWidth"), "height":dim("height","exifImageHeight"),
         "exif":exif, "checksum":src["checksum"].as_str().unwrap_or_default(),
         "offline":src["isOffline"]==true, "trashed":src["isTrashed"]==true,
@@ -60,7 +82,21 @@ fn asset(src: &Value) -> Result<Value> {
 impl ImmichClient {
     /// Validate a key with the same asset.read permission used by normal browsing.
     pub fn test(&self) -> Result<()> {
-        self.search(1, 1, "", false, "", false).map(|_| ())
+        self.search(1, 1, "", false, "", false, &Narrow::default()).map(|_| ())
+    }
+
+    /// Tags for the library filter. Needs tag.read; callers treat a failure as "no tags".
+    pub fn tags(&self) -> Result<Value> {
+        let data = self.json(self.request(Method::GET, "tags")?, "tag.read")?;
+        let mut tags = Vec::new();
+        for t in data.as_array().ok_or_else(invalid)?.iter().take(20_000) {
+            let name = t["value"].as_str().or_else(|| t["name"].as_str()).unwrap_or_default();
+            if name.is_empty() {
+                continue;
+            }
+            tags.push(json!({"id": response_id(t)?, "name": name}));
+        }
+        Ok(Value::Array(tags))
     }
 
     pub fn albums(&self) -> Result<Value> {
@@ -97,6 +133,7 @@ impl ImmichClient {
         favorite: bool,
         album: &str,
         raw: bool,
+        narrow: &Narrow,
     ) -> Result<Value> {
         if !(1..=10_000_000).contains(&page) || !(1..=1000).contains(&size) {
             return Err(error(400, "検索のページまたは件数が無効です。"));
@@ -108,9 +145,16 @@ impl ImmichClient {
         if !album.is_empty() {
             valid_id(album)?;
         }
-        let advanced = (raw || !album.is_empty()) && self.version()? >= (3, 2);
-        let mut params = json!({"size":size, "withExif":true, "withStacked":true});
-        let cache_key = |p| json!([p, size, query, favorite, album, raw]).to_string();
+        if !narrow.tag.is_empty() {
+            valid_id(&narrow.tag)?;
+        }
+        // An album view already limits the list to one album.
+        let no_album = narrow.no_album && album.is_empty();
+        let advanced = (raw || !album.is_empty() || no_album || !narrow.tag.is_empty())
+            && self.version()? >= (3, 2);
+        let mut params = json!({"size":size, "withExif":true, "withStacked":true, "withPeople":true});
+        let cache_key =
+            |p| json!([p, size, query, favorite, album, raw, no_album, narrow.tag]).to_string();
         if advanced {
             let mut filters = json!({"type":{"eq":"IMAGE"}});
             if album.is_empty() {
@@ -124,6 +168,12 @@ impl ImmichClient {
             }
             if !query.is_empty() {
                 filters["originalFileName"] = json!({"like":query});
+            }
+            if no_album {
+                filters["hasAlbums"] = json!({"eq":false});
+            }
+            if !narrow.tag.is_empty() {
+                filters["tagIds"] = json!({"any":[narrow.tag]});
             }
             if raw {
                 filters["or"] = Value::Array(
@@ -156,6 +206,12 @@ impl ImmichClient {
             }
             if !query.is_empty() {
                 params["originalFileName"] = json!(query);
+            }
+            if no_album {
+                params["isNotInAlbum"] = json!(true);
+            }
+            if !narrow.tag.is_empty() {
+                params["tagIds"] = json!([narrow.tag]);
             }
         }
 

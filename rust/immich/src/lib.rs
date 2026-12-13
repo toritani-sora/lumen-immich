@@ -11,7 +11,7 @@ mod search;
 pub use assets::verify_original;
 
 pub use config::{clear_config, decrypt_local, encrypt_local, load_config, save_config};
-pub use search::{is_raw, RAW_EXTS};
+pub use search::{is_raw, Narrow, RAW_EXTS};
 
 use anyhow::Result;
 use reqwest::{

@@ -86,7 +86,7 @@ const retryThumbnails=pocket?phoneThumbnails():()=>{};
 function phonePost(path,body,mode){
  return new Promise((resolve,reject)=>{
   const id=String(++callNumber);
-  const timer=setTimeout(()=>{nativeReplies.delete(id);reject(Error('PC の応答がありません。接続を確認してください。'))},900000);
+  const timer=setTimeout(()=>{nativeReplies.delete(id);reject(Error(hostName+'の応答がありません。'+(deviceLocal?'アプリを起動し直してください。':'接続を確認してください。')))},900000);
   nativeReplies.set(id,{resolve,reject,timer,mode});
   try{android.post(id,'/api/'+path,JSON.stringify(body))}
   catch(e){clearTimeout(timer);nativeReplies.delete(id);reject(e)}
@@ -98,14 +98,14 @@ window.LumenReply=async(id,status,url,device,error)=>{
  clearTimeout(timer);nativeReplies.delete(String(id));
  try{
   if(device&&S.server?.ai){S.server.ai.device=device;phoneStatus()}
-  if(!url||!status)throw Error(error||'PC に接続できません。');
+  if(!url||!status)throw Error(error||hostName+'に接続できません。');
   if(new URL(url,location.href).origin!==location.origin)throw Error('この応答は利用できません。');
   if(status>=200&&status<300&&mode==='file'){resolve(url);return}
   const response=await fetch(url);
   if(status<200||status>=300||!response.ok){
    let detail=error;
    try{detail=(await response.json()).detail||detail}catch{}
-   throw Object.assign(Error(detail||'PC で処理できませんでした。'),{status})
+   throw Object.assign(Error(detail||hostName+'で処理できませんでした。'),{status})
   }
   resolve(mode?await response.blob():await response.json())
  }catch(e){reject(e)}
@@ -115,7 +115,7 @@ window.LumenConnected=async()=>{
  catch(e){phoneOffline=true;phoneStatus();failed(e);return}
  phoneOffline=false;phoneStatus();retryThumbnails();
  if(pendingEdits.size){saveProblem();return}
- toast('PC に再接続しました');
+ toast(hostName+'に再接続しました');
  if(!S.grid&&S.photo){if(photoIssue)retryPhoto();else schedule(0)}
 };
 window.LumenSaved=(ok,message)=>toast(message||(ok?'スマホに保存しました':'保存を中止しました'),3600);
@@ -123,7 +123,7 @@ window.LumenImported=async(ids,error)=>{
  try{
   if(ids?.length){
    updateStatus(await api('status'));
-   await switchSource('local',ids[0]);toast(ids.length+' 枚を PC に追加しました')
+   await switchSource('local',ids[0]);toast(ids.length+' 枚を'+hostName+'に追加しました')
   }
   if(error)toast(error,5500)
  }catch(e){failed(e)}
@@ -163,9 +163,9 @@ function saveProblem(){
  const rec=pendingEdits.values().next().value;if(!rec)return;
  const {photo,changes,error}=rec,conflict=error.status===409;
  modal(conflict?'ほかの端末で変更されています':'変更を保存できません',`<p class="ellipsis">${esc(photo.name)}</p>
- <p class="note">${conflict?'サーバーの編集を保つため、自動保存を止めました。自分の現像設定を別バージョンとして残せます。評価や説明はサーバー側の値を使います。':esc(error.message)+'　PC との接続を確認して再試行してください。'}</p>`+
+ <p class="note">${conflict?'サーバーの編集を保つため、自動保存を止めました。自分の現像設定を別バージョンとして残せます。評価や説明はサーバー側の値を使います。':esc(error.message)+'　'+hostName+'との接続を確認して再試行してください。'}</p>`+
  btn('discardLocal','refresh-cw','未保存の変更を破棄して再読込',false,'未保存の変更を破棄して再読込','','item')+
- (android?btn('nativeSettings','server','PC への接続',false,'接続を確認','','item'):''),
+ (android?btn('nativeSettings','server',deviceLocal?'接続の設定':'PC への接続',false,'接続を確認','','item'):''),
  conflict?'別バージョンで保存':'再試行',async()=>{
   if(!conflict){queuePhotoSave(photo,changes);await writeChain;toast('保存しました');return}
   const remote=await api('photo/'+photo.id),date=new Date().toLocaleString('ja-JP');
@@ -194,13 +194,24 @@ function phoneStatus(){
  const coreML=/CoreML/i.test(device);
  for(const el of $$('[data-phone-status]')){
   el.classList.toggle('bad',!!pending||phoneOffline);el.classList.toggle('gpu',!pending&&!phoneOffline&&gpu);
-  el.textContent=pending?'未保存':phoneOffline?'切断':writeCount?'保存中':coreML?'CoreML':gpu?'GPU':device?'CPU':'接続';
-  el.title=pending?'未保存の編集設定':phoneOffline?'PC との接続を確認':device?'PC の AI 処理　'+device:'PC 接続';
+  el.textContent=pending?'未保存':phoneOffline?'切断':writeCount?'保存中':deviceLocal?'端末':coreML?'CoreML':gpu?'GPU':device?'CPU':'接続';
+  el.title=pending?'未保存の編集設定':phoneOffline?hostName+'との接続を確認':deviceLocal?'このスマホで現像':device?'PC の AI 処理　'+device:'PC 接続';
   el.setAttribute('aria-label',el.title)
  }
 }
 function phoneConnection(){
  if(pendingEdits.size){saveProblem();return}
+ if(deviceLocal){
+  const online=S.server;
+  modal('このスマホで現像',`<div class="serverCard">${ico('smartphone')}<div><b>単体モード</b>
+  <div class="small">Immich ${online?.connected?'接続済み　·　'+esc(online.url||''):'未接続'}</div></div></div>
+  <p class="note">RAW 現像と書き出しをこのスマホで行います。AI ノイズ除去、AI マスク、AI 削除は、PC 版 Lumen と接続したときに使えます。</p>`+
+  btn('connect','cloud',online?.connected?'Immich の接続設定':'Immich に接続',false,'Immich の接続設定','','item')+
+  btn('nativeSettings','monitor','PC と接続して AI を使う',false,'PC と接続','','item')+
+  btn('phoneRefresh','refresh-cw','再読み込み',false,'ライブラリを再読み込み','','item')+
+  btn('phoneHelp','circle-help','操作ガイド',false,'操作ガイド','','item'));
+  return
+ }
  const online=phoneOffline?null:S.server,ai=online?.ai;
  const network=online?.mobileNetwork==='tailscale'?'Tailscale':online?.mobileNetwork==='lan'?'LAN':'';
  modal('サーバー接続',`<div class="serverCard">${ico('monitor')}<div><b>${online?'Windows 版 Lumen':'接続を確認'}</b>
@@ -216,7 +227,8 @@ function phoneHelp(){
  <p>「編集」と「カラー」で項目名・数値・スライダーをダブルタップすると、その項目だけが初期値に戻ります。</p>
  <p>選別ではプレビューを表示します。星やフラグでの自動送りを切り替えられます。グリッド右上のチェックから複数選択できます。</p>
  <p>AI ノイズ除去は「編集」内の「ディテール」で適用します。初回は原寸で処理するため、時間がかかります。</p>
- <p>変更は PC のライブラリに自動保存されます。書き出し時にはスマホに保存するか、Immich に別画像として保存できます。</p>`)
+ <p>変更は${deviceLocal?'このスマホ':' PC '}のライブラリに自動保存されます。書き出し時にはスマホに保存するか、Immich に別画像として保存できます。</p>`+
+ (deviceLocal?'<p>単体モードでは AI 機能を使えません。「接続」から PC と接続すると、AI ノイズ除去などを PC の GPU で処理できます。</p>':''))
 }
 function phoneLogo(){
  return '<img class="miniLogo" src="/static/logo.svg" alt=""><b class="wordmark">Lumen</b>'
@@ -248,7 +260,7 @@ function phoneChrome(){
   bar.innerHTML=phoneLogo()+'<span class="flex"></span>'+phoneChip()+btn('mSearch','search','写真を検索')+btn('mGridMenu','ellipsis-vertical','一覧のメニュー');
   path.innerHTML=btn('library',null,'ライブラリを選択',false,sourceName(),'','mSource')+ico('chevron-down')+
    `<span class="flex small">${S.multi?S.selected.size+' 枚を選択':filtered().length+(S.next?'+':'')+' 枚'}</span>`+
-   btn('filters','list-filter','フィルター',!!(S.raw||S.favorite||S.edited||S.stars||S.flag||S.stack||S.labelFilter!==-1))+
+   btn('filters','list-filter','フィルター',!!(S.raw||S.favorite||S.edited||S.stars||S.flag||S.stack||S.labelFilter!==-1||advFns.length))+
    btn('mSelect',S.multi?'x':'square-check-big',S.multi?'複数選択を終了':'複数選択',S.multi);
   toolbar.innerHTML=S.multi?btn('mSelectAll','list-checks','表示中の写真をすべて選択',false,'すべて')+
    (S.selected.size>=2?btn('pairview','split-square-horizontal','別の写真と比較')+btn('offsetExposure','sun','露光量をまとめて加減'):'')+

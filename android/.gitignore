@@ -6,3 +6,6 @@ local.properties
 *.p12
 *.key
 *.keystore
+
+# In-app engine binaries (built with the Android NDK, see engine/README.md)
+engine/*/

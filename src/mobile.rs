@@ -406,7 +406,7 @@ fn allowed(method: &Method, path: &str) -> bool {
     if method == Method::GET {
         matches!(
             route,
-            "status" | "ping" | "albums" | "photos" | "presets" | "cache"
+            "status" | "ping" | "albums" | "tags" | "photos" | "presets" | "cache"
         ) || !key.is_empty() && matches!(operation, "thumb" | "photo" | "inspect")
     } else if method == Method::POST {
         matches!(

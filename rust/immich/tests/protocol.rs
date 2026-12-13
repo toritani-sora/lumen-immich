@@ -1,7 +1,7 @@
 //! End-to-end tests against a temporary loopback HTTP server, never a real account.
 
 use base64::{engine::general_purpose::STANDARD, Engine};
-use lumen_immich::{is_raw, ImmichClient, ImmichError};
+use lumen_immich::{is_raw, ImmichClient, ImmichError, Narrow};
 use serde_json::{json, Value};
 use sha1::{Digest, Sha1};
 use std::{
@@ -169,11 +169,11 @@ fn grouped_raw_search_reuses_cursor_in_clones_and_separates_queries() {
         ok(image),
     ]);
     assert_eq!(c.albums().unwrap()[0]["name"], "Travel");
-    let first = c.search(1, 5, "", true, "album", true).unwrap();
+    let first = c.search(1, 5, "", true, "album", true, &Narrow::default()).unwrap();
     assert_eq!(first["items"][0]["width"], 3024);
     assert_eq!(first["next"], 2);
-    assert!(c.search(2, 5, "different", true, "album", true).is_err());
-    let second = c.clone().search(2, 5, "", true, "album", true).unwrap();
+    assert!(c.search(2, 5, "different", true, "album", true, &Narrow::default()).is_err());
+    let second = c.clone().search(2, 5, "", true, "album", true, &Narrow::default()).unwrap();
     assert!(second["next"].is_null());
     assert_eq!(c.info("img").unwrap(), first["items"][0]);
     let requests = worker.join().unwrap();
@@ -189,6 +189,39 @@ fn grouped_raw_search_reuses_cursor_in_clones_and_separates_queries() {
 }
 
 #[test]
+fn library_filter_asks_the_server_for_unfiled_and_tagged_photos() {
+    let tag = "11111111-2222-3333-4444-555555555555";
+    let image = json!({"id":"img","type":"IMAGE","originalFileName":"a.jpg",
+        "people":[{"name":"Aoi"},{"name":""},{"name":"  Ren "}]});
+    let (c, worker) = mock(vec![
+        version(3),
+        ok(json!({"assets":{"items":[image.clone()],"nextCursor":null}})),
+        ok(json!([{"id":tag,"name":"Trip","value":"Travel/Trip"},{"id":tag,"value":""}])),
+    ]);
+    let narrow = Narrow { no_album: true, tag: tag.into() };
+    let data = c.search(1, 5, "", false, "", false, &narrow).unwrap();
+    assert_eq!(data["items"][0]["people"], json!(["Aoi", "Ren"]));
+    let tags = c.tags().unwrap();
+    assert_eq!(tags, json!([{"id":tag,"name":"Travel/Trip"}]));
+    assert!(c.search(1, 5, "", false, "", false, &Narrow { no_album: false, tag: "../x".into() }).is_err());
+    let requests = worker.join().unwrap();
+    let params = requests[1].json();
+    assert_eq!(params["filter"]["hasAlbums"]["eq"], false);
+    assert_eq!(params["filter"]["tagIds"]["any"], json!([tag]));
+    assert_eq!(params["withPeople"], true);
+    assert_eq!(requests[2].route, "GET /api/tags");
+
+    let (c, worker) = mock(vec![
+        version(2),
+        ok(json!({"assets":{"items":[image],"nextPage":null}})),
+    ]);
+    c.search(1, 5, "", false, "", false, &narrow).unwrap();
+    let params = worker.join().unwrap()[1].json();
+    assert_eq!(params["isNotInAlbum"], true);
+    assert_eq!(params["tagIds"], json!([tag]));
+}
+
+#[test]
 fn legacy_search_skips_pages_without_raw_files() {
     let (c, worker) = mock(vec![
         version(2),
@@ -199,7 +232,7 @@ fn legacy_search_skips_pages_without_raw_files() {
             json!({"assets":{"items":[{"type":"IMAGE","id":"b","originalFileName":"2.dng"}],"nextPage":"3"}}),
         ),
     ]);
-    let data = c.search(1, 1, "DSC", true, "album", true).unwrap();
+    let data = c.search(1, 1, "DSC", true, "album", true, &Narrow::default()).unwrap();
     assert_eq!(data["next"], 3);
     assert_eq!(data["items"][0]["name"], "2.dng");
     let second = worker.join().unwrap()[2].json();
@@ -317,7 +350,7 @@ fn timeline_search_excludes_archived_records_in_both_query_formats() {
         ok(json!({"assets":{"items":[],"nextCursor":null}})),
     ]);
     for raw in [false, true] {
-        let page = c.search(1, 10, "", false, "", raw).unwrap();
+        let page = c.search(1, 10, "", false, "", raw, &Narrow::default()).unwrap();
         assert_eq!(page["items"], json!([]));
     }
     let requests = worker.join().unwrap();

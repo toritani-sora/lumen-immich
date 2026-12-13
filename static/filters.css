@@ -1,0 +1,38 @@
+/* Library filter dialog and condition chips */
+dialog.fxWide{width:920px}
+.fx{display:flex;flex-direction:column;gap:2px}
+.fxTop{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:6px 0 8px}
+.fxTop #fxText{flex:1 1 240px;min-width:0}
+.fxTop select{width:auto}
+.fx .count{margin-left:auto;font-size:13px;color:#e8e8e8;white-space:nowrap}
+.fx details{border-top:1px solid #454545;padding:4px 0 8px}
+.fx summary{cursor:pointer;font-weight:600;padding:6px 0;font-size:13px}
+.fxGrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(205px,1fr));gap:10px 16px}
+.fx .facet{min-width:0}
+.fx .facet h4{font-size:12px;font-weight:600;display:flex;justify-content:space-between;align-items:center;gap:6px;margin:2px 0 5px;color:#cfcfcf}
+.fx .opts{display:flex;gap:8px;font-size:11px;font-weight:400;color:#a8a8a8}
+.fx .opts label{display:flex;gap:3px;align-items:center}
+.fx .vals{max-height:170px;overflow:auto;border:1px solid #454545;border-radius:6px;padding:3px 7px;background:#282828}
+.fx .vals label{display:flex;gap:6px;align-items:center;font-size:12px;padding:2px 0;cursor:pointer}
+.fx .vals label[hidden]{display:none}
+.fx .vals label span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fx .vals label small{color:#999;font-variant-numeric:tabular-nums}
+.fx .vals label.zero{opacity:.42}
+.fx .fxFind{width:100%;margin-bottom:4px;font-size:12px}
+.fx .range{display:flex;gap:6px;align-items:center}
+.fx .range input{flex:1;width:0;min-width:0}
+.fx input.bad{outline:1px solid #e57373}
+.fx .note.small{font-size:11px;margin:3px 0 0;line-height:1.5}
+.fx select[data-tri],.fx #fxTag{width:100%}
+.fxPreset{display:flex;align-items:center;gap:8px;padding:3px 0}
+.fxPreset span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fxSave{gap:8px;margin-top:6px}
+.fxSave input{flex:1;min-width:0}
+.fxFoot{justify-content:flex-start;margin-top:6px}
+#filters .fxOpen.on{color:#fff;background:#3d5f8c}
+.fxChip{display:inline-flex;align-items:center;gap:2px;max-width:280px;padding:1px 2px 1px 9px;border-radius:12px;background:#36404d;color:#dfe8f3;font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fxChip button{padding:2px;min-width:0;height:auto;flex:none}
+.fxChip button svg{width:13px;height:13px}
+.phone dialog.fxWide{width:100vw}
+.phone .fxGrid{grid-template-columns:1fr 1fr}
+@media (max-width:520px){.fxGrid{grid-template-columns:1fr}}

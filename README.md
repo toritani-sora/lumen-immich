@@ -1,6 +1,6 @@
 # Lumen
 
-Lumen は、Immich や手元の写真を非破壊で調整する RAW 現像アプリです。Windows と macOS のデスクトップアプリが Rust で現像し、Android からもペアリングして同じマシンで処理できます。
+Lumen は、Immich や手元の写真を非破壊で調整する RAW 現像アプリです。Windows と macOS のデスクトップアプリが Rust で現像します。Android は単体で Immich に接続して現像でき、PC とペアリングすると AI 機能も使えます。
 
 「編集」で露出、トーンカーブ、マスクを調整し、「カラー」で直列・並列・レイヤーのノードを組み合わせます。編集の各段階とノード間の色計算は 32 ビット浮動小数点で行い、8 ビットの表示と JPEG・WebP にはディザリングをかけます。書き出しは 8 ビット、16 ビット、32 ビット浮動小数点 TIFF から選べます。個別の設定を元に戻すには、項目名、数値、スライダーをダブルクリックまたはダブルタップします。
 
@@ -50,11 +50,11 @@ Apple Silicon と Intel の両方に対応しています。[Mac でビルドし
 
 ## Android
 
-JDK 21、Android SDK 36、Build Tools 36.0.0、Gradle 9.1.0 を使用します。Android 側にはデスクトップの現像バイナリや AI モデルは不要です。事前に上記の WebAssembly を生成してください。
+JDK 21、Android SDK 36、Build Tools 36.0.0、Gradle 9.1.0 を使用します。事前に上記の WebAssembly を生成してください。スマホ単体で現像するには、[android/engine/README.md](android/engine/README.md) の手順で Lumen と LightCraft を Android 用にビルドし、`android/engine/<ABI>/` に置きます。置かない場合の APK は PC 接続専用になります。AI モデルは Android 側には入れません。
 
 1. [ZXing Core 3.5.4](https://central.sonatype.com/artifact/com.google.zxing/core/3.5.4) の JAR を `android/app/libs/core-3.5.4.jar` に配置します。SHA-256 は `71de5d89341b5fcf5dd89da7f44e84d825d0e084cdf3ec77c9abe26b0f0ceb13` です。
 2. `ANDROID_HOME` と `JAVA_HOME` を設定し、`gradle -p android :app:assembleDebug` を実行します。デバッグ APK は `android/app/build/outputs/apk/debug/` に作成されます。Windows でのリリース用ビルドは `.\android\build.ps1 -Online -Test` です。署名鍵やパスワードは共有せず、別の安全な場所に保管してください。
-3. 起動したデスクトップアプリの「Android と接続」で LAN または Tailscale のアドレスを選択し、スマートフォンで招待 QR コードを読み取ります。接続先には信頼できる自分のマシンを指定してください。
+3. スマホだけで使う場合は、アプリの「このスマホだけで使う」から Immich に接続します。PC と使う場合は、起動したデスクトップアプリの「Android と接続」で LAN または Tailscale のアドレスを選択し、スマートフォンで招待 QR コードを読み取ります。接続先には信頼できる自分のマシンを指定してください。
 
 ## テスト
 

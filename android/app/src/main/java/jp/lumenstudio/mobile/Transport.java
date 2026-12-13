@@ -16,7 +16,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.Semaphore;
-import javax.net.ssl.HttpsURLConnection;
+import java.net.HttpURLConnection;
 
 /** All executable assets are signed into the APK. No page content comes from the LAN. */
 final class Transport extends WebViewClient {
@@ -36,7 +36,7 @@ final class Transport extends WebViewClient {
     private final ThreadPoolExecutor tasks=new ThreadPoolExecutor(4,4,60,TimeUnit.SECONDS,new ArrayBlockingQueue<>(24));
     private final Semaphore thumbnailSlots=new Semaphore(4,true);
     private final ConcurrentHashMap<String,Reply> files=new ConcurrentHashMap<>();
-    private final Set<HttpsURLConnection> activity=ConcurrentHashMap.newKeySet();
+    private final Set<HttpURLConnection> activity=ConcurrentHashMap.newKeySet();
     private volatile boolean stopped;
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -56,7 +56,7 @@ final class Transport extends WebViewClient {
     }
     void close(){
         stopped=true;tasks.shutdownNow();
-        for(HttpsURLConnection c:activity)c.disconnect();
+        for(HttpURLConnection c:activity)c.disconnect();
         for(Reply r:files.values())r.remove();
         files.clear();
         web.removeJavascriptInterface("LumenAndroid");
@@ -66,7 +66,7 @@ final class Transport extends WebViewClient {
         Reply(File file,String mime){this.file=file;this.mime=mime;}
         void remove(){file.delete();}
     }
-    private static String contentType(HttpsURLConnection c){
+    private static String contentType(HttpURLConnection c){
         String raw=c.getContentType();
         if(raw!=null){
             String type=raw.split(";",2)[0].toLowerCase(Locale.ROOT).trim();
@@ -87,16 +87,16 @@ final class Transport extends WebViewClient {
         byte[] data=("{\"detail\":"+JSONObject.quote(reason)+"}").getBytes(StandardCharsets.UTF_8);
         return response(code,"application/json",new ByteArrayInputStream(data));
     }
-    private void done(HttpsURLConnection c){activity.remove(c);c.disconnect();}
-    private HttpsURLConnection connect(String path,String method)throws Exception{
-        HttpsURLConnection c=server.open(Server.path(path),method);
+    private void done(HttpURLConnection c){activity.remove(c);c.disconnect();}
+    private HttpURLConnection connect(String path,String method)throws Exception{
+        HttpURLConnection c=server.open(Server.path(path),method);
         activity.add(c);
         if(stopped){done(c);throw new IOException();}
         return c;
     }
     private WebResourceResponse get(String path)throws Exception{
         if(path.startsWith("/api/thumb/"))return thumbnail(path);
-        HttpsURLConnection c=connect(path,"GET");
+        HttpURLConnection c=connect(path,"GET");
         try{
             InputStream body=Server.input(c);
             return response(c.getResponseCode(),contentType(c),new FilterInputStream(body){
@@ -111,7 +111,7 @@ final class Transport extends WebViewClient {
         if(!thumbnailSlots.tryAcquire(5,TimeUnit.SECONDS))
             return error(503,"サムネイルの読み込みが混み合っています。");
         try{
-            HttpsURLConnection c=connect(path,"GET");
+            HttpURLConnection c=connect(path,"GET");
             try{
                 c.setReadTimeout(20_000); // Let the viewport retry slow thumbnails.
                 try(InputStream in=Server.input(c)){
@@ -188,7 +188,7 @@ final class Transport extends WebViewClient {
                 JSONObject.quote(device)+","+JSONObject.quote(error));
     }
     private void postData(String id,String path,String body){
-        HttpsURLConnection c=null;
+        HttpURLConnection c=null;
         File file=null;
         try {
             c=connect(path,"POST");
@@ -230,5 +230,7 @@ final class Transport extends WebViewClient {
         @JavascriptInterface public void loadRecipe(){submit(()->app.pick(true));}
         @JavascriptInterface public void settings(){submit(app::settings);}
         @JavascriptInterface public void exit(){submit(()->app.moveTaskToBack(true));}
+        /** "local" when this phone develops by itself, "pc" when paired with a PC. */
+        @JavascriptInterface public String mode(){Server s=server;return s!=null&&s.local?"local":"pc";}
     }
 }

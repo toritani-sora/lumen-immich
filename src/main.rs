@@ -76,9 +76,29 @@ impl Drop for Activity {
     }
 }
 
+/// The Android app starts this server inside the app and proxies every request
+/// with a per-launch secret, so other apps on the phone cannot use it.
+fn local_token() -> Option<&'static [u8]> {
+    static TOKEN: std::sync::OnceLock<Option<Vec<u8>>> = std::sync::OnceLock::new();
+    TOKEN
+        .get_or_init(|| {
+            env::var("LUMEN_LOCAL_TOKEN")
+                .ok()
+                .filter(|t| t.len() >= 32)
+                .map(String::into_bytes)
+        })
+        .as_deref()
+}
 async fn guard(req: Request, next: Next) -> Response {
     let h = req.headers();
     let val = |key: &str| h.get(key).and_then(|v| v.to_str().ok()).unwrap_or_default();
+    if let Some(token) = local_token() {
+        use subtle::ConstantTimeEq;
+        let given = val("x-lumen-token").as_bytes();
+        if given.len() != token.len() || !bool::from(given.ct_eq(token)) {
+            return StatusCode::FORBIDDEN.into_response();
+        }
+    }
     let host = val("host");
     let (addr, port) = host.split_once(':').unwrap_or((host, "80"));
     let origin = format!("http://{host}");
@@ -195,6 +215,7 @@ async fn read(
             "ping" => json!({"progress":*s.progress.lock()}),
             "status" => s.status()?,
             "albums" => s.cloud()?.albums()?,
+            "tags" => s.cloud()?.tags()?,
             "photos" => s.list(&q)?,
             "photo" if q.get("alternatives").is_some_and(|v| v == "true") => {
                 s.alternatives(&s.photo(id)?)?
@@ -439,7 +460,18 @@ fn existing(addr: &str) -> bool {
     s.take(4096).read_to_string(&mut bytes).is_ok() && bytes.contains("\"engine\":\"Rust\"")
 }
 fn launch() -> Result<()> {
-    let root = runtime_root_at(&env::current_exe()?)?;
+    // Android keeps executables and assets in separate app folders.
+    let root = match env::var_os("LUMEN_ROOT") {
+        Some(dir) => {
+            let dir = PathBuf::from(dir);
+            ensure!(
+                dir.join("static/index.html").is_file() && lumen_engine::lightcraft_path(&dir).is_file(),
+                "LUMEN_ROOT に現像エンジンが見つかりません。"
+            );
+            dir
+        }
+        None => runtime_root_at(&env::current_exe()?)?,
+    };
     let smoke = env::args().any(|a| a == "--desktop-check");
     let test_home = smoke.then(tempfile::tempdir).transpose()?;
     let home = match &test_home {

@@ -1,8 +1,9 @@
+mod facets;
 mod paste;
 mod recovery;
 use crate::{fail, photo::RenderCache, text};
 use anyhow::{Context, Result, ensure};
-use lumen_immich::{ImmichClient, clear_config, is_raw, load_config, save_config};
+use lumen_immich::{ImmichClient, Narrow, clear_config, is_raw, load_config, save_config};
 use parking_lot::{Mutex, RwLock};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value as V, json};
@@ -89,7 +90,8 @@ pub fn valid_extension(ext: &str) -> bool {
         )
 }
 fn local_summary(info: &V, edits: bool, marks: V) -> V {
-    let mut v = json!({"edited":edits, "rating":marks.get("rating").or_else(||info.pointer("/exif/rating")).and_then(V::as_u64).unwrap_or(0),"marks":marks});
+    let mut v = json!({"edited":edits, "rating":marks.get("rating").or_else(||info.pointer("/exif/rating")).and_then(V::as_u64).unwrap_or(0),
+        "f":facets::facets(info, &marks), "marks":marks});
     for k in [
         "id", "name", "source", "width", "height", "raw", "date", "favorite",
     ] {
@@ -239,7 +241,11 @@ impl Studio {
         let size = 80u32;
         if get("source") == "cloud" {
             let c = self.cloud()?;
-            let mut result = c.search(page, size, query, favorite, get("album"), raw)?;
+            let narrow = Narrow {
+                no_album: flag("noAlbum"),
+                tag: get("tag").to_owned(),
+            };
+            let mut result = c.search(page, size, query, favorite, get("album"), raw, &narrow)?;
             let mut db = self.db.lock();
             let tr = db.transaction()?;
             for mut item in result["items"]
