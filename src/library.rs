@@ -22,6 +22,8 @@ pub struct Studio {
     pub cache: PathBuf,
     pub photos: PathBuf,
     pub render: Mutex<RenderCache>,
+    /// Frames while a control moves never wait for an exact render.
+    pub live_render: Mutex<RenderCache>,
     pub progress: Mutex<HashMap<String, u8>>,
     pub(crate) downloads: Mutex<()>,
     db: Mutex<Connection>,
@@ -182,6 +184,7 @@ impl Studio {
             cache,
             photos,
             render: Mutex::default(),
+            live_render: Mutex::default(),
             progress: Mutex::default(),
             downloads: Mutex::new(()),
             db: Mutex::new(db),

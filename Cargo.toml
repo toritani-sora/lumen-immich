@@ -1,6 +1,6 @@
 [package]
 name = "Lumen"
-version = "1.5.0"
+version = "1.6.0"
 edition = "2024"
 publish = false
 
@@ -40,14 +40,13 @@ hyper-util = {version="0.1",features=["tokio","service"]}
 [target.'cfg(windows)'.dependencies]
 windows-sys = {version="0.61",features=["Win32_UI_WindowsAndMessaging"]}
 
-[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
-tao = {version="0.38",default-features=false,features=["rwh_06"]}
-wry = {version="0.58.2",default-features=false,features=["os-webview"]}
+# The native editor (egui). Android keeps its WebView screens.
+[target.'cfg(not(target_os = "android"))'.dependencies]
+eframe = {version="0.38",default-features=false,features=["glow","default_fonts"]}
+rfd = {version="0.18",default-features=false,features=["xdg-portal"]}
 
-[target.'cfg(target_os = "macos")'.dependencies]
-objc2 = "0.6"
-objc2-foundation = {version="0.3",default-features=false,features=["NSString"]}
-objc2-app-kit = {version="0.3",default-features=false,features=["NSApplication","NSMenu","NSMenuItem"]}
+[target.'cfg(target_os = "linux")'.dependencies]
+eframe = {version="0.38",default-features=false,features=["glow","default_fonts","x11","wayland"]}
 
 [build-dependencies]
 winresource = "0.1"

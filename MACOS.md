@@ -1,13 +1,12 @@
 # macOS でのビルド
 
-macOS 13.4 以降向けです。Rust stable、Xcode Command Line Tools、macOS SDK をインストールします。専用ウィンドウは macOS の WebKit を使います。
+macOS 13.4 以降向けです。Rust stable、Xcode Command Line Tools、macOS SDK をインストールします。専用ウィンドウは egui（OpenGL）で描画し、LightCraft は Metal で GPU 現像します。
 
 ## 開発用に実行する
 
-まず [共通手順](README.md) の LightCraft CLI と `static/meters.wasm` を用意してください。次のコマンドはプロジェクトのルートで実行します。
+まず [共通手順](README.md) の `static/meters.wasm` を用意してください。LightCraft は Cargo がソースを取得してビルドします。次のコマンドはプロジェクトのルートで実行します。
 
 ```sh
-chmod +x native/lightcraft-cli
 export MACOSX_DEPLOYMENT_TARGET=13.4
 cargo run --release --locked
 ```
@@ -20,7 +19,7 @@ cargo run --release --locked
 
 | ファイル名 | 内容 |
 |---|---|
-| `lightcraft-cli.zip` | [LightCraft CLI 0.22.0 Universal](https://github.com/storytold/lightcraft/releases/download/v0.22.0/lightcraft-cli-0.22.0-macos-universal.zip) |
+| `lightcraft-cli.zip` | 同梱する LightCraft の権利表示（NOTICE、README、ライセンス）の取得元。実行ファイルは使いません。[LightCraft CLI 0.22.0 Universal](https://github.com/storytold/lightcraft/releases/download/v0.22.0/lightcraft-cli-0.22.0-macos-universal.zip) |
 | `onnxruntime.tgz` | [ONNX Runtime 1.23.2 Universal](https://github.com/microsoft/onnxruntime/releases/download/v1.23.2/onnxruntime-osx-universal2-1.23.2.tgz) |
 | `Lumen.icns` | `static/logo.svg` から作成した macOS 用アイコン |
 

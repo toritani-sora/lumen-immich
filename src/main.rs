@@ -1,9 +1,9 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
-#[cfg(any(windows, target_os = "macos"))]
-mod desktop;
 mod library;
 mod mobile;
 mod photo;
+#[cfg(not(target_os = "android"))]
+mod ui;
 use crate::library::{App, QueryMap, Studio};
 use crate::photo::{Download, Export};
 use anyhow::{Context, Result, bail, ensure};
@@ -479,7 +479,8 @@ fn launch() -> Result<()> {
     };
     let headless = env::args().any(|a| a == "--server");
     let verify = env::args().any(|a| a == "--check");
-    let desktop = cfg!(any(windows, target_os = "macos"))
+    // Windows and macOS open the native editor. Linux does with --native.
+    let desktop = (cfg!(any(windows, target_os = "macos")) || env::args().any(|a| a == "--native"))
         && !headless
         && !env::args().any(|a| a == "--browser");
     let port = if smoke {
@@ -535,13 +536,14 @@ fn launch() -> Result<()> {
         .worker_threads(4)
         .max_blocking_threads(16)
         .build()?;
-    #[cfg(any(windows, target_os = "macos"))]
+    #[cfg(not(target_os = "android"))]
     if desktop {
         let tcp = {
             let _guard = runtime.enter();
             tokio::net::TcpListener::from_std(listener)?
         };
         let (shutdown, done) = tokio::sync::oneshot::channel::<()>();
+        let studio = s.clone();
         let task = runtime.spawn(async move {
             axum::serve(tcp, routes(s))
                 .with_graceful_shutdown(async {
@@ -549,7 +551,7 @@ fn launch() -> Result<()> {
                 })
                 .await
         });
-        let result = desktop::run(&url, &home, smoke);
+        let result = ui::run(studio, &url, smoke);
         let _ = shutdown.send(());
         runtime
             .block_on(async { tokio::time::timeout(Duration::from_secs(5), task).await })

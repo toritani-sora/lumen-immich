@@ -1,6 +1,6 @@
 # Lumen
 
-Lumen は、Immich や手元の写真を非破壊で調整する RAW 現像アプリです。Windows と macOS のデスクトップアプリが Rust で現像します。Android は単体で Immich に接続して現像でき、PC とペアリングすると AI 機能も使えます。
+Lumen は、Immich や手元の写真を非破壊で調整する RAW 現像アプリです。Windows と macOS のデスクトップアプリは egui で描いたネイティブ画面を持ち、Rust と GPU で現像します。Android は単体で Immich に接続して現像でき、PC とペアリングすると AI 機能も使えます。
 
 「編集」で露出、トーンカーブ、マスクを調整し、「カラー」で直列・並列・レイヤーのノードを組み合わせます。編集の各段階とノード間の色計算は 32 ビット浮動小数点で行い、8 ビットの表示と JPEG・WebP にはディザリングをかけます。書き出しは 8 ビット、16 ビット、32 ビット浮動小数点 TIFF から選べます。個別の設定を元に戻すには、項目名、数値、スライダーをダブルクリックまたはダブルタップします。
 
@@ -10,12 +10,7 @@ Lumen は、Immich や手元の写真を非破壊で調整する RAW 現像ア�
 
 [Rust stable](https://www.rust-lang.org/tools/install) の Cargo と rustup を使います。コマンドはリポジトリのルートで実行します。
 
-1. [LightCraft 0.22.0 公式リリース](https://github.com/storytold/lightcraft/releases/tag/v0.22.0) で、お使いの OS 向けの配布物を取得し、配布元の情報と SHA-256 を照合します。展開した CLI を下表の場所に置きます。通常の現像と起動時の資材確認に必要です。
-
-   | OS | 取得するファイル | CLI の配置先 |
-   |---|---|---|
-   | Windows x64 | [ポータブル版 ZIP](https://github.com/storytold/lightcraft/releases/download/v0.22.0/lightcraft-0.22.0-windows-x64-portable.zip) | `native/lightcraft-cli.exe` |
-   | macOS | [Universal CLI ZIP](https://github.com/storytold/lightcraft/releases/download/v0.22.0/lightcraft-cli-0.22.0-macos-universal.zip) | `native/lightcraft-cli` |
+1. LightCraft 0.22.0 の現像エンジンは、Cargo が [公式リポジトリのタグ v0.22.0](https://github.com/storytold/lightcraft/tree/v0.22.0) からソースを取得してライブラリとして組み込みます（`Cargo.lock` で固定）。別途 CLI を配置する必要はありません。
 
 2. メーター用の WebAssembly を生成します。Windows の `build.ps1` は 2 行目も実行します。
 
@@ -34,7 +29,7 @@ Lumen は、Immich や手元の写真を非破壊で調整する RAW 現像ア�
 
 ## Windows x64
 
-Visual Studio Build Tools の C++ ビルドツール、Windows SDK と [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) が必要です。Windows 版のアイコンは `static/logo.svg` から `packaging/Lumen.ico` を生成します。以下は [ImageMagick](https://imagemagick.org/) を使う例です。
+Visual Studio Build Tools の C++ ビルドツールと Windows SDK が必要です。Windows 版のアイコンは `static/logo.svg` から `packaging/Lumen.ico` を生成します。以下は [ImageMagick](https://imagemagick.org/) を使う例です。
 
 ```powershell
 magick -background none -density 600 static/logo.svg -define icon:auto-resize=256,128,64,48,32,16 packaging/Lumen.ico

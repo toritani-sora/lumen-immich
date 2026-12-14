@@ -16,7 +16,6 @@ ShowUninstDetails nevershow
 !include "LogicLib.nsh"
 !include "${LIST}"
 !define ARP "Software\Microsoft\Windows\CurrentVersion\Uninstall\jp.lumenstudio.desktop"
-!define WEBVIEW "Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
 !define MUI_ICON "${APPICON}"
 !define MUI_UNICON "${APPICON}"
 !define MUI_ABORTWARNING
@@ -61,20 +60,6 @@ Function .onInit
     MessageBox MB_OK|MB_ICONSTOP "64 ビット版の Windows が必要です。" /SD IDOK
     Abort
   ${EndIf}
-  ; Microsoft's Evergreen Runtime detection uses the 32-bit EdgeUpdate view.
-  SetRegView 32
-  ReadRegStr $0 HKLM "${WEBVIEW}" "pv"
-  ${If} $0 == ""
-  ${OrIf} $0 == "0.0.0.0"
-    ReadRegStr $0 HKCU "${WEBVIEW}" "pv"
-    ${If} $0 == ""
-    ${OrIf} $0 == "0.0.0.0"
-      MessageBox MB_YESNO|MB_ICONQUESTION "専用ウィンドウには Microsoft Edge WebView2 ランタイムが必要です。Microsoft のダウンロードページを開きますか？$\r$\n$\r$\n後で導入する場合は、ブラウザー版も利用できます。" /SD IDNO IDNO skipWebView
-      ExecShell "open" "https://developer.microsoft.com/ja-jp/microsoft-edge/webview2/"
-      skipWebView:
-    ${EndIf}
-  ${EndIf}
-  SetRegView 64
   ReadRegStr $0 HKCU "${ARP}" "InstallLocation"
   ${If} $0 != "$INSTDIR"
     IfFileExists "$INSTDIR\*.*" occupied

@@ -13,10 +13,13 @@ mod grading;
 mod native;
 mod output;
 mod settings;
-mod tone_curve;
+pub mod tone_curve;
 pub use effects::{apply, apply_precise, apply_precise_with_node_thumbs, apply_with_node_thumbs};
 pub use grading::validate_grade_graph;
-pub use native::{auto, close_live, develop, lensfun_path, merge, metadata, render, render_live, warm_live};
+pub use native::{
+    auto, close_live, develop, gpu_name, gpu_shutdown, gpu_warm_up, lensfun_path, merge, metadata, render, render_edited,
+    render_live, warm_live,
+};
 pub use output::{dither8, dither8_from16, quantize16};
 
 pub type Rgb16Image = image::ImageBuffer<image::Rgb<u16>, Vec<u16>>;

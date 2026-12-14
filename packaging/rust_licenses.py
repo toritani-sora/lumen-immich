@@ -23,7 +23,10 @@ TARGETS = [
 # Upstream licence texts for crates whose packages carry none (fetched from
 # each repository; see packaging/licenses).
 EXTRA = {"alloc-stdlib": "alloc-stdlib", "asn1-rs-impl": "asn1-rs-impl", "profiling": "profiling",
-         "profiling-procmacros": "profiling", "spirv": "spirv", "zune-inflate": "zune-inflate"}
+         "profiling-procmacros": "profiling", "spirv": "spirv", "zune-inflate": "zune-inflate",
+         "accesskit": "accesskit", "clipboard-win": "clipboard-win", "dispatch": "dispatch",
+         "gl_generator": "gl-rs", "khronos_api": "gl-rs", "epaint_default_fonts": "egui-fonts",
+         **{n: "egui" for n in ("ecolor", "eframe", "egui", "egui-wgpu", "egui-winit", "egui_glow", "emath", "epaint")}}
 LICENSE_FILE = re.compile(r"^(LICEN[CS]E|COPYING|COPYRIGHT|NOTICE|UNLICENSE|AUTHORS)([-_. ].*)?$", re.I)
 RULE = "=" * 37
 
@@ -93,7 +96,7 @@ def main() -> None:
                 files = sorted(f for f in parent.iterdir() if f.is_file() and LICENSE_FILE.match(f.name))
                 if files or (parent / ".git").exists():
                     break
-        extra = EXTRA.get(p["name"]) or ("objc2" if p["name"].startswith(("objc2", "block2", "dispatch2")) else None)
+        extra = EXTRA.get(p["name"]) or ("objc2" if p["name"].startswith(("objc2", "objc-sys", "block2", "dispatch2")) else None)
         if not files and extra:
             lines += [f"Upstream licence texts ({p.get('repository') or 'repository'}):",
                       (ROOT / "packaging/licenses" / f"{extra}.txt").read_text(encoding="utf-8").rstrip(), ""]

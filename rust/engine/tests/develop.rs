@@ -1,6 +1,6 @@
 use anyhow::Result;
 use image::Rgb;
-use lumen_engine::{Rgb16Image, auto, develop, merge, metadata, render, setup};
+use lumen_engine::{Rgb16Image, auto, develop, merge, metadata, render, render_edited, setup};
 use serde_json::{Value, json};
 use std::{fs, path::{Path, PathBuf}};
 
@@ -36,6 +36,22 @@ fn raw_sensor_native_path() -> Result<()> {
     assert!(avg(&a) > avg(&b));
     assert!(auto(&source)?.as_object().is_some_and(|o| o.len() == 8));
     assert_eq!(original, fs::read(source)?);
+    Ok(())
+}
+
+/// The editor's exact renders reuse a decoded original. They must match a
+/// render that reads the file afresh, for every change of settings.
+#[test]
+fn edited_renders_match_fresh_renders() -> Result<()> {
+    let source = sample();
+    for edits in [
+        json!({}),
+        json!({"exposure":1.2,"contrast":20}),
+        json!({"exposure":-0.5,"temp":10,"saturation":-30}),
+        json!({}),
+    ] {
+        assert_eq!(render_edited(&source, &edits, 640)?, render(&source, &edits, 640)?, "{edits}");
+    }
     Ok(())
 }
 

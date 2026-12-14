@@ -242,18 +242,28 @@ fn render(
             {
                 cache.ai = None;
             }
-            if live {
+            let started = std::time::Instant::now();
+            let frame = if live {
                 engine::render_live(&path, &lc, edge)?
             } else {
-                engine::render(&path, &lc, edge)?
+                engine::render_edited(&path, &lc, edge)?
+            };
+            if std::env::var_os("LUMEN_TRACE").is_some() {
+                eprintln!("develop edge={edge} live={live} {:?}", started.elapsed());
             }
+            frame
         };
         if edge != 0 && frame.as_raw().len() <= 32_000_000 {
             cache.developed = Some((key, frame.clone()));
         }
         frame
     };
-    engine::apply_precise_with_node_thumbs(img, s, inspect, node_thumbs)
+    let started = std::time::Instant::now();
+    let out = engine::apply_precise_with_node_thumbs(img, s, inspect, node_thumbs);
+    if std::env::var_os("LUMEN_TRACE").is_some() {
+        eprintln!("render edge={edge} live={live} effects={:?}", started.elapsed());
+    }
+    out
 }
 pub struct Download {
     pub file: PathBuf,
@@ -328,6 +338,21 @@ impl Studio {
     /// JPEG][sheet JPEG to EOF]. Each equal-height tile is one node in JSON
     /// array order, top to bottom, no gaps, with a maximum long edge of 128.
     pub fn preview(&self, uid: &str, data: &V) -> Result<(Vec<u8>, &'static str)> {
+        let (rgb, sheet) = self.preview_rgb(uid, data)?;
+        if let Some(sheet) = sheet {
+            let mut bytes = vec![0; 4];
+            write_jpg(&mut bytes, &rgb, 95, None)?;
+            let size = u32::try_from(bytes.len() - 4)?;
+            bytes[..4].copy_from_slice(&size.to_le_bytes());
+            write_jpg(&mut bytes, &sheet, 91, None)?;
+            Ok((bytes, "application/octet-stream"))
+        } else {
+            Ok((jpg(&rgb, 95, None)?, "image/jpeg"))
+        }
+    }
+    /// The same developed preview as [`Self::preview`], as 8-bit pixels. The
+    /// native editor shows these directly without a JPEG round trip.
+    pub fn preview_rgb(&self, uid: &str, data: &V) -> Result<(RgbImage, Option<RgbImage>)> {
         let p = self.photo(uid)?;
         let s = data.get("edits").cloned().unwrap_or_else(|| json!({}));
         let inspect = data["inspect"].as_i64().unwrap_or(-1) as i32;
@@ -335,7 +360,7 @@ impl Studio {
         let live = data["live"] == true;
         let (img, sheet) = render(
             self,
-            &mut self.render.lock(),
+            &mut if live { &self.live_render } else { &self.render }.lock(),
             &p,
             &s,
             edge,
@@ -346,10 +371,12 @@ impl Studio {
         // Open the editing session in the background once the photo is shown,
         // so the first drag of a slider develops at once.
         let warm = data["liveEdge"].as_u64().unwrap_or(0).min(4800) as u32;
-        if !live && warm > 0 && s["ai"].as_f64().unwrap_or_default() <= 0. {
-            if let (Ok(path), Ok(lc)) = (self.original(&p), lightcraft_settings(&s)) {
-                engine::warm_live(&path, &lc, warm);
-            }
+        if !live
+            && warm > 0
+            && s["ai"].as_f64().unwrap_or_default() <= 0.
+            && let (Ok(path), Ok(lc)) = (self.original(&p), lightcraft_settings(&s))
+        {
+            engine::warm_live(&path, &lc, warm);
         }
         let rgb = engine::dither8(&img);
         drop(img);
@@ -365,16 +392,7 @@ impl Studio {
             tmp.write_all(&bytes)?;
             self.commit_preview(uid, &s, tmp)?;
         }
-        if let Some(sheet) = sheet {
-            let mut bytes = vec![0; 4];
-            write_jpg(&mut bytes, &rgb, 95, None)?;
-            let size = u32::try_from(bytes.len() - 4)?;
-            bytes[..4].copy_from_slice(&size.to_le_bytes());
-            write_jpg(&mut bytes, &sheet, 91, None)?;
-            Ok((bytes, "application/octet-stream"))
-        } else {
-            Ok((jpg(&rgb, 95, None)?, "image/jpeg"))
-        }
+        Ok((rgb, sheet))
     }
     pub fn merge(&self, data: &V) -> Result<V> {
         let ids = ids(data)?;
@@ -526,6 +544,7 @@ impl Studio {
         if let Some(cache) = r.as_mut() {
             engine::close_live();
             **cache = RenderCache::default();
+            *self.live_render.lock() = RenderCache::default();
         }
         for f in fs::read_dir(&self.cache)? {
             let file = f?;

@@ -242,6 +242,65 @@ pub fn render(path: &Path, settings: &Value, edge: u32) -> Result<Rgb16Image> {
     process(path, &edits, edge)
 }
 
+/// [`render`] for the photo being edited: the exact 16-bit render at a preview
+/// size, reusing the decoded original between calls. Full size reads afresh.
+pub fn render_edited(path: &Path, settings: &Value, edge: u32) -> Result<Rgb16Image> {
+    // A phone keeps only the live session in memory.
+    if edge == 0 || cfg!(target_os = "android") {
+        return render(path, settings, edge);
+    }
+    let (path, edits) = live_edits(path, settings)?;
+    match develop_exact(&path, &edits, edge) {
+        Ok(image) => Ok(image),
+        Err(_) => process(&path, &edits, edge),
+    }
+}
+
+/// The exact 16-bit render of the photo being edited, from a session that keeps
+/// the original decoded, so a settled slider is not followed by a full re-read.
+static EXACT: Mutex<Option<Live>> = Mutex::new(None);
+
+fn develop_exact(path: &Path, edits: &Value, edge: u32) -> Result<Rgb16Image> {
+    let mut exact = EXACT.lock().unwrap_or_else(|p| p.into_inner());
+    let now = stamp(path)?;
+    let reuse = exact
+        .as_ref()
+        .is_some_and(|l| l.path == path && l.stamp == now && l.frames < LIVE_FRAMES);
+    if !reuse {
+        *exact = None;
+        *exact = Some(Live::start(path)?);
+    }
+    let Some(session) = exact.as_mut() else { bail!(UNREADABLE) };
+    let image = session.exact(edits, edge);
+    if image.is_err() {
+        *exact = None;
+    }
+    image
+}
+
+/// Start the GPU device and compile LightCraft's kernels in the background, so
+/// the first live frame does not wait for them. Without a GPU, nothing happens.
+pub fn gpu_warm_up() {
+    lightcraft_engine::gpu::warm_up();
+}
+
+/// The adapter LightCraft renders on, once known, e.g. "NVIDIA GeForce … (Dx12)".
+pub fn gpu_name() -> Option<String> {
+    if lightcraft_engine::gpu::ready() {
+        lightcraft_engine::gpu::adapter_name()
+    } else {
+        None
+    }
+}
+
+/// Let renders still inside the graphics driver finish before the process exits.
+pub fn gpu_shutdown() {
+    *LIVE.lock().unwrap_or_else(|p| p.into_inner()) = None;
+    *EXACT.lock().unwrap_or_else(|p| p.into_inner()) = None;
+    lightcraft_engine::gpu::begin_shutdown();
+    lightcraft_engine::gpu::wait_idle(std::time::Duration::from_secs(2));
+}
+
 /// The photo being edited, kept decoded between frames.
 struct Live {
     session: Session,
@@ -289,6 +348,31 @@ impl Live {
             .map(|v| u16::from(v) * 257)
             .collect();
         Rgb16Image::from_raw(image.width as u32, image.height as u32, wide).context("現像結果を読み取れません。")
+    }
+}
+
+impl Live {
+    /// The 16-bit export of the photo with `edits`, at most `edge` pixels long.
+    fn exact(&mut self, edits: &Value, edge: u32) -> Result<Rgb16Image> {
+        self.frames += 1;
+        let settings = if edits.as_object().is_some_and(|o| !o.is_empty()) {
+            edits.clone()
+        } else {
+            json!({})
+        };
+        let (s, id) = (&mut self.session, self.id);
+        let tiff = guarded(|| {
+            execute(s, "develop.reset", json!({}))?;
+            execute(s, "develop.merge", json!({"settings": settings}))?;
+            let options = export::ExportOptions::from_params(&json!({
+                "quality": 92, "longEdge": edge, "format": "tif", "bitDepth": 16,
+                "metadata": "none", "tiffCompression": "none"
+            }))
+            .map_err(|e| anyhow!(e.to_string()))?;
+            let exported = export::export_photo(s, id, &options, 1).map_err(|_| anyhow!(UNREADABLE))?;
+            Ok(exported.bytes)
+        })?;
+        decode_tiff(&tiff)
     }
 }
 
@@ -347,6 +431,7 @@ pub fn warm_live(path: &Path, settings: &Value, size: u32) {
 /// Release the editing session, e.g. when the cache is cleared.
 pub fn close_live() {
     *LIVE.lock().unwrap_or_else(|p| p.into_inner()) = None;
+    *EXACT.lock().unwrap_or_else(|p| p.into_inner()) = None;
 }
 
 /// Continue a 16-bit RGB pipeline, e.g. after AI denoising.
