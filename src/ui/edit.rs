@@ -134,13 +134,13 @@ fn group_keys(id: &str) -> Vec<String> {
 }
 
 impl Lumen {
-    fn value(&self, key: &str, def: f64) -> f64 {
+    pub(crate) fn value(&self, key: &str, def: f64) -> f64 {
         self.photo
             .as_ref()
             .and_then(|p| p.edits[key].as_f64())
             .unwrap_or(def)
     }
-    fn flag(&self, key: &str) -> bool {
+    pub(crate) fn flag(&self, key: &str) -> bool {
         self.photo.as_ref().is_some_and(|p| p.edits[key] == true)
     }
 
@@ -340,6 +340,9 @@ impl Lumen {
             if open {
                 self.sections.remove(id);
             } else {
+                if self.prefs.solo {
+                    self.sections.clear();
+                }
                 self.sections.insert(id);
             }
         }
@@ -351,8 +354,8 @@ impl Lumen {
     }
 
     fn edit_tool(&mut self, ui: &mut egui::Ui) {
-        if let Some(h) = &self.histogram {
-            widgets::histogram(ui, h);
+        if self.prefs.hist {
+            self.hist_panel(ui);
         }
         if let Some(p) = &self.photo {
             let e = &p.v["exif"];
@@ -705,6 +708,16 @@ impl Lumen {
                 });
             if let Some(v) = picked {
                 self.white_balance(v, use_kelvin);
+            }
+        });
+        ui.horizontal(|ui| {
+            if ui
+                .selectable_label(self.picker, format!("{} スポイト", icons::PIPETTE))
+                .on_hover_text("写真をクリックして、その場所を無彩色にします（Esc で中止）")
+                .clicked()
+            {
+                self.picker = !self.picker;
+                self.refresh_overlay();
             }
         });
         let warm = colors("#4889ff,#b1bdc1,#f4cc48");

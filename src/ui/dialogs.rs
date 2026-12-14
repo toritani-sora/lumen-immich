@@ -34,6 +34,10 @@ pub(crate) enum Dialog {
         error: String,
     },
     Export(Box<ExportOptions>),
+    Help,
+    Prefs {
+        cache: String,
+    },
     Name {
         title: String,
         value: String,
@@ -495,6 +499,8 @@ impl Lumen {
                         }
                     }
                 }
+                Dialog::Help => self.help_ui(ui, &mut close),
+                Dialog::Prefs { cache } => self.prefs_ui(ui, cache, &mut close),
                 Dialog::Name { title, value, kind } => {
                     ui.heading(title.as_str());
                     ui.add_space(6.);

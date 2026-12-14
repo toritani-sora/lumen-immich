@@ -141,10 +141,7 @@ pub(crate) fn slider(ui: &mut egui::Ui, spec: &SliderSpec, value: &mut f64) -> C
     ch
 }
 
-pub(crate) fn histogram(ui: &mut egui::Ui, bins: &[[u32; 256]; 3]) {
-    let width = ui.available_width();
-    let (rect, _) = ui.allocate_exact_size(vec2(width, 90.), Sense::hover());
-    let painter = ui.painter_at(rect);
+pub(crate) fn histogram_paint(painter: &egui::Painter, rect: Rect, bins: &[[u32; 256]; 3]) {
     painter.rect_filled(rect, 6, Color32::from_rgb(20, 20, 22));
     let max = bins
         .iter()

@@ -186,6 +186,17 @@ impl Lumen {
                         }
                     });
                 ui.checkbox(&mut self.edited_only, "編集済みのみ");
+                self.filter_chips(ui);
+                ui.add_space(4.);
+                ui.label(RichText::new("並べ替え").strong());
+                egui::ComboBox::from_id_salt("sort")
+                    .width(ui.available_width())
+                    .selected_text(super::filters::SORTS[self.sort.min(4)])
+                    .show_ui(ui, |ui| {
+                        for (i, n) in super::filters::SORTS.iter().enumerate() {
+                            ui.selectable_value(&mut self.sort, i, *n);
+                        }
+                    });
             });
     }
 
@@ -511,7 +522,7 @@ impl Lumen {
     fn filmstrip(&mut self, ui: &mut egui::Ui) {
         let visible = self.visible();
         let current = self.photo.as_ref().map(|p| p.id.clone());
-        let size = 84.;
+        let size = self.prefs.film_size();
         let mut clicked = None;
         let mut scroll = egui::ScrollArea::horizontal()
             .id_salt("strip")
@@ -613,6 +624,7 @@ impl Lumen {
             Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
             Color32::WHITE,
         );
+        self.draw_overlay(ui, rect);
         let name = text(&p.v, "name");
         let label = if self.show_before {
             format!("{name}　·　編集前")
@@ -626,6 +638,20 @@ impl Lumen {
             FontId::proportional(12.5),
             Color32::from_gray(if self.show_before { 255 } else { 170 }),
         );
+        if self.picker {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
+            if res.clicked()
+                && let Some(pos) = res.interact_pointer_pos()
+                && rect.contains(pos)
+            {
+                let n = (pos - rect.min) / rect.size();
+                self.pick_neutral([n.x, n.y]);
+            }
+            if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                self.picker = false;
+            }
+            return;
+        }
         if self.tool == Tool::Crop {
             self.crop_overlay(ui, &res, rect);
             return;

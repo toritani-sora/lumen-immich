@@ -3,9 +3,15 @@
 //! version (used for masks, retouching and the node colour page).
 mod dialogs;
 mod edit;
+mod filters;
 mod grid;
 mod icons;
 mod masks;
+#[path = "../../rust/meters/lib.rs"]
+#[allow(dead_code)]
+mod meters;
+mod prefs;
+mod scopes;
 mod widgets;
 
 use crate::library::{App, QueryMap};
@@ -177,6 +183,22 @@ pub struct Lumen {
     live_size: f32,
     live_vote: i32,
     pub(crate) stage_px: f32,
+    pub(crate) prefs: prefs::Prefs,
+    pub(crate) adv: filters::Adv,
+    /// The latest developed frame, kept while a measurement needs it.
+    pub(crate) frame: Option<ColorImage>,
+    pub(crate) overlay: Option<egui::TextureHandle>,
+    pub(crate) scope_tex: Option<egui::TextureHandle>,
+    pub(crate) scope: bool,
+    pub(crate) clip_lo: bool,
+    pub(crate) clip_hi: bool,
+    pub(crate) peaking: bool,
+    pub(crate) picker: bool,
+    pub(crate) hist_drag: Option<(&'static str, &'static str, f64, f32)>,
+    pub(crate) filter_draft: Option<filters::Adv>,
+    pub(crate) filter_presets: Vec<V>,
+    pub(crate) filter_name: Option<String>,
+    pub(crate) sort: usize,
     pub(crate) zoom: f32,
     pub(crate) pan: Vec2,
     pub(crate) crop_draft: Option<[f32; 4]>,
@@ -228,6 +250,7 @@ impl Lumen {
     fn new(cc: &eframe::CreationContext<'_>, s: App, web: String, check: bool) -> Self {
         let ctx = cc.egui_ctx.clone();
         setup_style(&ctx, &s);
+        let prefs = prefs::Prefs::load(&s.home);
         let (tx, rx) = mpsc::channel();
         let renderer = Arc::new(Renderer {
             live: Mutex::new(None),
@@ -325,6 +348,21 @@ impl Lumen {
             live_size: 1280.,
             live_vote: 0,
             stage_px: 1600.,
+            prefs,
+            adv: filters::Adv::default(),
+            frame: None,
+            overlay: None,
+            scope_tex: None,
+            scope: false,
+            clip_lo: false,
+            clip_hi: false,
+            peaking: false,
+            picker: false,
+            hist_drag: None,
+            filter_draft: None,
+            filter_presets: Vec::new(),
+            filter_name: None,
+            sort: 0,
             zoom: 0.,
             pan: Vec2::ZERO,
             crop_draft: None,
@@ -361,6 +399,7 @@ impl Lumen {
             app.source = "sample".into();
             app.album.clear();
         }
+        app.load_filter_presets();
         app.load_list(false);
         app
     }
@@ -425,6 +464,32 @@ impl Lumen {
 
     /// Items after the local filters (rating, flag, edited).
     pub(crate) fn visible(&self) -> Vec<usize> {
+        let mut v = self.visible_unsorted();
+        let key = |i: &usize| {
+            let p = &self.items[*i];
+            match self.sort {
+                2 => (0., text(p, "name").to_lowercase()),
+                3 => (-p["rating"].as_f64().unwrap_or(0.), String::new()),
+                4 => (-p["f"]["size"].as_f64().unwrap_or(0.), String::new()),
+                _ => (0., String::new()),
+            }
+        };
+        match self.sort {
+            1 => {
+                v.sort_by(|a, b| text(&self.items[*a], "date").cmp(&text(&self.items[*b], "date")))
+            }
+            2 | 3 | 4 => v.sort_by(|a, b| {
+                let (x, y) = (key(a), key(b));
+                x.0.partial_cmp(&y.0)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+                    .then(x.1.cmp(&y.1))
+            }),
+            _ => {}
+        }
+        v
+    }
+
+    fn visible_unsorted(&self) -> Vec<usize> {
         (0..self.items.len())
             .filter(|&i| {
                 let v = &self.items[i];
@@ -441,6 +506,7 @@ impl Lumen {
                         _ => true,
                     }
                     && (!self.edited_only || v["edited"] == true)
+                    && self.adv.matches(v)
             })
             .collect()
     }
@@ -1022,6 +1088,7 @@ impl Lumen {
                 self.preview_id = r.id.clone();
                 self.shown_exact = !r.live;
                 self.preview_size = img.resolution();
+                self.keep_frame(&img);
                 let (bins, mean) = histogram(&img);
                 self.histogram = Some(bins);
                 self.mean = Some(mean);
@@ -1077,6 +1144,7 @@ impl Lumen {
             match key {
                 Key::C if cmd && shift => self.copy_settings(),
                 Key::V if cmd && shift => self.paste_settings(),
+                Key::J if self.photo.is_some() => self.toggle_peaking(),
                 Key::Z if cmd && shift => self.undo(true),
                 Key::Z if cmd => self.undo(false),
                 Key::Y if cmd => self.undo(true),
@@ -1111,6 +1179,7 @@ impl Lumen {
                     self.set_tool(Tool::Mask)
                 }
                 Key::P => self.show_library = !self.show_library,
+                Key::Questionmark => self.dialog = Some(dialogs::Dialog::Help),
                 Key::Backslash | Key::Y => self.toggle_before(),
                 Key::Num0 => self.mark("rating", None),
                 Key::Num1 | Key::Num2 | Key::Num3 | Key::Num4 | Key::Num5 => {
@@ -1288,7 +1357,12 @@ impl Lumen {
             {
                 self.show_library = !self.show_library;
             }
-            ui.label(RichText::new("Lumen").strong().size(17.).color(Color32::WHITE));
+            ui.label(
+                RichText::new("Lumen")
+                    .strong()
+                    .size(17.)
+                    .color(Color32::WHITE),
+            );
             ui.add_space(8.);
             if ui
                 .button(format!("{} 写真を追加", icons::PLUS))
@@ -1305,6 +1379,25 @@ impl Lumen {
             if search.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
                 self.grid = true;
                 self.load_list(false);
+            }
+            let n = self.adv.count();
+            if ui
+                .selectable_label(
+                    n > 0,
+                    format!(
+                        "{}{}",
+                        icons::SLIDERS_HORIZONTAL,
+                        if n > 0 {
+                            format!(" {n}")
+                        } else {
+                            String::new()
+                        }
+                    ),
+                )
+                .on_hover_text("詳細フィルター")
+                .clicked()
+            {
+                self.filter_draft = Some(self.adv.clone());
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui
@@ -1327,10 +1420,29 @@ impl Lumen {
                 }
                 if ui
                     .button(format!("{} ブラウザ版", icons::GLOBE))
-                    .on_hover_text("マスク・削除・ノードのカラーなど、まだこの画面にない機能はブラウザ版で使えます")
+                    .on_hover_text("同じ機能をブラウザでも使えます")
                     .clicked()
                 {
                     self.open_web();
+                }
+                if ui
+                    .button(icons::SETTINGS)
+                    .on_hover_text("環境設定")
+                    .clicked()
+                {
+                    let cache = self
+                        .s
+                        .cached_bytes(false)
+                        .map(|v| Self::size_text(&v))
+                        .unwrap_or_default();
+                    self.dialog = Some(dialogs::Dialog::Prefs { cache });
+                }
+                if ui
+                    .button(icons::CIRCLE_HELP)
+                    .on_hover_text("使い方（?）")
+                    .clicked()
+                {
+                    self.dialog = Some(dialogs::Dialog::Help);
                 }
                 if ui
                     .add_enabled(!self.redo.is_empty(), egui::Button::new(icons::REDO_2))
@@ -1458,7 +1570,11 @@ impl eframe::App for Lumen {
                 .show(ui, |ui| self.editor_panel(ui));
         }
         egui::Panel::bottom("toolbar")
-            .exact_size(if self.grid { 40. } else { 132. })
+            .exact_size(if self.grid {
+                40.
+            } else {
+                48. + self.prefs.film_size()
+            })
             .frame(
                 egui::Frame::new()
                     .fill(BASE)
@@ -1466,7 +1582,7 @@ impl eframe::App for Lumen {
             )
             .show(ui, |ui| self.bottom_bar(ui));
         egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(Color32::from_rgb(18, 18, 19)))
+            .frame(egui::Frame::new().fill(self.prefs.stage_color()))
             .show(ui, |ui| {
                 if self.grid {
                     self.grid_view(ui)
@@ -1480,6 +1596,7 @@ impl eframe::App for Lumen {
             self.send_render(want)
         }
         self.dialogs(&ctx);
+        self.filter_window(&ctx);
         if let Some((m, at)) = &self.toast {
             if at.elapsed() > Duration::from_millis(3200) {
                 self.toast = None;
