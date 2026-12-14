@@ -630,6 +630,9 @@ impl Lumen {
             self.crop_overlay(ui, &res, rect);
             return;
         }
+        if matches!(self.tool, Tool::Heal | Tool::Mask) && self.mask_overlay(ui, &res, rect) {
+            return;
+        }
         if self.zoom > 0. && res.dragged() {
             self.pan += res.drag_delta();
         }

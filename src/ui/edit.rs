@@ -265,23 +265,16 @@ impl Lumen {
     }
 
     pub(crate) fn editor_panel(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            for (tool, label, tip) in [
-                (Tool::Edit, "編集", "編集（E）"),
-                (Tool::Presets, "プリセット", "プリセット"),
-                (Tool::Crop, "切り抜き", "切り抜きと回転（C）"),
-                (Tool::Info, "情報", "情報（I）"),
-                (Tool::History, "バージョン", "バージョンと履歴"),
-            ] {
-                if ui
-                    .selectable_label(self.tool == tool, label)
-                    .on_hover_text(tip)
-                    .clicked()
-                {
-                    self.set_tool(tool);
-                }
-            }
-        });
+        let title = match self.tool {
+            Tool::Edit => "編集",
+            Tool::Presets => "プリセット",
+            Tool::Crop => "切り抜きと回転",
+            Tool::Heal => "削除",
+            Tool::Mask => "マスク",
+            Tool::Info => "情報",
+            Tool::History => "バージョン",
+        };
+        ui.label(RichText::new(title).heading());
         ui.separator();
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
@@ -291,6 +284,8 @@ impl Lumen {
                     Tool::Edit => self.edit_tool(ui),
                     Tool::Presets => self.presets_tool(ui),
                     Tool::Crop => self.crop_tool(ui),
+                    Tool::Heal => self.heal_tool(ui),
+                    Tool::Mask => self.mask_tool(ui),
                     Tool::Info => self.info_tool(ui),
                     Tool::History => self.history_tool(ui),
                 }
@@ -387,7 +382,7 @@ impl Lumen {
             None => "ライブ現像: CPU".to_owned(),
         };
         ui.label(RichText::new(engine).small().color(Color32::from_gray(130)));
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if ui
                 .button(format!("{} 自動補正", icons::WAND_SPARKLES))
                 .clicked()
@@ -432,31 +427,29 @@ impl Lumen {
                     self.sections.insert("detail");
                 }
             }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.menu_button(icons::MENU, |ui| {
-                    if ui.button("編集設定をコピー（Ctrl+Shift+C）").clicked() {
-                        self.copy_settings();
-                        ui.close();
-                    }
-                    if ui
-                        .add_enabled(
-                            self.clipboard.is_some(),
-                            egui::Button::new("編集設定を貼り付け（Ctrl+Shift+V）"),
-                        )
-                        .clicked()
-                    {
-                        self.paste_settings();
-                        ui.close();
-                    }
-                });
+            ui.menu_button(icons::MENU, |ui| {
+                if ui.button("編集設定をコピー（Ctrl+Shift+C）").clicked() {
+                    self.copy_settings();
+                    ui.close();
+                }
                 if ui
-                    .button(icons::ROTATE_CCW)
-                    .on_hover_text("すべての編集を初期化")
+                    .add_enabled(
+                        self.clipboard.is_some(),
+                        egui::Button::new("編集設定を貼り付け（Ctrl+Shift+V）"),
+                    )
                     .clicked()
                 {
-                    self.patch("リセット", |e| e.clear());
+                    self.paste_settings();
+                    ui.close();
                 }
             });
+            if ui
+                .button(icons::ROTATE_CCW)
+                .on_hover_text("すべての編集を初期化")
+                .clicked()
+            {
+                self.patch("リセット", |e| e.clear());
+            }
         });
         ui.horizontal(|ui| {
             ui.label("プロファイル");

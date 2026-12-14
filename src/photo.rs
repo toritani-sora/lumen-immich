@@ -261,7 +261,10 @@ fn render(
     let started = std::time::Instant::now();
     let out = engine::apply_precise_with_node_thumbs(img, s, inspect, node_thumbs);
     if std::env::var_os("LUMEN_TRACE").is_some() {
-        eprintln!("render edge={edge} live={live} effects={:?}", started.elapsed());
+        eprintln!(
+            "render edge={edge} live={live} effects={:?}",
+            started.elapsed()
+        );
     }
     out
 }
@@ -360,7 +363,12 @@ impl Studio {
         let live = data["live"] == true;
         let (img, sheet) = render(
             self,
-            &mut if live { &self.live_render } else { &self.render }.lock(),
+            &mut if live {
+                &self.live_render
+            } else {
+                &self.render
+            }
+            .lock(),
             &p,
             &s,
             edge,

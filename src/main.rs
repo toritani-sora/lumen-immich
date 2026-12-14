@@ -464,7 +464,8 @@ fn launch() -> Result<()> {
         Some(dir) => {
             let dir = PathBuf::from(dir);
             ensure!(
-                dir.join("static/index.html").is_file() && lumen_engine::lensfun_path(&dir).is_dir(),
+                dir.join("static/index.html").is_file()
+                    && lumen_engine::lensfun_path(&dir).is_dir(),
                 "LUMEN_ROOT に現像エンジンが見つかりません。"
             );
             dir

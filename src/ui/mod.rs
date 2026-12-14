@@ -5,6 +5,7 @@ mod dialogs;
 mod edit;
 mod grid;
 mod icons;
+mod masks;
 mod widgets;
 
 use crate::library::{App, QueryMap};
@@ -100,6 +101,8 @@ pub(crate) enum Tool {
     Edit,
     Presets,
     Crop,
+    Heal,
+    Mask,
     Info,
     History,
 }
@@ -178,6 +181,15 @@ pub struct Lumen {
     pub(crate) pan: Vec2,
     pub(crate) crop_draft: Option<[f32; 4]>,
     pub(crate) crop_ratio: f32,
+    /// Selected mask, the "new mask" page, and the mask-range overlay.
+    pub(crate) mask_sel: usize,
+    pub(crate) mask_new: bool,
+    pub(crate) inspect: bool,
+    /// Brush size as a fraction of the frame's short side, and its mode.
+    pub(crate) brush: f32,
+    pub(crate) brush_erase: bool,
+    /// The stroke being drawn, in frame coordinates.
+    pub(crate) stroke: Vec<[f32; 2]>,
 
     pub(crate) presets: Vec<V>,
     pub(crate) sections: HashSet<&'static str>,
@@ -317,6 +329,12 @@ impl Lumen {
             pan: Vec2::ZERO,
             crop_draft: None,
             crop_ratio: 0.,
+            mask_sel: 0,
+            mask_new: false,
+            inspect: false,
+            brush: 0.04,
+            brush_erase: false,
+            stroke: Vec::new(),
             presets: Vec::new(),
             sections: ["light", "color"].into_iter().collect(),
             color_band: 0,
@@ -661,6 +679,7 @@ impl Lumen {
             "live": live,
             "liveEdge": if live || ai { 0 } else { self.live_edge(full) },
             "thumbnail": !live && self.tool != Tool::Crop,
+            "inspect": if self.tool == Tool::Mask && self.inspect { self.mask_sel as i64 } else { -1 },
         });
         let job = Job {
             seq: self.render_seq,
@@ -840,6 +859,10 @@ impl Lumen {
                                 self.zoom = 0.;
                                 self.pan = Vec2::ZERO;
                                 self.crop_draft = None;
+                                self.mask_sel = 0;
+                                self.mask_new = false;
+                                self.inspect = false;
+                                self.stroke.clear();
                                 if self.tool == Tool::Crop {
                                     self.tool = Tool::Edit;
                                 }
@@ -1079,6 +1102,14 @@ impl Lumen {
                     self.grid = false;
                     self.set_tool(Tool::Info)
                 }
+                Key::H if self.photo.is_some() => {
+                    self.grid = false;
+                    self.set_tool(Tool::Heal)
+                }
+                Key::M if self.photo.is_some() => {
+                    self.grid = false;
+                    self.set_tool(Tool::Mask)
+                }
                 Key::P => self.show_library = !self.show_library,
                 Key::Backslash | Key::Y => self.toggle_before(),
                 Key::Num0 => self.mark("rating", None),
@@ -1119,7 +1150,9 @@ impl Lumen {
                     self.pan = Vec2::ZERO;
                     self.request_render(false)
                 }
-                Key::Escape if self.tool == Tool::Crop => self.set_tool(Tool::Edit),
+                Key::Escape if matches!(self.tool, Tool::Crop | Tool::Heal | Tool::Mask) => {
+                    self.set_tool(Tool::Edit)
+                }
                 Key::F11 => {
                     let full = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
                     ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(!full))
@@ -1173,12 +1206,18 @@ impl Lumen {
     }
 
     pub(crate) fn set_tool(&mut self, tool: Tool) {
-        let crop = self.tool == Tool::Crop || tool == Tool::Crop;
+        let redraw = [Tool::Crop, Tool::Mask]
+            .iter()
+            .any(|t| self.tool == *t || tool == *t);
         if self.tool == Tool::Crop && tool != Tool::Crop {
             self.crop_draft = None;
         }
+        if tool == Tool::Mask {
+            self.mask_new = false;
+        }
+        self.stroke.clear();
         self.tool = tool;
-        if crop {
+        if redraw {
             self.request_render(false)
         }
     }
@@ -1398,6 +1437,15 @@ impl eframe::App for Lumen {
                 .show(ui, |ui| self.library_panel(ui));
         }
         if !self.grid && self.photo.is_some() {
+            egui::Panel::right("rail")
+                .exact_size(46.)
+                .resizable(false)
+                .frame(
+                    egui::Frame::new()
+                        .fill(BASE)
+                        .inner_margin(egui::Margin::symmetric(5, 8)),
+                )
+                .show(ui, |ui| self.tool_rail(ui));
             egui::Panel::right("editor")
                 .resizable(true)
                 .default_size(330.)

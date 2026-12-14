@@ -82,10 +82,25 @@ pub fn facets(info: &V, marks: &V) -> V {
     let camera = clean(&e["model"]).or_else(|| clean(&e["camera"]).map(|c| model(&c, &make)));
     put("make", (!make.is_empty()).then(|| json!(make)));
     put("cam", camera.map(V::from));
-    put("lens", clean(&e["lensModel"]).or_else(|| clean(&e["lens"])).map(V::from));
+    put(
+        "lens",
+        clean(&e["lensModel"])
+            .or_else(|| clean(&e["lens"]))
+            .map(V::from),
+    );
     put("iso", number(&e["iso"]).map(|n| json!(n.round() as u64)));
-    put("ap", number(&e["fNumber"]).or_else(|| number(&e["aperture"])).map(|n| json!(round(n, 1))));
-    put("fl", number(&e["focalLength"]).or_else(|| number(&e["focal_mm"])).map(|n| json!(round(n, 1))));
+    put(
+        "ap",
+        number(&e["fNumber"])
+            .or_else(|| number(&e["aperture"]))
+            .map(|n| json!(round(n, 1))),
+    );
+    put(
+        "fl",
+        number(&e["focalLength"])
+            .or_else(|| number(&e["focal_mm"]))
+            .map(|n| json!(round(n, 1))),
+    );
     put(
         "ss",
         seconds(&e["exposureTime"])
@@ -93,16 +108,27 @@ pub fn facets(info: &V, marks: &V) -> V {
             .or_else(|| seconds(&e["shutter"]))
             .map(|n| json!(n)),
     );
-    let bias = e["exposure_bias"].as_f64().or_else(|| e["exposureBias"].as_f64());
-    put("ev", bias.filter(|n| n.is_finite()).map(|n| json!(round(n, 2))));
+    let bias = e["exposure_bias"]
+        .as_f64()
+        .or_else(|| e["exposureBias"].as_f64());
+    put(
+        "ev",
+        bias.filter(|n| n.is_finite()).map(|n| json!(round(n, 2))),
+    );
     put("flash", e["flash"].as_bool().map(V::from));
     for (k, key) in [("country", "country"), ("state", "state"), ("city", "city")] {
         put(k, clean(&e[key]).map(V::from));
     }
-    let gps = e["latitude"].as_f64().zip(e["longitude"].as_f64()).is_some()
+    let gps = e["latitude"]
+        .as_f64()
+        .zip(e["longitude"].as_f64())
+        .is_some()
         || e["gps"].as_array().is_some_and(|a| a.len() == 2);
     put("gps", gps.then_some(V::Bool(true)));
-    put("size", e["fileSizeInByte"].as_u64().filter(|n| *n > 0).map(V::from));
+    put(
+        "size",
+        e["fileSizeInByte"].as_u64().filter(|n| *n > 0).map(V::from),
+    );
     let mut kw = Vec::new();
     words(&e["keywords"], &mut kw);
     words(&marks["tags"], &mut kw);
@@ -141,7 +167,9 @@ mod tests {
             "gps":[35.0,135.7],"keywords":["temple","autumn"],"flash":false,"exposure_bias":-0.33}});
         let a = facets(&immich, &json!({}));
         let b = facets(&lc, &json!({"tags":"autumn, trip"}));
-        for k in ["make", "cam", "lens", "iso", "ap", "fl", "ss", "city", "country", "gps"] {
+        for k in [
+            "make", "cam", "lens", "iso", "ap", "fl", "ss", "city", "country", "gps",
+        ] {
             assert_eq!(a[k], b[k], "{k}");
         }
         assert_eq!(a["cam"], "NIKON Z 8");
@@ -154,7 +182,10 @@ mod tests {
 
     #[test]
     fn empty_and_odd_values_are_left_out() {
-        let f = facets(&json!({"exif":{"iso":0,"fNumber":"x","model":"  ","exposureTime":"1/0"}}), &json!({}));
+        let f = facets(
+            &json!({"exif":{"iso":0,"fNumber":"x","model":"  ","exposureTime":"1/0"}}),
+            &json!({}),
+        );
         assert_eq!(f, json!({}));
         assert_eq!(seconds(&json!("2.5\"")), Some(2.5));
         assert_eq!(seconds(&json!("1/8")), Some(0.125));
