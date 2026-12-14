@@ -387,7 +387,7 @@ fn open_app(url: &str) -> Result<()> {
 }
 fn runtime_root_at(exe: &std::path::Path) -> Result<PathBuf> {
     let has_resources = |p: &std::path::Path| {
-        p.join("static/index.html").is_file() && lumen_engine::lightcraft_path(p).is_file()
+        p.join("static/index.html").is_file() && lumen_engine::lensfun_path(p).is_dir()
     };
     #[cfg(target_os = "macos")]
     if let Some(contents) = exe.parent().and_then(std::path::Path::parent)
@@ -437,9 +437,8 @@ fn bundle_uses_only_its_own_resources() -> Result<()> {
     let assets = bundle.join("Resources");
     for base in [&bundle, &assets] {
         fs::create_dir_all(base.join("static"))?;
-        fs::create_dir_all(base.join("native"))?;
+        fs::create_dir_all(lumen_engine::lensfun_path(base))?;
         fs::write(base.join("static/index.html"), "")?;
-        fs::write(lumen_engine::lightcraft_path(base), "")?;
     }
     assert_eq!(runtime_root_at(&exe)?, assets);
     fs::remove_file(assets.join("static/index.html"))?;
@@ -465,7 +464,7 @@ fn launch() -> Result<()> {
         Some(dir) => {
             let dir = PathBuf::from(dir);
             ensure!(
-                dir.join("static/index.html").is_file() && lumen_engine::lightcraft_path(&dir).is_file(),
+                dir.join("static/index.html").is_file() && lumen_engine::lensfun_path(&dir).is_dir(),
                 "LUMEN_ROOT に現像エンジンが見つかりません。"
             );
             dir

@@ -2,7 +2,7 @@ use anyhow::Result;
 use image::Rgb;
 use lumen_engine::{Rgb16Image, auto, develop, merge, metadata, render, setup};
 use serde_json::{Value, json};
-use std::{fs, path::PathBuf, process::Command};
+use std::{fs, path::{Path, PathBuf}};
 
 fn root() -> PathBuf {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -59,6 +59,26 @@ fn develop_from_rgb16_continues_full_precision() -> Result<()> {
     Ok(())
 }
 
+/// The inputs of `lightcraft-cli synth-merge`: bracketed DNGs or overlapping PNG views.
+fn synth(mode: &str, dir: &Path) -> Result<()> {
+    use lightcraft_merge::synth;
+    fs::create_dir_all(dir)?;
+    if mode == "hdr" {
+        for (k, bytes) in synth::bracket_dngs(1800, 1200, &[-2.0, 0.0, 2.0]).map_err(|e| anyhow::anyhow!("{e}"))?.into_iter().enumerate() {
+            fs::write(dir.join(format!("bracket-{k}.dng")), bytes)?;
+        }
+    } else {
+        let views = synth::pano_views(1200, 900, 1000.0, &[-50.0, -25.0, 0.0, 25.0, 50.0]).map_err(|e| anyhow::anyhow!("{e}"))?;
+        for (k, view) in views.into_iter().enumerate() {
+            let img = view.to_srgb8();
+            let png = lightcraft_codecs::encode_png(&lightcraft_codecs::EncodeImage::rgba8(&img), &lightcraft_codecs::EncodeMeta::default())
+                .map_err(|e| anyhow::anyhow!("{e}"))?;
+            fs::write(dir.join(format!("view-{k}.png")), png)?;
+        }
+    }
+    Ok(())
+}
+
 #[test]
 fn merge_isolated_originals() -> Result<()> {
     let dir = tempfile::tempdir()?;
@@ -67,12 +87,7 @@ fn merge_isolated_originals() -> Result<()> {
         ("panorama", json!({"projection":"spherical"})),
     ] {
         let src = dir.path().join(format!("{mode} 写真"));
-        let status = Command::new(lumen_engine::lightcraft_path(&root()))
-            .args(["synth-merge", mode, "-o"])
-            .arg(&src)
-            .output()?
-            .status;
-        assert!(status.success());
+        synth(mode, &src)?;
         let mut inputs = fs::read_dir(&src)?
             .map(|entry| entry.map(|e| e.path()))
             .collect::<std::io::Result<Vec<_>>>()?;

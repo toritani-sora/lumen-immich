@@ -31,8 +31,8 @@ android {
         applicationId 'jp.lumenstudio.mobile'
         minSdk 26
         targetSdk 36
-        versionCode 10401
-        versionName '1.4.1'
+        versionCode 10500
+        versionName '1.5.0'
     }
     signingConfigs {
         release {
@@ -57,10 +57,11 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
     sourceSets.main.assets.srcDirs += [bundledUI]
-    // liblumen.so and liblightcraft.so are executables built with the Android NDK
-    // (see engine/README.md). Android runs them only from the extracted library folder.
+    // liblumen.so is an executable built with the Android NDK, LightCraft included
+    // (see engine/README.md). Android runs it only from the extracted library folder.
     sourceSets.main.jniLibs.srcDirs += [rootProject.file('engine')]
-    packaging { jniLibs { useLegacyPackaging = true } }
+    // The separate LightCraft program of 1.4 is no longer used.
+    packaging { jniLibs { useLegacyPackaging = true; excludes += ['**/liblightcraft.so'] } }
 }
 
 tasks.named('preBuild').configure { dependsOn syncUI }

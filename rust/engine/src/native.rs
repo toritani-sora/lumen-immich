@@ -1,24 +1,32 @@
-//! The file-only bridge to the bundled Rust LightCraft CLI.
+//! LightCraft, built into Lumen.
+//!
+//! Lumen develops with the LightCraft engine (MIT OR Apache-2.0) as a Rust
+//! library. Earlier versions ran the `lightcraft-cli` program for every
+//! render; the same commands now run in this process. A one-shot render opens
+//! a fresh LightCraft session, imports the original, merges Lumen's translated
+//! settings and exports a 16-bit TIFF in memory, exactly as `lightcraft-cli
+//! render` did. While a photo is being edited, one session keeps it decoded so
+//! a slider change only develops again.
 
 use crate::{
     ROOT, Rgb16Image,
     settings::{flag, number, translate},
 };
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use image::{DynamicImage, ImageReader};
+use lightcraft_engine::{Session, catalog::PhotoId, export};
 use serde_json::{Value, json};
 use std::{
     collections::{HashSet, VecDeque},
-    env, fs,
-    io::{BufRead, BufReader, Read, Seek, Write},
+    fs,
+    io::{Cursor, Read},
+    panic::{AssertUnwindSafe, catch_unwind},
     path::{Path, PathBuf, absolute},
-    process::{Child, ChildStdin, Command, Stdio},
-    sync::{Condvar, Mutex, mpsc},
+    sync::{Condvar, Mutex, Once},
     thread,
-    time::{Duration, Instant, SystemTime},
+    time::SystemTime,
 };
-use tempfile::{Builder, tempdir, tempfile};
-use wait_timeout::ChildExt;
+use tempfile::{Builder, tempdir};
 
 const RAW_EXTENSIONS: &str = "3fr ari arw bay bmq cap cine cr2 cr3 crw cs1 dc2 dcr dcs dng drf eip erf fff gpr iiq k25 kc2 kdc mdc mef mos mrw nef nrw orf pef ptx pxn r3d raf raw rw2 rwl rwz sr2 srf srw x3f";
 static ACTIVE: Mutex<u8> = Mutex::new(0);
@@ -43,84 +51,82 @@ impl Drop for Slot {
     }
 }
 
-/// The CLI lives beside the bundled lens profiles, never on the system PATH.
-pub fn lightcraft_path(root: &Path) -> PathBuf {
-    root.join("native")
-        .join(format!("lightcraft-cli{}", env::consts::EXE_SUFFIX))
+/// The lens profiles that ship with Lumen. Its presence marks a runtime folder.
+pub fn lensfun_path(root: &Path) -> PathBuf {
+    root.join("native").join("lensfun")
 }
 
-fn command(action: &str) -> Result<Command> {
-    let root = ROOT.get().context("現像用フォルダーが未設定です。")?;
-    let mut cmd = Command::new(lightcraft_path(root));
-    cmd.arg(action).stdin(Stdio::null()).stderr(Stdio::null());
-    // Disable inherited desktop, automation and remote worker configuration.
-    for (key, _) in env::vars_os() {
-        if key
-            .to_string_lossy()
-            .to_ascii_uppercase()
-            .starts_with("LIGHTCRAFT_")
-        {
-            cmd.env_remove(key);
+const UNREADABLE: &str = "LightCraft でこの画像を開けません。形式やファイルの状態を確認してください。";
+
+/// A LightCraft session like `lightcraft-cli`'s, with Lumen's lens profiles.
+fn session() -> Session {
+    static LENSES: Once = Once::new();
+    LENSES.call_once(|| {
+        if let Some(root) = ROOT.get() {
+            lightcraft_engine::lens_profiles::use_dir(Some(lensfun_path(root)));
         }
-    }
-    let profiles = env::var_os("LIGHTCRAFT_LENSFUN_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("native/lensfun"));
-    cmd.env("LIGHTCRAFT_CONFIG_DIR", "")
-        .env("LIGHTCRAFT_LENSFUN_DIR", profiles);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
-    }
-    Ok(cmd)
+    });
+    Session::new()
+        .with_fs()
+        .with_default_denoise_models()
+        .with_system_clock()
 }
 
-fn run(cmd: &mut Command, merging: bool) -> Result<Vec<u8>> {
-    let _slot = Slot::acquire();
-    // A large metadata reply must not block on a full stdout pipe while we
-    // wait. The anonymous temporary file is closed and deleted on return.
-    let mut output = tempfile()?;
-    let mut child = cmd
-        .stdout(output.try_clone()?)
-        .spawn()
-        .context("LightCraft CLI を起動できません。")?;
-    let limit = Duration::from_secs(if merging { 900 } else { 300 });
-    let result = match child.wait_timeout(limit) {
-        Ok(Some(status)) => status,
-        _ => {
-            let _ = child.kill();
-            let _ = child.wait();
-            bail!("現像処理がタイムアウトしました。")
-        }
-    };
-    if !result.success() {
-        if merging {
-            bail!("写真を結合できません。構図の重なりや露出の違いを確認してください。");
-        }
-        bail!("LightCraft でこの画像を開けません。形式やファイルの状態を確認してください。");
-    }
-    output.rewind()?;
-    let mut bytes = Vec::new();
-    output.take(16 << 20).read_to_end(&mut bytes)?;
-    Ok(bytes)
+/// Run LightCraft code without letting a decoder failure take Lumen down.
+fn guarded<T>(work: impl FnOnce() -> Result<T>) -> Result<T> {
+    catch_unwind(AssertUnwindSafe(work)).unwrap_or_else(|_| Err(anyhow!(UNREADABLE)))
+}
+
+fn execute(s: &mut Session, command: &str, params: Value) -> Result<Value> {
+    s.execute(command, &params).map_err(|_| anyhow!(UNREADABLE))
+}
+
+/// A new session with `path` imported and selected.
+fn open(path: &Path) -> Result<(Session, PhotoId)> {
+    let mut s = session();
+    let reply = execute(&mut s, "library.import", json!({"paths":[absolute(path)?]}))?;
+    let id = reply["imported"][0].as_u64().context(UNREADABLE)?;
+    execute(&mut s, "library.select", json!({"ids":[id],"active":id}))?;
+    Ok((s, PhotoId(id)))
 }
 
 fn query(path: &Path, action: &str) -> Result<Value> {
-    let out = run(
-        command("run")?
-            .arg("--import")
-            .arg(absolute(path)?)
-            .arg(action),
-        false,
-    )?;
-    let mut reply: Value =
-        serde_json::from_slice(&out).context("現像エンジンの応答を読み取れません。")?;
-    ensure!(
-        reply["ok"] == true && reply["result"].is_object(),
-        "現像エンジンが処理を完了できませんでした。"
-    );
-    Ok(reply["result"].take())
+    let _slot = Slot::acquire();
+    guarded(|| {
+        let (mut s, _) = open(path)?;
+        execute(&mut s, action, json!({}))
+    })
+}
+
+fn decode_tiff(bytes: &[u8]) -> Result<Rgb16Image> {
+    // Only LightCraft's own TIFF reaches this decoder. Panoramas may exceed
+    // image's default allocation limit.
+    let mut reader = ImageReader::with_format(Cursor::new(bytes), image::ImageFormat::Tiff);
+    reader.no_limits();
+    match reader.decode().context("16 ビット TIFF を開けません。")? {
+        DynamicImage::ImageRgb16(rgb) => Ok(rgb),
+        _ => bail!("16 ビットの RGB データを取得できません。"),
+    }
+}
+
+/// `lightcraft-cli render IN -o OUT.tif --settings edits --size edge` with
+/// `bitDepth=16`, `metadata=none` and `tiffCompression=none`, in memory.
+fn process(path: &Path, edits: &Value, edge: u32) -> Result<Rgb16Image> {
+    let _slot = Slot::acquire();
+    let tiff = guarded(|| {
+        let (mut s, id) = open(path)?;
+        if edits.as_object().is_some_and(|o| !o.is_empty()) {
+            execute(&mut s, "develop.merge", json!({"settings": edits}))?;
+        }
+        let options = export::ExportOptions::from_params(&json!({
+            "quality": 92, "longEdge": edge, "format": "tif", "bitDepth": 16,
+            "metadata": "none", "tiffCompression": "none"
+        }))
+        .map_err(|e| anyhow!(e.to_string()))?;
+        let exported = export::export_photo(&mut s, id, &options, 1).map_err(|_| anyhow!(UNREADABLE))?;
+        Ok(exported.bytes)
+    })?;
+    decode_tiff(&tiff)
 }
 
 fn extension(path: &Path) -> String {
@@ -222,37 +228,6 @@ pub fn auto(path: &Path) -> Result<Value> {
     Ok(values)
 }
 
-fn process(path: &Path, edits: Value, edge: u32, work: &Path) -> Result<Rgb16Image> {
-    let output = work.join("developed.tif");
-    let mut cmd = command("render")?;
-    cmd.arg(absolute(path)?)
-        .arg("-o")
-        .arg(&output)
-        .args([
-            "--opt",
-            "bitDepth=16",
-            "--opt",
-            "metadata=none",
-            "--opt",
-            "tiffCompression=none",
-            "--size",
-        ])
-        .arg(edge.to_string());
-    if edits.as_object().is_some_and(|o| !o.is_empty()) {
-        let file = work.join("edits.json");
-        fs::write(&file, serde_json::to_vec(&edits)?)?;
-        cmd.arg("--settings").arg(file);
-    }
-    run(&mut cmd, false)?;
-    // Only our own TIFF can reach this decoder. Panoramas may exceed image's
-    // default allocation limit, so use the dimensions LightCraft wrote.
-    let mut reader = ImageReader::open(&output)?;
-    reader.no_limits();
-    match reader.decode().context("16 ビット TIFF を開けません。")? {
-        DynamicImage::ImageRgb16(rgb) => Ok(rgb),
-        _ => bail!("16 ビットの RGB データを取得できません。"),
-    }
-}
 
 /// Render directly from the original, using the camera white balance as
 /// the anchor for adjustments. Zero long edge means full resolution.
@@ -264,36 +239,20 @@ pub fn render(path: &Path, settings: &Value, edge: u32) -> Result<Rgb16Image> {
         None
     };
     let edits = translate(settings, info.as_ref().map(|v| &v["wb"]))?;
-    let work = tempdir()?;
-    process(path, edits, edge, work.path())
+    process(path, &edits, edge)
 }
 
-/// One LightCraft process that stays open while a photo is being edited.
-///
-/// A one-shot `render` reads and demosaics the original every time. This
-/// session imports the photo once and keeps LightCraft's decoded source in
-/// memory, so a slider change only develops again. Each frame resets the photo
-/// to its import defaults, merges the same translated settings and exports the
-/// same 16-bit TIFF as `render`, so the pixels match the one-shot path.
+/// The photo being edited, kept decoded between frames.
 struct Live {
-    child: Child,
-    input: ChildStdin,
-    lines: mpsc::Receiver<String>,
+    session: Session,
+    id: PhotoId,
     path: PathBuf,
     stamp: (SystemTime, u64),
-    next: u64,
     frames: u32,
 }
 static LIVE: Mutex<Option<Live>> = Mutex::new(None);
 // The undo history of a session grows with every frame; start a new one now and then.
-const LIVE_FRAMES: u32 = 400;
-
-impl Drop for Live {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
+const LIVE_FRAMES: u32 = 2000;
 
 fn stamp(path: &Path) -> Result<(SystemTime, u64)> {
     let m = fs::metadata(path)?;
@@ -302,91 +261,12 @@ fn stamp(path: &Path) -> Result<(SystemTime, u64)> {
 
 impl Live {
     fn start(path: &Path) -> Result<Self> {
-        let mut cmd = command("mcp")?;
-        cmd.arg("--compact").stdin(Stdio::piped()).stdout(Stdio::piped());
-        let mut child = cmd.spawn().context("LightCraft CLI を起動できません。")?;
-        let (Some(input), Some(output)) = (child.stdin.take(), child.stdout.take()) else {
-            let _ = child.kill();
-            bail!("LightCraft CLI を起動できません。");
-        };
-        let (tx, lines) = mpsc::channel();
-        thread::spawn(move || {
-            for line in BufReader::new(output).lines() {
-                let Ok(line) = line else { break };
-                if tx.send(line).is_err() {
-                    break;
-                }
-            }
-        });
-        let mut live = Live {
-            child,
-            input,
-            lines,
-            path: path.to_path_buf(),
-            stamp: stamp(path)?,
-            next: 0,
-            frames: 0,
-        };
-        live.request(
-            "initialize",
-            json!({"protocolVersion":"2025-06-18","capabilities":{},
-                   "clientInfo":{"name":"Lumen","version":env!("CARGO_PKG_VERSION")}}),
-            Duration::from_secs(60),
-        )?;
-        writeln!(live.input, "{}", json!({"jsonrpc":"2.0","method":"notifications/initialized"}))?;
-        let reply = live.batch(json!([{"id":"library.import","params":{"paths":[absolute(path)?]}}]))?;
-        let id = reply["results"][0]["result"]["imported"][0]
-            .as_u64()
-            .context("LightCraft でこの画像を開けません。形式やファイルの状態を確認してください。")?;
-        live.batch(json!([{"id":"library.select","params":{"ids":[id],"active":id}}]))?;
-        Ok(live)
+        let (session, id) = guarded(|| open(path))?;
+        Ok(Live { session, id, path: path.to_path_buf(), stamp: stamp(path)?, frames: 0 })
     }
 
-    fn request(&mut self, method: &str, params: Value, limit: Duration) -> Result<Value> {
-        self.next += 1;
-        let id = self.next;
-        writeln!(
-            self.input,
-            "{}",
-            json!({"jsonrpc":"2.0","id":id,"method":method,"params":params})
-        )?;
-        self.input.flush()?;
-        let deadline = Instant::now() + limit;
-        loop {
-            let left = deadline.saturating_duration_since(Instant::now());
-            let line = self
-                .lines
-                .recv_timeout(left)
-                .map_err(|_| anyhow::anyhow!("現像処理がタイムアウトしました。"))?;
-            let Ok(mut reply) = serde_json::from_str::<Value>(&line) else {
-                continue;
-            };
-            if reply["id"] != id {
-                continue;
-            }
-            ensure!(reply.get("error").is_none(), "現像エンジンが処理を完了できませんでした。");
-            return Ok(reply["result"].take());
-        }
-    }
-
-    fn batch(&mut self, steps: Value) -> Result<Value> {
-        let reply = self.request(
-            "tools/call",
-            json!({"name":"command_batch","arguments":{"steps":steps}}),
-            Duration::from_secs(300),
-        )?;
-        let text = reply["content"][0]["text"].as_str().unwrap_or_default();
-        let result: Value = serde_json::from_str(text).unwrap_or(Value::Null);
-        ensure!(
-            reply["isError"] != true && result["failed"] == 0,
-            "LightCraft でこの画像を開けません。形式やファイルの状態を確認してください。"
-        );
-        Ok(result)
-    }
-
-    /// The photo developed with `edits` (LightCraft settings), fitted in
-    /// `size` pixels. LightCraft renders it from the decoded source it keeps,
-    /// as its own editor does, and returns an 8-bit sRGB PNG.
+    /// The photo developed with `edits` (LightCraft settings), fitted in `size`
+    /// pixels, from the source LightCraft keeps decoded, as its own editor does.
     fn preview(&mut self, edits: &Value, size: u32) -> Result<Rgb16Image> {
         self.frames += 1;
         let settings = if edits.as_object().is_some_and(|o| !o.is_empty()) {
@@ -394,71 +274,35 @@ impl Live {
         } else {
             json!({})
         };
-        self.batch(json!([
-            {"id":"develop.reset"},
-            {"id":"develop.merge","params":{"settings":settings}}
-        ]))?;
-        let size = if size == 0 { 16384 } else { size.clamp(16, 16384) };
-        let reply = self.request(
-            "tools/call",
-            json!({"name":"render_preview","arguments":{"max_side":size,"format":"png"}}),
-            Duration::from_secs(300),
-        )?;
-        let data = reply["content"]
-            .as_array()
-            .and_then(|c| c.iter().find(|v| v["type"] == "image"))
-            .and_then(|v| v["data"].as_str())
-            .filter(|_| reply["isError"] != true)
-            .context("現像エンジンが処理を完了できませんでした。")?;
-        let png = base64(data).context("現像エンジンの応答を読み取れません。")?;
-        let image = image::load_from_memory_with_format(&png, image::ImageFormat::Png)
-            .context("現像結果を読み取れません。")?
-            .into_rgb8();
-        let (w, h) = image.dimensions();
-        let wide = image.into_raw().into_iter().map(|v| u16::from(v) * 257).collect();
-        Rgb16Image::from_raw(w, h, wide).context("現像結果を読み取れません。")
+        let size = if size == 0 { 16384 } else { size.clamp(16, 16384) } as usize;
+        let (s, id) = (&mut self.session, self.id);
+        let image = guarded(|| {
+            execute(s, "develop.reset", json!({}))?;
+            execute(s, "develop.merge", json!({"settings": settings}))?;
+            s.render_now(id, size, size).map_err(|_| anyhow!(UNREADABLE))
+        })?
+        .image;
+        let wide = image
+            .data
+            .iter()
+            .flat_map(|p| [p[0], p[1], p[2]])
+            .map(|v| u16::from(v) * 257)
+            .collect();
+        Rgb16Image::from_raw(image.width as u32, image.height as u32, wide).context("現像結果を読み取れません。")
     }
-}
-
-fn base64(text: &str) -> Option<Vec<u8>> {
-    let value = |c: u8| match c {
-        b'A'..=b'Z' => Some(c - b'A'),
-        b'a'..=b'z' => Some(c - b'a' + 26),
-        b'0'..=b'9' => Some(c - b'0' + 52),
-        b'+' => Some(62),
-        b'/' => Some(63),
-        _ => None,
-    };
-    let bytes = text.trim_end_matches('=').as_bytes();
-    let mut out = Vec::with_capacity(bytes.len() * 3 / 4);
-    let (mut acc, mut bits) = (0u32, 0);
-    for &c in bytes {
-        acc = (acc << 6) | u32::from(value(c)?);
-        bits += 6;
-        if bits >= 8 {
-            bits -= 8;
-            out.push((acc >> bits) as u8);
-        }
-    }
-    Some(out)
 }
 
 fn develop_live(path: &Path, edits: &Value, size: u32) -> Result<Rgb16Image> {
     let mut live = LIVE.lock().unwrap_or_else(|p| p.into_inner());
     let now = stamp(path)?;
-    let reuse = live.as_mut().is_some_and(|l| {
-        l.path == path
-            && l.stamp == now
-            && l.frames < LIVE_FRAMES
-            && matches!(l.child.try_wait(), Ok(None))
-    });
+    let reuse = live
+        .as_ref()
+        .is_some_and(|l| l.path == path && l.stamp == now && l.frames < LIVE_FRAMES);
     if !reuse {
         *live = None;
         *live = Some(Live::start(path)?);
     }
-    let Some(session) = live.as_mut() else {
-        bail!("LightCraft CLI を起動できません。")
-    };
+    let Some(session) = live.as_mut() else { bail!(UNREADABLE) };
     let image = session.preview(edits, size);
     if image.is_err() {
         *live = None;
@@ -477,16 +321,12 @@ fn live_edits(path: &Path, settings: &Value) -> Result<(PathBuf, Value)> {
 }
 
 /// A preview frame while a control is being dragged. The first frame of a
-/// photo reads the original; later ones reuse the decoded source. Falls back to
-/// the one-shot render if the session cannot be used.
+/// photo reads the original; later ones reuse the decoded source.
 pub fn render_live(path: &Path, settings: &Value, size: u32) -> Result<Rgb16Image> {
     let (path, edits) = live_edits(path, settings)?;
     match develop_live(&path, &edits, size) {
         Ok(image) => Ok(image),
-        Err(_) => {
-            let work = tempdir()?;
-            process(&path, edits, size, work.path())
-        }
+        Err(_) => process(&path, &edits, size),
     }
 }
 
@@ -496,10 +336,7 @@ pub fn warm_live(path: &Path, settings: &Value, size: u32) {
     let Ok((path, edits)) = live_edits(path, settings) else {
         return;
     };
-    if LIVE
-        .try_lock()
-        .is_ok_and(|l| l.as_ref().is_some_and(|l| l.path == path))
-    {
+    if LIVE.try_lock().is_ok_and(|l| l.as_ref().is_some_and(|l| l.path == path)) {
         return;
     }
     thread::spawn(move || {
@@ -507,7 +344,7 @@ pub fn warm_live(path: &Path, settings: &Value, size: u32) {
     });
 }
 
-/// Close the editing session, e.g. before the app quits.
+/// Release the editing session, e.g. when the cache is cleared.
 pub fn close_live() {
     *LIVE.lock().unwrap_or_else(|p| p.into_inner()) = None;
 }
@@ -523,7 +360,7 @@ pub fn develop(rgb: &Rgb16Image, settings: &Value) -> Result<Rgb16Image> {
     let input = work.path().join("source.tif");
     rgb.save(&input)
         .context("16 ビットの中間画像を作成できません。")?;
-    process(&input, edits, 0, work.path())
+    process(&input, &edits, 0)
 }
 
 /// Keep source order and originals intact. LightCraft writes beside the
@@ -559,22 +396,21 @@ pub fn merge(paths: &[PathBuf], target: &Path, options: &Value) -> Result<()> {
         ),
         "投影法の指定が無効です。"
     );
-    let mut cmd = command("merge")?;
-    cmd.arg(mode);
+    let mut params = json!({});
     if mode != "panorama" {
-        cmd.args(["--deghost", deghost]);
+        params["deghost"] = json!(deghost);
         if options["align"] == false {
-            cmd.arg("--no-align");
+            params["align"] = json!(false);
         }
     }
     if mode != "hdr" {
-        cmd.args(["--projection", projection, "--boundary-warp"])
-            .arg(number(options, "boundaryWarp", 0., 100., 0.).to_string());
+        params["projection"] = json!(projection);
+        params["boundaryWarp"] = json!(number(options, "boundaryWarp", 0., 100., 0.));
         if options["autoCrop"] != false && options["autocrop"] != false {
-            cmd.arg("--auto-crop");
+            params["autoCrop"] = json!(true);
         }
         if flag(options, "fillEdges") {
-            cmd.arg("--fill-edges");
+            params["fillEdges"] = json!(true);
         }
     }
     if mode == "hdr-panorama" {
@@ -583,23 +419,52 @@ pub fn merge(paths: &[PathBuf], target: &Path, options: &Value) -> Result<()> {
             (2..=paths.len() / 2).contains(&n) && paths.len().is_multiple_of(n),
             "同じ枚数の露出セットを 2 組以上選択してください。"
         );
-        cmd.arg("--bracket").arg(n.to_string());
+        params["bracket"] = json!(n);
     }
+    let command = match mode {
+        "hdr" => "merge.hdr",
+        "panorama" => "merge.panorama",
+        _ => "merge.hdrPanorama",
+    };
     let target = absolute(target)?;
     let parent = target.parent().context("保存先が無効です。")?;
     fs::create_dir_all(parent)?;
     let staging = Builder::new().prefix("lumen-merge-").tempdir_in(parent)?;
     let mut inputs = HashSet::new();
+    let mut staged = Vec::new();
     for (i, p) in paths.iter().enumerate() {
         metadata(p)?;
         let dst = staging
             .path()
             .join(format!("frame-{i:04}.{}", extension(p)));
         fs::copy(p, &dst)?;
-        inputs.insert(dst.canonicalize()?);
-        cmd.arg(dst);
+        let dst = dst.canonicalize()?;
+        inputs.insert(dst.clone());
+        staged.push(dst);
     }
-    let result: Value = serde_json::from_slice(&run(&mut cmd, true)?)?;
+    let _slot = Slot::acquire();
+    let result = guarded(|| {
+        let mut s = session();
+        let reply = execute(&mut s, "library.import", json!({"paths": staged}))?;
+        let mut ids: Vec<u64> = reply["imported"]
+            .as_array()
+            .map(|a| a.iter().filter_map(Value::as_u64).collect())
+            .unwrap_or_default();
+        ensure!(ids.len() == staged.len(), UNREADABLE);
+        // Keep the selection order.
+        ids.sort_by_key(|id| {
+            staged.iter().position(|f| {
+                s.catalog.photo(PhotoId(*id)).is_some_and(|ph| {
+                    matches!(&ph.source, lightcraft_engine::catalog::Source::File { path }
+                        if Path::new(path) == f.as_path())
+                })
+            })
+        });
+        params["ids"] = json!(ids);
+        s.execute(command, &params).map_err(|_| {
+            anyhow!("写真を結合できません。構図の重なりや露出の違いを確認してください。")
+        })
+    })?;
     let output = Path::new(
         result["path"]
             .as_str()
@@ -636,19 +501,5 @@ mod signature_tests {
             fs::write(&p, b"\xff\xd8").unwrap();
             assert!(raw(&p));
         }
-    }
-}
-
-#[cfg(test)]
-mod live_tests {
-    use super::base64;
-
-    #[test]
-    fn decodes_standard_base64() {
-        assert_eq!(base64("TWFu").unwrap(), b"Man");
-        assert_eq!(base64("TWE=").unwrap(), b"Ma");
-        assert_eq!(base64("TQ==").unwrap(), b"M");
-        assert_eq!(base64("").unwrap(), b"");
-        assert!(base64("T$Q=").is_none());
     }
 }

@@ -21,7 +21,6 @@ use std::{
 
 const EXECUTABLES: &[&str] = &[
     "/Lumen.app/Contents/MacOS/Lumen",
-    "/Lumen.app/Contents/Resources/native/lightcraft-cli",
     "/Lumen.app/Contents/Resources/native/libonnxruntime.dylib",
 ];
 const LINK: &str = "/Applications";

@@ -15,9 +15,9 @@ import tarfile
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = "1.4.1"
+VERSION = "1.5.0"
 CPU = {"x86_64": 0x01000007, "aarch64": 0x0100000C}
-EXEC = {"MacOS/Lumen", "Resources/native/lightcraft-cli", "Resources/native/libonnxruntime.dylib"}
+EXEC = {"MacOS/Lumen", "Resources/native/libonnxruntime.dylib"}
 
 
 def digest(path):
@@ -79,10 +79,10 @@ def stage(work):
     with zipfile.ZipFile(lc) as z:
         for entry in z.infolist():
             name=Path(entry.filename).name
-            if not entry.is_dir() and (name=="lightcraft-cli" or name.startswith(("NOTICE","README","OFL-","LICENSE"))):
+            # LightCraft is built into Lumen; only its notices are copied.
+            if not entry.is_dir() and name.startswith(("NOTICE","README","OFL-","LICENSE")):
                 with z.open(entry) as src,(native/name).open("xb") as dest:
                     shutil.copyfileobj(src,dest)
-    check(native/"lightcraft-cli","e7bbba6f94fba0dd978a74b5665735451a84ce846d6169176123b3edcf456bfb")
     with tarfile.open(ort) as z:
         for f,target in (("lib/libonnxruntime.1.23.2.dylib","libonnxruntime.dylib"),
                          ("ThirdPartyNotices.txt","ORT-ThirdPartyNotices.txt"),("LICENSE","ORT-LICENSE")):

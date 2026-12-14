@@ -429,9 +429,18 @@ function schedule(delay=100,force=false,live=false){
  if(live&&!delay){paint(seq,live).catch(failed);return}
  renderTimer=setTimeout(()=>paint(seq,live).catch(failed),delay)
 }
+// The size of a live frame follows how fast this computer develops, so a drag
+// stays smooth on a slow phone and sharp on a fast PC.
+let liveSize=0;
 function liveEdge(full){
  if(!full)return 0;
- return Math.min(full,Math.max(720,Math.round(Math.max(stage.clientWidth,stage.clientHeight)*Math.min(devicePixelRatio,2)*.55)))
+ const cap=Math.min(full,Math.max(720,Math.round(Math.max(stage.clientWidth,stage.clientHeight)*Math.min(devicePixelRatio,2)*.75)));
+ if(!liveSize)liveSize=Math.min(cap,960);
+ return Math.round(clamp(liveSize,Math.min(cap,400),cap))
+}
+function liveTook(ms){
+ if(ms>75)liveSize=Math.max(400,liveSize*.85);
+ else if(ms<40)liveSize=liveSize*1.08;
 }
 async function paint(seq,live=false){
  if(seq!==renderSeq||S.grid||!S.photo||S.cull)return;
@@ -449,8 +458,10 @@ async function paint(seq,live=false){
  if(!live)busy(settings.ai?'AI ノイズ除去中':p.source==='cloud'?'オリジナルを現像中':'現像中',450);
  try{
   const nodeThumbs=tool==='gradePage'&&!!settings.gradeGraph?.nodes?.length;
+  const started=performance.now();
   let blob=await api('render/'+p.id,{edits:settings,edge,inspect,nodeThumbs,thumbnail:!live&&tool!=='crop'&&!gradeView,
    live:!!live,liveEdge:live?0:(pocket||S.zoom<1?liveEdge(full):0)},true);
+  if(live===true&&edge)liveTook(performance.now()-started);
   if(!valid())return;
   if(nodeThumbs)blob=await GradePage.unpack(blob,settings.gradeGraph.nodes,valid);
   if(!valid())return;

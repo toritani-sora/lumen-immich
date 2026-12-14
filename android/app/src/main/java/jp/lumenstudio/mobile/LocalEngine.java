@@ -5,7 +5,6 @@ import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
-import android.system.Os;
 import android.util.Base64;
 import java.io.*;
 import java.net.InetAddress;
@@ -39,11 +38,11 @@ final class LocalEngine {
         if(process!=null&&process.isAlive()&&current!=null)return current;
         stop();
         File lib=new File(context.getApplicationInfo().nativeLibraryDir);
-        File engine=new File(lib,"liblumen.so"), develop=new File(lib,"liblightcraft.so");
-        if(!engine.isFile()||!develop.isFile())
+        File engine=new File(lib,"liblumen.so");
+        if(!engine.isFile())
             throw new EngineError("この端末の CPU に対応した現像エンジンが見つかりません。PC と接続して使ってください。");
         File root=new File(context.getFilesDir(),"engine");
-        prepare(context,root,develop);
+        prepare(context,root,engine);
         File home=new File(context.getFilesDir(),"library");
         File temp=new File(context.getCacheDir(),"engine-temp");
         if(!home.isDirectory()&&!home.mkdirs()||!temp.isDirectory()&&!temp.mkdirs())
@@ -82,13 +81,12 @@ final class LocalEngine {
         if(process!=null){process.destroy();process=null;}
     }
 
-    // Unpack the lens database and link the bundled LightCraft once per app update.
-    private static void prepare(Context context,File root,File develop) throws Exception {
+    // Unpack the lens database once per app update. LightCraft is built into liblumen.so.
+    private static void prepare(Context context,File root,File engine) throws Exception {
         PackageInfo info=context.getPackageManager().getPackageInfo(context.getPackageName(),0);
-        String stamp=info.lastUpdateTime+":"+develop.length();
+        String stamp=info.lastUpdateTime+":"+engine.length();
         File marker=new File(root,".installed");
-        File link=new File(root,"native/lightcraft-cli");
-        if(marker.isFile()&&link.exists()){
+        if(marker.isFile()){
             try(InputStream in=new FileInputStream(marker)){if(stamp.equals(Server.text(in,256)))return;}
         }
         if(isLink(root))root.delete();else delete(root);
@@ -98,7 +96,6 @@ final class LocalEngine {
         if(names!=null)for(String name:names)copy(context,"engine/lensfun/"+name,new File(lens,name));
         // The engine checks for its page; the app shows the UI bundled in the APK.
         copy(context,"static/index.html",new File(web,"index.html"));
-        Os.symlink(develop.getPath(),link.getPath());
         try(OutputStream out=new FileOutputStream(marker)){out.write(stamp.getBytes("UTF-8"));}
     }
     private static void copy(Context context,String asset,File target) throws IOException {

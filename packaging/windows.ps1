@@ -36,7 +36,7 @@ $files = @(
     Get-ChildItem -LiteralPath "$source\static" -File | Where-Object { $_.Extension -in '.css','.html','.js','.svg','.ttf','.txt','.wasm' }
     Get-ChildItem -LiteralPath "$source\samples" -File | Where-Object { $_.Extension -in '.dng','.jpg' }
     Get-ChildItem -LiteralPath "$source\models" -File | Where-Object { $_.Name -match '(\.onnx|\.onnx_data|\.txt|-LICENSE|-NOTICE)$' }
-    Get-ChildItem -LiteralPath "$source\native" -File | Where-Object { $_.Name -match '^(lightcraft-cli.exe|DirectML.dll|onnxruntime.dll|onnxruntime_providers_shared.dll|LICENSE-MIT|LICENSE-APACHE|NOTICE|README.md|.*\.txt)$' }
+    Get-ChildItem -LiteralPath "$source\native" -File | Where-Object { $_.Name -match '^(DirectML.dll|onnxruntime.dll|onnxruntime_providers_shared.dll|LICENSE-MIT|LICENSE-APACHE|NOTICE|README.md|.*\.txt)$' }
     Get-ChildItem -LiteralPath "$source\native\lensfun","$source\native\onnx-notices" -File |
         Where-Object { $_.Name -match '(\.xml|\.txt|\.md|COPYING.CC_BY-SA_3.0)$' }
 )
@@ -47,7 +47,7 @@ $paths = @($files | ForEach-Object {
     }
     $path
 })
-foreach ($path in 'Lumen.exe','static\index.html','static\reset.js','static\meters.wasm','native\lightcraft-cli.exe','native\onnxruntime.dll','native\DirectML.dll','models\NAFNet-SIDD-64.onnx','models\model.onnx_data') {
+foreach ($path in 'Lumen.exe','static\index.html','static\reset.js','static\meters.wasm','native\lensfun\SHA256SUMS.txt','native\onnxruntime.dll','native\DirectML.dll','models\NAFNet-SIDD-64.onnx','models\model.onnx_data') {
     if ($path -notin $paths) { throw "Missing installer file: $path" }
 }
 $size = [math]::Ceiling(($files | Measure-Object Length -Sum).Sum / 1024)
