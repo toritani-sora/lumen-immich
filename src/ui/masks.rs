@@ -51,6 +51,7 @@ impl Lumen {
             (Tool::Crop, icons::CROP, "切り抜きと回転（C）"),
             (Tool::Heal, icons::ERASER, "削除（H）"),
             (Tool::Mask, icons::CIRCLE_DASHED, "マスク（M）"),
+            (Tool::Grade, icons::PALETTE, "カラー（ノード）"),
         ];
         ui.vertical_centered(|ui| {
             for (tool, icon, tip) in tools {

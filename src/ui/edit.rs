@@ -271,6 +271,7 @@ impl Lumen {
             Tool::Crop => "切り抜きと回転",
             Tool::Heal => "削除",
             Tool::Mask => "マスク",
+            Tool::Grade => "カラー",
             Tool::Info => "情報",
             Tool::History => "バージョン",
         };
@@ -286,6 +287,7 @@ impl Lumen {
                     Tool::Crop => self.crop_tool(ui),
                     Tool::Heal => self.heal_tool(ui),
                     Tool::Mask => self.mask_tool(ui),
+                    Tool::Grade => self.grade_tool(ui),
                     Tool::Info => self.info_tool(ui),
                     Tool::History => self.history_tool(ui),
                 }

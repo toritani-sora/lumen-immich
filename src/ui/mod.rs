@@ -7,6 +7,7 @@ mod filters;
 mod grid;
 mod icons;
 mod actions;
+mod grade;
 mod masks;
 #[path = "../../rust/meters/lib.rs"]
 #[allow(dead_code)]
@@ -115,6 +116,7 @@ pub(crate) enum Tool {
     Crop,
     Heal,
     Mask,
+    Grade,
     Info,
     History,
 }
@@ -233,6 +235,10 @@ pub struct Lumen {
     pub(crate) batch_undo: Option<(String, usize)>,
     /// Culling: panels hidden, the photo fills the window.
     pub(crate) cull: bool,
+    pub(crate) grade_node: usize,
+    pub(crate) grade_tab: usize,
+    pub(crate) grade_channel: usize,
+    pub(crate) grade_hue: usize,
     /// Tab hides every panel.
     pub(crate) hidden: bool,
     /// Photo shown beside the current one while comparing.
@@ -399,6 +405,10 @@ impl Lumen {
             clipboard: None,
             batch_undo: None,
             cull: false,
+            grade_node: 0,
+            grade_tab: 0,
+            grade_channel: 0,
+            grade_hue: 0,
             hidden: false,
             pair: None,
         };
