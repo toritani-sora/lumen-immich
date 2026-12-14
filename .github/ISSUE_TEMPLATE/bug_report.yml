@@ -1,0 +1,109 @@
+name: 不具合の報告
+description: 動かない、表示や結果がおかしいなど、不具合を報告します
+title: "[不具合] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        報告ありがとうございます。同じ内容の Issue がないか、先に検索してください。
+
+        **Immich の API キー、パスワード、ペアリングコード、サーバーのアドレスやパス、他人が写った写真は、書いたり貼ったりしないでください。** 診断ファイルやログにはサーバーのパスが含まれることがあります。伏せてから貼ってください。
+
+        セキュリティ上の問題は、この画面ではなく [非公開の報告フォーム](https://github.com/toritani-sora/lumen-immich/security/advisories/new) から送ってください。
+  - type: input
+    id: version
+    attributes:
+      label: Lumen のバージョン
+      description: "例: 1.6.0。アプリの情報画面か、インストーラー・ZIP のファイル名で確認できます。"
+      placeholder: "1.6.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: 使っているもの
+      options:
+        - Windows（デスクトップ版）
+        - macOS Apple Silicon（デスクトップ版）
+        - macOS Intel（デスクトップ版）
+        - Android
+        - Linux など、ソースからビルドしたもの
+        - ブラウザで開く画面
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: OS またはスマートフォンの機種とバージョン
+      placeholder: "例: Windows 11 24H2 / macOS 15.2 / Android 14（Pixel 8）"
+    validations:
+      required: true
+  - type: input
+    id: gpu
+    attributes:
+      label: "GPU（現像画面に「ライブ現像: GPU（…）」と出ている場合は、その表示）"
+      description: "「ライブ現像: CPU」と出ている場合は CPU と書いてください。"
+      placeholder: "例: ライブ現像: GPU（NVIDIA GeForce RTX 4070 Ti (Dx12)）"
+  - type: dropdown
+    id: source
+    attributes:
+      label: 問題が起きた写真の取得元
+      options:
+        - Immich
+        - パソコン・スマートフォン内の写真
+        - どちらでも起きる
+        - 写真には関係しない
+    validations:
+      required: true
+  - type: input
+    id: format
+    attributes:
+      label: 写真の形式とカメラ（わかる場合）
+      placeholder: "例: Sony ARW、Canon CR3、DNG、JPEG"
+  - type: textarea
+    id: steps
+    attributes:
+      label: 再現手順
+      description: できるだけ具体的に、順番に書いてください。
+      placeholder: |
+        1. 〇〇を開く
+        2. △△を押す
+        3. ××と表示される
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期待した動き
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: 実際の動き
+      description: エラーメッセージがあれば、そのまま書いてください。
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: ログ・スクリーンショット
+      description: "役に立つ場合に貼ってください。個人情報、キー、サーバーのパス、他人が写った写真を伏せてから貼ってください。"
+      render: shell
+  - type: textarea
+    id: extra
+    attributes:
+      label: そのほか
+      description: 以前のバージョンでは正常だったか、特定の写真だけで起きるか、など。
+  - type: checkboxes
+    id: confirm
+    attributes:
+      label: 確認
+      options:
+        - label: 最新のリリースで試した
+          required: false
+        - label: 同じ内容の Issue がないか検索した
+          required: true
+        - label: API キー、パスワード、サーバーのパス、他人が写った写真などを伏せた
+          required: true

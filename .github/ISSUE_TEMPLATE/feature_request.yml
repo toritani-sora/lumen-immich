@@ -1,0 +1,62 @@
+name: 機能の提案
+description: 新しい機能や、今の機能の改善を提案します
+title: "[提案] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        提案ありがとうございます。同じ提案がないか、先に検索してください。
+
+        他社の写真編集ソフトの機能を参考にした提案は歓迎します。ただし、他社製ソフトウェアを逆コンパイル、逆アセンブル、内部解析して得た情報は、実装の根拠にできません。公式のドキュメント、公開された論文、オープンソースの実装を参考資料にしてください。
+  - type: dropdown
+    id: area
+    attributes:
+      label: 関係する部分
+      options:
+        - 現像・編集（露光、カーブ、色、マスク、補正など）
+        - ライブラリ・絞り込み・整理
+        - 書き出し
+        - Immich との連携
+        - Android 版
+        - AI 機能
+        - 画面の配置・操作性
+        - アクセシビリティ
+        - そのほか
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: 困っていること、したいこと
+      description: 提案する機能ではなく、まず「何に困っているか」を書いてください。
+      placeholder: "例: 〇〇の写真を一度に調整したいが、1 枚ずつ設定する必要がある"
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: どう動いてほしいか
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: 今の回避策、ほかの方法
+      description: 今はどうしているか、ほかに考えた方法があれば書いてください。
+  - type: textarea
+    id: references
+    attributes:
+      label: 参考資料
+      description: 公式のドキュメント、論文、オープンソースの実装などのリンク。
+  - type: checkboxes
+    id: confirm
+    attributes:
+      label: 確認
+      options:
+        - label: 同じ提案の Issue がないか検索した
+          required: true
+        - label: 他社製ソフトウェアを逆コンパイルや内部解析して得た情報は含めていない
+          required: true
+        - label: 実装や確認に協力できる
+          required: false
