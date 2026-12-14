@@ -15,7 +15,7 @@ import tarfile
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = "1.6.0"
+VERSION = "1.7.0"
 CPU = {"x86_64": 0x01000007, "aarch64": 0x0100000C}
 EXEC = {"MacOS/Lumen", "Resources/native/libonnxruntime.dylib"}
 
