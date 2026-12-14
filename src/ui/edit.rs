@@ -430,22 +430,7 @@ impl Lumen {
                     self.sections.insert("detail");
                 }
             }
-            ui.menu_button(icons::MENU, |ui| {
-                if ui.button("編集設定をコピー（Ctrl+Shift+C）").clicked() {
-                    self.copy_settings();
-                    ui.close();
-                }
-                if ui
-                    .add_enabled(
-                        self.clipboard.is_some(),
-                        egui::Button::new("編集設定を貼り付け（Ctrl+Shift+V）"),
-                    )
-                    .clicked()
-                {
-                    self.paste_settings();
-                    ui.close();
-                }
-            });
+            ui.menu_button(icons::MENU, |ui| self.ops_menu(ui));
             if ui
                 .button(icons::ROTATE_CCW)
                 .on_hover_text("すべての編集を初期化")

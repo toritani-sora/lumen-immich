@@ -588,7 +588,13 @@ impl Lumen {
     }
 
     pub(crate) fn stage(&mut self, ui: &mut egui::Ui) {
-        let stage = ui.max_rect().shrink(14.);
+        let whole = ui.max_rect().shrink(14.);
+        // While comparing, the edited photo takes the left half.
+        let stage = if self.pair.is_some() {
+            Rect::from_min_max(whole.min, pos2(whole.center().x - 6., whole.max.y))
+        } else {
+            whole
+        };
         let ppp = ui.ctx().pixels_per_point();
         self.stage_px = stage.width().max(stage.height()) * ppp;
         let res = ui.allocate_rect(ui.max_rect(), Sense::click_and_drag());
@@ -625,6 +631,7 @@ impl Lumen {
             Color32::WHITE,
         );
         self.draw_overlay(ui, rect);
+        self.pair_side(ui, whole);
         let name = text(&p.v, "name");
         let label = if self.show_before {
             format!("{name}　·　編集前")
@@ -675,6 +682,49 @@ impl Lumen {
             }
             self.request_render(false);
         }
+    }
+
+    /// The comparison candidate, shown from its thumbnail on the right half.
+    fn pair_side(&self, ui: &egui::Ui, whole: Rect) {
+        let Some(id) = self.pair.clone() else { return };
+        let side = Rect::from_min_max(pos2(whole.center().x + 6., whole.min.y), whole.max);
+        let painter = ui.painter_at(side.expand(14.));
+        let item = self.items.iter().find(|v| v["id"] == json!(id)).cloned();
+        let name = item.as_ref().map(|v| text(v, "name")).unwrap_or_default();
+        match self.thumbs.get(&id) {
+            Some(Thumb::Ready(t)) => {
+                let size = t.resolution_vec2();
+                let k = (side.width() / size.x).min(side.height() / size.y);
+                let r = Rect::from_center_size(side.center(), size * k);
+                painter.image(
+                    t.id(),
+                    r,
+                    Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
+                    Color32::WHITE,
+                );
+            }
+            _ => {
+                painter.text(
+                    side.center(),
+                    Align2::CENTER_CENTER,
+                    "読み込み中…",
+                    FontId::proportional(14.),
+                    Color32::from_gray(140),
+                );
+            }
+        }
+        let stars = item
+            .as_ref()
+            .and_then(|v| v["rating"].as_u64())
+            .map(|n| "★".repeat(n as usize))
+            .unwrap_or_default();
+        painter.text(
+            side.left_top() + vec2(4., -6.),
+            Align2::LEFT_TOP,
+            format!("候補　{name}　{stars}"),
+            FontId::proportional(12.5),
+            Color32::from_gray(190),
+        );
     }
 
     fn crop_overlay(&mut self, ui: &egui::Ui, res: &egui::Response, rect: Rect) {

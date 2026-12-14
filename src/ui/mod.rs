@@ -6,6 +6,7 @@ mod edit;
 mod filters;
 mod grid;
 mod icons;
+mod actions;
 mod masks;
 #[path = "../../rust/meters/lib.rs"]
 #[allow(dead_code)]
@@ -65,6 +66,11 @@ pub(crate) enum Msg {
     },
     Imported(Vec<Result<V>>),
     Done(Result<String>),
+    Batch {
+        undo: bool,
+        result: Result<V>,
+    },
+    Merged(Result<V>),
     Connected(Result<V>),
 }
 
@@ -223,6 +229,14 @@ pub struct Lumen {
     pub(crate) busy: Option<String>,
     pub(crate) pending: usize,
     pub(crate) clipboard: Option<V>,
+    /// Token and count of the last batch edit, kept so it can be undone.
+    pub(crate) batch_undo: Option<(String, usize)>,
+    /// Culling: panels hidden, the photo fills the window.
+    pub(crate) cull: bool,
+    /// Tab hides every panel.
+    pub(crate) hidden: bool,
+    /// Photo shown beside the current one while comparing.
+    pub(crate) pair: Option<String>,
 }
 
 fn spawn(tx: &mpsc::Sender<Msg>, ctx: &Context, job: impl FnOnce() -> Msg + Send + 'static) {
@@ -383,6 +397,10 @@ impl Lumen {
             busy: None,
             pending: 0,
             clipboard: None,
+            batch_undo: None,
+            cull: false,
+            hidden: false,
+            pair: None,
         };
         let s = app.s.clone();
         app.job(move || Msg::Status(s.status()));
@@ -998,6 +1016,8 @@ impl Lumen {
                     self.job(move || Msg::Status(s.status()));
                     self.set_source("local", "");
                 }
+                Msg::Batch { undo, result } => self.on_batch(undo, result),
+                Msg::Merged(r) => self.on_merged(r),
                 Msg::Done(r) => {
                     self.busy = None;
                     match r {
@@ -1145,6 +1165,15 @@ impl Lumen {
                 Key::C if cmd && shift => self.copy_settings(),
                 Key::V if cmd && shift => self.paste_settings(),
                 Key::J if self.photo.is_some() => self.toggle_peaking(),
+                Key::Q if self.photo.is_some() => self.toggle_cull(),
+                Key::N if self.photo.is_some() => self.toggle_pair(),
+                Key::OpenBracket if self.pair.is_some() => self.move_pair(-1),
+                Key::CloseBracket if self.pair.is_some() => self.move_pair(1),
+                Key::Enter if self.pair.is_some() => self.pin_pair(),
+                Key::Tab => self.hidden = !self.hidden,
+                Key::F if !self.grid => ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(
+                    !ctx.input(|i| i.viewport().fullscreen.unwrap_or(false)),
+                )),
                 Key::Z if cmd && shift => self.undo(true),
                 Key::Z if cmd => self.undo(false),
                 Key::Y if cmd => self.undo(true),
@@ -1219,6 +1248,8 @@ impl Lumen {
                     self.pan = Vec2::ZERO;
                     self.request_render(false)
                 }
+                Key::Escape if self.pair.is_some() => self.pair = None,
+                Key::Escape if self.cull => self.cull = false,
                 Key::Escape if matches!(self.tool, Tool::Crop | Tool::Heal | Tool::Mask) => {
                     self.set_tool(Tool::Edit)
                 }
@@ -1228,6 +1259,74 @@ impl Lumen {
                 }
                 _ => {}
             }
+        }
+    }
+
+    pub(crate) fn toggle_cull(&mut self) {
+        self.cull = !self.cull;
+        if self.cull {
+            self.set_tool(Tool::Edit);
+            self.toast("選別モード：← → で移動、0〜5 で評価、Q または Esc で終了");
+        }
+    }
+
+    pub(crate) fn toggle_pair(&mut self) {
+        if self.pair.take().is_some() {
+            return;
+        }
+        let Some(cur) = self.photo.as_ref().map(|p| p.id.clone()) else {
+            return;
+        };
+        let list: Vec<String> = self
+            .visible()
+            .iter()
+            .map(|i| text(&self.items[*i], "id"))
+            .collect();
+        if list.len() < 2 {
+            self.toast("比較する写真を 2 枚以上表示してください。");
+            return;
+        }
+        let other = list
+            .iter()
+            .find(|id| **id != cur && self.selected.contains(*id))
+            .cloned()
+            .or_else(|| {
+                let at = list.iter().position(|id| *id == cur).unwrap_or(0);
+                list.get((at + 1) % list.len()).cloned()
+            });
+        if let Some(id) = &other {
+            self.want_thumb(id);
+        }
+        self.pair = other;
+        self.toast("比較：[ ] で候補を変更、Enter で候補を編集、Esc で終了");
+    }
+
+    pub(crate) fn move_pair(&mut self, delta: i64) {
+        let (Some(cur), Some(pair)) = (
+            self.photo.as_ref().map(|p| p.id.clone()),
+            self.pair.clone(),
+        ) else {
+            return;
+        };
+        let list: Vec<String> = self
+            .visible()
+            .iter()
+            .map(|i| text(&self.items[*i], "id"))
+            .filter(|id| *id != cur)
+            .collect();
+        if list.is_empty() {
+            return;
+        }
+        let at = list.iter().position(|id| *id == pair).unwrap_or(0) as i64;
+        let next = list[(at + delta).rem_euclid(list.len() as i64) as usize].clone();
+        self.want_thumb(&next);
+        self.pair = Some(next);
+    }
+
+    /// The candidate becomes the photo being edited.
+    pub(crate) fn pin_pair(&mut self) {
+        if let Some(id) = self.pair.take() {
+            self.open(&id, false);
         }
     }
 
@@ -1540,7 +1639,7 @@ impl eframe::App for Lumen {
                     .inner_margin(egui::Margin::symmetric(10, 6)),
             )
             .show(ui, |ui| self.top_bar(ui));
-        if self.show_library {
+        if self.show_library && !self.cull && !self.hidden {
             egui::Panel::left("library")
                 .resizable(true)
                 .default_size(220.)
@@ -1548,7 +1647,7 @@ impl eframe::App for Lumen {
                 .frame(egui::Frame::new().fill(PANEL).inner_margin(10))
                 .show(ui, |ui| self.library_panel(ui));
         }
-        if !self.grid && self.photo.is_some() {
+        if !self.grid && self.photo.is_some() && !self.cull && !self.hidden {
             egui::Panel::right("rail")
                 .exact_size(46.)
                 .resizable(false)

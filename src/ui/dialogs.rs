@@ -35,6 +35,18 @@ pub(crate) enum Dialog {
     },
     Export(Box<ExportOptions>),
     Help,
+    Offset {
+        ev: f64,
+    },
+    UndoBatch,
+    Merge {
+        mode: usize,
+        deghost: usize,
+        projection: usize,
+    },
+    PasteOptions {
+        checked: Vec<bool>,
+    },
     Prefs {
         cache: String,
     },
@@ -500,6 +512,14 @@ impl Lumen {
                     }
                 }
                 Dialog::Help => self.help_ui(ui, &mut close),
+                Dialog::Offset { ev } => self.offset_ui(ui, ev, &mut close),
+                Dialog::UndoBatch => self.undo_batch_ui(ui, &mut close),
+                Dialog::Merge {
+                    mode,
+                    deghost,
+                    projection,
+                } => self.merge_ui(ui, (mode, deghost, projection), &mut close),
+                Dialog::PasteOptions { checked } => self.paste_options_ui(ui, checked, &mut close),
                 Dialog::Prefs { cache } => self.prefs_ui(ui, cache, &mut close),
                 Dialog::Name { title, value, kind } => {
                     ui.heading(title.as_str());
