@@ -475,6 +475,16 @@ impl Studio {
             }
             return Ok((engine::apply_geometry8(frame, &s)?, None));
         }
+        // Open the editing session in the background while the photo is
+        // developed, so a slider dragged right away develops at once.
+        let warm = data["liveEdge"].as_u64().unwrap_or(0).min(4800) as u32;
+        if !live
+            && warm > 0
+            && s["ai"].as_f64().unwrap_or_default() <= 0.
+            && let (Ok(path), Ok(lc)) = (self.original(&p), lightcraft_settings(&s))
+        {
+            engine::warm_live(&path, &lc, warm);
+        }
         let (img, sheet) = render(
             self,
             &mut if live {
@@ -490,16 +500,6 @@ impl Studio {
             data["nodeThumbs"] == true,
             live,
         )?;
-        // Open the editing session in the background once the photo is shown,
-        // so the first drag of a slider develops at once.
-        let warm = data["liveEdge"].as_u64().unwrap_or(0).min(4800) as u32;
-        if !live
-            && warm > 0
-            && s["ai"].as_f64().unwrap_or_default() <= 0.
-            && let (Ok(path), Ok(lc)) = (self.original(&p), lightcraft_settings(&s))
-        {
-            engine::warm_live(&path, &lc, warm);
-        }
         let rgb = engine::dither8(&img);
         drop(img);
         if inspect < 0
