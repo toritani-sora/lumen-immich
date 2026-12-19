@@ -22,6 +22,7 @@ mod meta;
 mod meters;
 mod node_graph;
 mod prefs;
+mod recover;
 mod render;
 mod scopes;
 mod stack;
@@ -100,6 +101,15 @@ pub(crate) enum Msg {
         image: Result<Arc<RenderImage>>,
     },
     Rendered(Box<Rendered>),
+    /// Local RAW files that match a photo whose original is missing.
+    Candidates {
+        id: String,
+        result: Result<V>,
+    },
+    Recovered {
+        id: String,
+        result: Result<V>,
+    },
     Saved(Result<V>),
     Presets(Result<V>),
     Done(Result<String>),
@@ -258,6 +268,7 @@ pub(crate) struct Lumen {
     follow: bool,
     note: Option<(String, Instant)>,
     busy: Option<String>,
+    issue: Option<recover::Issue>,
 }
 
 /// Opens the GPUI editor and runs until its window closes.
@@ -589,6 +600,7 @@ impl Lumen {
             follow: false,
             note: None,
             busy: None,
+            issue: None,
         };
         // Immich remakes thumbnails on its own time: look again now and then.
         cx.spawn(async move |this, cx| {
@@ -771,6 +783,14 @@ impl Lumen {
             self.show_before = false;
         }
         let Some(p) = &self.photo else { return };
+        // A photo that cannot be developed waits for 再試行.
+        if self
+            .issue
+            .as_ref()
+            .is_some_and(|i| i.id == p.id && !i.retrying)
+        {
+            return;
+        }
         let mut edits = if self.show_before {
             json!({})
         } else {
@@ -863,6 +883,9 @@ impl Lumen {
         }
         match r.image {
             Ok(f) => {
+                if self.issue.as_ref().is_some_and(|i| i.id == r.id) {
+                    self.issue = None;
+                }
                 self.shown_seq = r.seq;
                 self.shown_exact = !r.live;
                 self.frame_size = f.size;
@@ -884,13 +907,15 @@ impl Lumen {
                     cx.drop_image(old, None);
                 }
             }
-            Err(e) => self.toast(format!("表示できません: {e}")),
+            Err(e) => self.photo_failed(e, cx),
         }
     }
 
     fn receive(&mut self, msg: Msg, window: &mut Window, cx: &mut Context<Self>) {
         match msg {
             Msg::Rendered(r) => self.on_rendered(*r, cx),
+            Msg::Candidates { id, result } => self.on_candidates(id, result),
+            Msg::Recovered { id, result } => self.on_recovered(id, result),
             Msg::Thumb { id, image } => {
                 // Only thumbnails still wanted: a newer edit may have dropped it.
                 if let Some(slot) = self.thumbs.get_mut(&id) {
@@ -1004,6 +1029,7 @@ impl Lumen {
                             v,
                         });
                         if !same {
+                            self.issue = None;
                             self.show_before = false;
                             self.grade_node = 0;
                             self.zoom = false;
@@ -1247,6 +1273,7 @@ impl Lumen {
                 .size_full()
                 .object_fit(ObjectFit::Contain)
                 .into_any_element(),
+            None if self.issue.is_some() => div().into_any_element(),
             None => div()
                 .text_color(rgb(DIM))
                 .child(if self.listing {
@@ -1321,6 +1348,7 @@ impl Lumen {
                     })
                     .children(self.overlay_layer(zoomed))
                     .children(self.pair_side())
+                    .children(self.issue_panel(cx))
                     .when(self.tool == Tool::Crop && self.frame.is_some(), |d| {
                         d.child(self.crop_overlay())
                     })
