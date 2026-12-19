@@ -382,6 +382,7 @@ impl Lumen {
 pub(super) enum Naming {
     Preset,
     Version,
+    Node,
 }
 
 impl Lumen {
@@ -440,6 +441,7 @@ impl Lumen {
                     Msg::Presets(s.presets(Some(&json!({"name": name, "edits": edits}))))
                 });
             }
+            Naming::Node => self.rename_node(name),
             Naming::Version => {
                 let date = chrono::Local::now().format("%Y/%m/%d %H:%M:%S").to_string();
                 self.set_versions(|v| {

@@ -11,7 +11,6 @@ use super::{ACCENT, DIM, Lumen, TEXT, button};
 use gpui::{AnyElement, Context, SharedString, Window, div, prelude::*, px, rgb};
 use serde_json::{Value as V, json};
 
-const MAX_NODES: usize = 32;
 const TABS: [&str; 6] = [
     "プライマリー",
     "カーブ",
@@ -87,45 +86,6 @@ pub(super) fn parse_grade_key(key: &str) -> Option<(&str, Option<&str>)> {
         Some((p, s)) => (p, Some(s)),
         None => (rest, None),
     })
-}
-
-/// Removes a node, joins the next one to its inputs and keeps the output valid.
-fn delete_node(g: &mut V, at: usize) {
-    let removed = g["nodes"][at].clone();
-    let id = removed["id"].clone();
-    let inputs = removed["inputs"].as_array().cloned().unwrap_or_default();
-    let head = inputs.first().cloned().unwrap_or(json!(0));
-    g["nodes"].as_array_mut().unwrap().remove(at);
-    for n in g["nodes"].as_array_mut().unwrap() {
-        if let Some(list) = n["inputs"].as_array_mut() {
-            for x in list.iter_mut() {
-                if *x == id {
-                    *x = head.clone();
-                }
-            }
-        }
-    }
-    if g["output"] == id {
-        g["output"] = if head == json!(0) {
-            g["nodes"]
-                .as_array()
-                .and_then(|a| a.last())
-                .map_or(json!(0), |n| n["id"].clone())
-        } else {
-            head
-        };
-    }
-}
-
-fn next_node_id(g: &V) -> u64 {
-    g["nodes"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|n| n["id"].as_u64())
-        .max()
-        .unwrap_or(0)
-        + 1
 }
 
 impl Lumen {
@@ -368,144 +328,31 @@ impl Lumen {
             .into_any_element()
     }
 
-    fn icon_button(
-        &self,
-        id: &'static str,
-        glyph: &'static str,
-        enabled: bool,
-        cx: &mut Context<Self>,
-        f: fn(&mut Lumen, &mut Window, &mut Context<Lumen>),
-    ) -> AnyElement {
-        div()
-            .id(id)
-            .size(px(28.))
-            .rounded_md()
-            .flex()
-            .items_center()
-            .justify_center()
-            .bg(rgb(0x2a2a2e))
-            .when(enabled, |d| {
-                d.cursor_pointer()
-                    .hover(|s| s.bg(rgb(0x36363b)))
-                    .on_click(cx.listener(move |v, _, window, cx| f(v, window, cx)))
-            })
-            .child(icon(glyph, 15.).text_color(rgb(if enabled { TEXT } else { 0x5a5a5e })))
-            .into_any_element()
-    }
-
-    fn add_node(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let g = self.graph();
-        let nodes = g["nodes"].as_array().cloned().unwrap_or_default();
-        let sel = self.node_index(&g);
-        let id = next_node_id(&g);
-        let head = nodes[sel]["id"].clone();
-        self.grade_change("ノードを追加", window, cx, |v| {
-            v.graph_edit(|g| {
-                let was_output = g["output"] == g["nodes"][sel]["id"];
-                g["nodes"].as_array_mut().unwrap().push(json!({"id": id,
-                    "type": "corrector", "inputs": [head], "enabled": true,
-                    "mix": 1, "name": "", "params": {}}));
-                // The new node continues the chain when the selection was the output.
-                if was_output {
-                    g["output"] = json!(id);
-                }
-            });
-            v.grade_node = nodes.len();
-        });
-    }
-
-    fn copy_node(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let g = self.graph();
-        let len = g["nodes"].as_array().map_or(0, Vec::len);
-        let sel = self.node_index(&g);
-        let id = next_node_id(&g);
-        self.grade_change("ノードの複製", window, cx, |v| {
-            v.graph_edit(|g| {
-                let mut n = g["nodes"][sel].clone();
-                n["id"] = json!(id);
-                n["inputs"] = json!([g["nodes"][sel]["id"].clone()]);
-                g["nodes"].as_array_mut().unwrap().push(n);
-            });
-            v.grade_node = len;
-        });
-    }
-
-    fn clear_node(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let sel = self.node_index(&self.graph());
-        self.grade_change("ノードの初期化", window, cx, |v| {
-            v.graph_edit(|g| {
-                g["nodes"][sel]["params"] = json!({});
-                g["nodes"][sel]["enabled"] = json!(true);
-            });
-        });
-    }
-
-    fn delete_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let sel = self.node_index(&self.graph());
-        self.grade_change("ノードの削除", window, cx, |v| {
-            v.graph_edit(|g| delete_node(g, sel));
-            v.grade_node = sel.saturating_sub(1);
-        });
-    }
-
     pub(super) fn grade_tool(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let g = self.graph();
         let nodes = g["nodes"].as_array().cloned().unwrap_or_default();
         let sel = self.node_index(&g);
-        let serial_only = nodes.iter().all(|n| n["type"] == "corrector");
         let mut rows = vec![
             div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap_1()
-                .child(
-                    div()
-                        .flex_1()
-                        .text_sm()
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .child("ノード"),
-                )
-                .child(self.icon_button(
-                    "node-add",
-                    "plus",
-                    nodes.len() < MAX_NODES,
-                    cx,
-                    Self::add_node,
-                ))
-                .child(self.icon_button(
-                    "node-copy",
-                    "copy",
-                    nodes.len() < MAX_NODES,
-                    cx,
-                    Self::copy_node,
-                ))
-                .child(self.icon_button("node-clear", "rotate-ccw", true, cx, Self::clear_node))
-                .child(self.icon_button(
-                    "node-del",
-                    "trash-2",
-                    nodes.len() > 1,
-                    cx,
-                    Self::delete_selected,
-                ))
+                .text_sm()
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .child("ノード")
                 .into_any_element(),
+            self.node_toolbar(cx),
         ];
         for (i, n) in nodes.iter().enumerate() {
             let on = n["enabled"] != false;
             let marked = n["params"].as_object().is_some_and(|m| !m.is_empty());
-            let name = n["name"]
-                .as_str()
-                .filter(|s| !s.is_empty())
-                .map(str::to_owned)
-                .unwrap_or_else(|| {
-                    match n["type"].as_str() {
-                        Some("parallel") => "パラレルミキサー",
-                        Some("layer") => "レイヤーミキサー",
-                        _ => "カラー補正",
-                    }
-                    .into()
-                });
-            let label = format!("{:02}  {name}{}", i + 1, if marked { "  ●" } else { "" });
+            let output = if g["output"] == n["id"] {
+                "  → 出力"
+            } else {
+                ""
+            };
+            let label = format!(
+                "{}{}{output}",
+                super::node_graph::node_label(i, n),
+                if marked { "  ●" } else { "" }
+            );
             rows.push(
                 div()
                     .flex()
@@ -539,15 +386,7 @@ impl Lumen {
                     .into_any_element(),
             );
         }
-        if !serial_only {
-            rows.push(
-                div()
-                    .text_xs()
-                    .text_color(rgb(DIM))
-                    .child("パラレル/レイヤーミキサーはブラウザ版で編集できます。")
-                    .into_any_element(),
-            );
-        }
+        rows.extend(self.node_detail(cx));
         rows.extend(self.grade_view_rows(cx));
         rows.push(
             div()

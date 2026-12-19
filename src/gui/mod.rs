@@ -20,6 +20,7 @@ mod meta;
 #[path = "../../rust/meters/lib.rs"]
 #[allow(dead_code)]
 mod meters;
+mod node_graph;
 mod prefs;
 mod render;
 mod scopes;
