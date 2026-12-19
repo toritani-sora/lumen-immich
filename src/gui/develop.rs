@@ -157,7 +157,7 @@ fn decimals(step: f32) -> usize {
 
 /// A develop slider: the edit key it writes and its range.
 #[derive(Clone)]
-struct Spec {
+pub(super) struct Spec {
     key: String,
     name: &'static str,
     min: f32,
@@ -166,7 +166,7 @@ struct Spec {
     def: f32,
 }
 
-fn spec(
+pub(super) fn spec(
     key: impl Into<String>,
     name: &'static str,
     min: f32,
@@ -277,7 +277,7 @@ impl Lumen {
         cx.notify();
     }
 
-    fn slider(&mut self, s: Spec, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn slider(&mut self, s: Spec, cx: &mut Context<Self>) -> AnyElement {
         let id = format!("{}|{}", s.key, s.def);
         let state = match self.sliders.get(&id) {
             Some((state, _, _)) => state.clone(),

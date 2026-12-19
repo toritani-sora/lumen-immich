@@ -69,7 +69,7 @@ impl Lumen {
                     .hover(|s| s.bg(rgb(0x2e2e32)))
                     .child(icon(glyph, 18.).text_color(rgb(if on { ACCENT } else { 0xc8c8c8 })))
                     .on_click(cx.listener(move |v, _, _, cx| {
-                        v.tool = tool;
+                        v.set_tool(tool);
                         cx.notify();
                     })),
             );
@@ -90,6 +90,7 @@ impl Lumen {
         let body: Vec<AnyElement> = match self.tool {
             Tool::Presets => self.presets_tool(cx),
             Tool::Info => self.info_tool(cx),
+            Tool::Crop => self.crop_tool(cx),
             _ => vec![
                 div()
                     .text_sm()

@@ -4,6 +4,7 @@
 //! egui editor and the browser, so a photo edited in one shows the same in the
 //! others. Screens move here from `crate::ui` one by one; once all of them
 //! have, the egui editor goes away.
+mod crop;
 mod curve;
 mod develop;
 mod render;
@@ -30,7 +31,7 @@ use std::{
 };
 use tools::Tool;
 
-actions!(lumen, [Next, Previous, Undo, Redo, ToggleGrid]);
+actions!(lumen, [Next, Previous, Undo, Redo, ToggleGrid, Confirm]);
 
 /// Sizes a live frame may take, as in the egui editor.
 const LIVE_STEPS: [f32; 9] = [400., 560., 720., 960., 1280., 1600., 2048., 2560., 3200.];
@@ -115,6 +116,10 @@ pub(crate) struct Lumen {
     sections: std::collections::HashSet<&'static str>,
     open_list: Option<&'static str>,
     tool: Tool,
+    crop_draft: Option<[f32; 4]>,
+    crop_ratio: f32,
+    crop_drag: Option<crop::CropDrag>,
+    stage_bounds: Rc<std::cell::Cell<Bounds<gpui::Pixels>>>,
     presets: Vec<V>,
     color_band: usize,
     curve_channel: &'static str,
@@ -150,6 +155,7 @@ pub fn run(s: App, _web: &str) -> Result<()> {
                     Some("Lumen"),
                 ),
                 KeyBinding::new("g", ToggleGrid, Some("Lumen")),
+                KeyBinding::new("enter", Confirm, Some("Lumen")),
             ]);
             cx.on_window_closed(|cx, _| cx.quit()).detach();
             let bounds = Bounds::centered(None, size(px(1440.), px(900.)), cx);
@@ -308,6 +314,10 @@ impl Lumen {
             sections: ["light", "color"].into(),
             open_list: None,
             tool: Tool::Edit,
+            crop_draft: None,
+            crop_ratio: 0.,
+            crop_drag: None,
+            stage_bounds: Rc::default(),
             presets: Vec::new(),
             color_band: 0,
             curve_channel: "curve",
@@ -504,7 +514,14 @@ impl Lumen {
 
     fn send_render(&mut self, want: Want) {
         let Some(p) = &self.photo else { return };
-        let edits = p.edits.clone();
+        let mut edits = p.edits.clone();
+        // The crop tool shows the whole frame.
+        let cropping = self.tool == Tool::Crop;
+        if cropping && let Some(o) = edits.as_object_mut() {
+            o.remove("crop");
+            o.remove("masks");
+            o.remove("heal");
+        }
         let full = self.full_edge();
         let ai = edits["ai"].as_f64().unwrap_or(0.) > 0.;
         let live = want == Want::Live && !ai;
@@ -515,7 +532,7 @@ impl Lumen {
             "edge": edge,
             "live": live,
             "liveEdge": if live || ai { 0 } else { self.live_edge(full) },
-            "thumbnail": !live,
+            "thumbnail": !live && !cropping,
             "inspect": -1,
         });
         let job = Job {
@@ -673,6 +690,8 @@ impl Lumen {
                         });
                         if !same {
                             self.curve_drag = None;
+                            self.crop_draft = None;
+                            self.crop_drag = None;
                             self.undo.clear();
                             self.redo.clear();
                             self.gesture = None;
@@ -994,16 +1013,35 @@ impl Lumen {
             .flex()
             .flex_col()
             .child(
-                div().flex_1().min_h_0().relative().overflow_hidden().child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .p_3()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(picture),
-                ),
+                div()
+                    .id("stage")
+                    .flex_1()
+                    .min_h_0()
+                    .relative()
+                    .overflow_hidden()
+                    .on_mouse_down(
+                        gpui::MouseButton::Left,
+                        cx.listener(|v, ev, _, cx| v.crop_down(ev, cx)),
+                    )
+                    .child({
+                        let cell = self.stage_bounds.clone();
+                        gpui::canvas(move |b, _, _| cell.set(b), |_, _, _, _| {})
+                            .absolute()
+                            .inset_0()
+                    })
+                    .child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .p_3()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(picture),
+                    )
+                    .when(self.tool == Tool::Crop && self.frame.is_some(), |d| {
+                        d.child(self.crop_overlay())
+                    }),
             )
             .child(
                 div()
@@ -1062,11 +1100,22 @@ impl Render for Lumen {
                 if v.curve_drag.is_some() {
                     v.curve_move(ev.position, cx)
                 }
+                if v.crop_drag.is_some() {
+                    v.crop_move(ev.position, cx)
+                }
             }))
             .on_mouse_up(
                 gpui::MouseButton::Left,
-                cx.listener(|v, _, _, cx| v.curve_up(cx)),
+                cx.listener(|v, _, _, cx| {
+                    v.curve_up(cx);
+                    v.crop_up(cx);
+                }),
             )
+            .on_action(cx.listener(|v, _: &Confirm, window, cx| {
+                if v.tool == Tool::Crop {
+                    v.apply_crop(window, cx)
+                }
+            }))
             .track_focus(&self.focus)
             .on_action(cx.listener(|v, _: &Next, _, cx| {
                 v.step(1);
