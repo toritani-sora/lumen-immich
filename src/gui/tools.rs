@@ -92,6 +92,8 @@ impl Lumen {
             Tool::Info => self.info_tool(cx),
             Tool::Crop => self.crop_tool(cx),
             Tool::History => self.history_tool(cx),
+            Tool::Mask => self.mask_tool(cx),
+            Tool::Heal => self.heal_tool(cx),
             _ => vec![
                 div()
                     .text_sm()

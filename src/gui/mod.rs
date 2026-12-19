@@ -7,6 +7,7 @@
 mod crop;
 mod curve;
 mod develop;
+mod masks;
 mod render;
 mod tools;
 
@@ -117,6 +118,14 @@ pub(crate) struct Lumen {
     sections: std::collections::HashSet<&'static str>,
     open_list: Option<&'static str>,
     tool: Tool,
+    mask_sel: usize,
+    mask_new: bool,
+    inspect: bool,
+    brush: f32,
+    brush_erase: bool,
+    stroke: Vec<[f32; 2]>,
+    mask_drag: bool,
+    pointer: Option<gpui::Point<gpui::Pixels>>,
     naming: Option<Naming>,
     name_input: Entity<gpui_component::input::InputState>,
     crop_draft: Option<[f32; 4]>,
@@ -328,6 +337,14 @@ impl Lumen {
             sections: ["light", "color"].into(),
             open_list: None,
             tool: Tool::Edit,
+            mask_sel: 0,
+            mask_new: false,
+            inspect: false,
+            brush: 0.04,
+            brush_erase: false,
+            stroke: Vec::new(),
+            mask_drag: false,
+            pointer: None,
             naming: None,
             name_input,
             crop_draft: None,
@@ -549,7 +566,7 @@ impl Lumen {
             "live": live,
             "liveEdge": if live || ai { 0 } else { self.live_edge(full) },
             "thumbnail": !live && !cropping,
-            "inspect": -1,
+            "inspect": if self.tool == Tool::Mask && self.inspect { self.mask_sel as i64 } else { -1 },
         });
         let job = Job {
             seq: self.render_seq,
@@ -708,6 +725,11 @@ impl Lumen {
                             self.curve_drag = None;
                             self.crop_draft = None;
                             self.crop_drag = None;
+                            self.mask_sel = 0;
+                            self.mask_new = false;
+                            self.inspect = false;
+                            self.stroke.clear();
+                            self.mask_drag = false;
                             self.undo.clear();
                             self.redo.clear();
                             self.gesture = None;
@@ -1044,7 +1066,10 @@ impl Lumen {
                     .overflow_hidden()
                     .on_mouse_down(
                         gpui::MouseButton::Left,
-                        cx.listener(|v, ev, _, cx| v.crop_down(ev, cx)),
+                        cx.listener(|v, ev, _, cx| {
+                            v.crop_down(ev, cx);
+                            v.mask_down(ev, cx);
+                        }),
                     )
                     .child({
                         let cell = self.stage_bounds.clone();
@@ -1064,7 +1089,11 @@ impl Lumen {
                     )
                     .when(self.tool == Tool::Crop && self.frame.is_some(), |d| {
                         d.child(self.crop_overlay())
-                    }),
+                    })
+                    .when_some(
+                        self.frame.as_ref().and_then(|_| self.mask_overlay()),
+                        |d, overlay| d.child(overlay),
+                    ),
             )
             .child(
                 div()
@@ -1131,12 +1160,20 @@ impl Render for Lumen {
                 if v.crop_drag.is_some() {
                     v.crop_move(ev.position, cx)
                 }
+                v.pointer = Some(ev.position);
+                if !v.stroke.is_empty() || v.mask_drag {
+                    v.mask_move(ev.position, cx)
+                } else if matches!(v.tool, Tool::Heal | Tool::Mask) {
+                    // The brush ring follows the pointer.
+                    cx.notify()
+                }
             }))
             .on_mouse_up(
                 gpui::MouseButton::Left,
-                cx.listener(|v, _, _, cx| {
+                cx.listener(|v, _, window, cx| {
                     v.curve_up(cx);
                     v.crop_up(cx);
+                    v.mask_up(window, cx);
                 }),
             )
             .on_action(cx.listener(|v, _: &Confirm, window, cx| {

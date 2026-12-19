@@ -192,6 +192,12 @@ fn positive(key: impl Into<String>, name: &'static str, def: f32) -> Spec {
 
 impl Lumen {
     pub(super) fn value(&self, key: &str, def: f32) -> f32 {
+        if key == "ui.brush" {
+            return self.brush;
+        }
+        if let Some((i, field)) = super::masks::parse_mask_key(key) {
+            return self.mask_num(i, field, def);
+        }
         self.photo
             .as_ref()
             .and_then(|p| p.edits[key].as_f64())
@@ -246,13 +252,31 @@ impl Lumen {
             SliderEvent::Change(v) => (v.start(), false),
             SliderEvent::Release(v) => (v.start(), true),
         };
+        let rounded = (v / s.step).round() * s.step;
+        if s.key == "ui.brush" {
+            self.brush = rounded;
+            cx.notify();
+            return;
+        }
         let Some(p) = &mut self.photo else { return };
         self.gesture.get_or_insert_with(|| p.edits.clone());
         if !p.edits.is_object() {
             p.edits = json!({});
         }
+        if let Some((i, field)) = super::masks::parse_mask_key(&s.key) {
+            // Mask fields are always stored, as the browser does.
+            let scale = 10f64.powi(decimals(s.step) as i32);
+            self.mask_put(i, field, json!((rounded as f64 * scale).round() / scale));
+            if done {
+                self.commit(s.name);
+            } else {
+                self.send_render(Want::Live);
+            }
+            cx.notify();
+            return;
+        }
+        let Some(p) = &mut self.photo else { return };
         let e = p.edits.as_object_mut().unwrap();
-        let rounded = (v / s.step).round() * s.step;
         if (rounded - s.def).abs() < s.step / 2. {
             // The default leaves the renderer's own (e.g. RAW white balance).
             e.remove(&s.key);
@@ -304,7 +328,8 @@ impl Lumen {
         let shown = match decimals(s.step) {
             0 if s.min < 0. => format!("{:+}", v.round() as i64),
             0 => format!("{}", v.round() as i64),
-            d => format!("{v:+.d$}"),
+            d if s.min < 0. => format!("{v:+.d$}"),
+            d => format!("{v:.d$}"),
         };
         let reset = s.clone();
         div()
