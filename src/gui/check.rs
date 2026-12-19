@@ -16,6 +16,7 @@ pub(super) struct Check {
 /// Each live frame shown records the time since the change it shows.
 #[derive(Default)]
 pub(super) struct Drag {
+    round: u32,
     step: u32,
     pub(super) shown: Vec<(Duration, u32)>,
     released: Option<Instant>,
@@ -104,17 +105,32 @@ impl Lumen {
                 ms.sort_by(f64::total_cmp);
                 let at = |q: f64| ms.get(((ms.len() as f64 - 1.) * q).round() as usize).copied().unwrap_or(0.);
                 let edges: Vec<u32> = d.shown.iter().map(|(_, e)| *e).collect();
+                let first = d.shown.first().map(|(t, _)| t.as_secs_f64() * 1e3).unwrap_or(0.);
                 println!(
-                    "drag: {} changes, {} live frames shown, latency ms median {:.1} p90 {:.1} max {:.1}, edge {}..{}, release to exact {:?}",
+                    "drag {}: {} changes, {} live frames shown, latency ms median {:.1} p90 {:.1} max {:.1}, first {:.1}, edge {}..{}, release to exact {:?}",
+                    d.round + 1,
                     240,
                     ms.len(),
                     at(0.5),
                     at(0.9),
                     at(1.),
+                    first,
                     edges.iter().min().copied().unwrap_or(0),
                     edges.iter().max().copied().unwrap_or(0),
                     d.released.map(|t| t.elapsed()).unwrap_or_default(),
                 );
+                // A second drag after the full-size frame: its first frame
+                // must not pay for the size change.
+                if d.round == 0 {
+                    if let Some(d) = self.check.as_mut().and_then(|c| c.drag.as_mut()) {
+                        *d = Drag {
+                            round: 1,
+                            ..Drag::default()
+                        };
+                    }
+                    return true_state(self, 10);
+                }
+                self.undo(false, window, cx);
                 self.undo(false, window, cx);
                 2
             }
@@ -160,6 +176,13 @@ impl Lumen {
         }
         next != 3
     }
+}
+
+fn true_state(v: &mut Lumen, state: u8) -> bool {
+    if let Some(c) = &mut v.check {
+        c.state = state;
+    }
+    true
 }
 
 fn check_failed() -> ! {
