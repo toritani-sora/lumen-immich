@@ -71,6 +71,16 @@ pub(super) enum Dialog {
         error: String,
     },
     Export(ExportOptions),
+    PasteOptions {
+        checked: Vec<bool>,
+    },
+    Offset,
+    UndoBatch,
+    Merge {
+        mode: usize,
+        deghost: usize,
+        projection: usize,
+    },
 }
 
 fn option_row(
@@ -648,6 +658,10 @@ impl Lumen {
         let (title, body) = match self.dialog.as_ref()? {
             Dialog::Connect { .. } => ("Immich に接続", self.connect_body(cx)),
             Dialog::Export(_) => ("写真の書き出し", self.export_body(cx)),
+            Dialog::PasteOptions { .. } => ("項目を選んで貼り付け", self.paste_options_body(cx)),
+            Dialog::Offset => ("露光量をまとめて加減", self.offset_body(cx)),
+            Dialog::UndoBatch => ("一括編集を取り消す", self.undo_batch_body(cx)),
+            Dialog::Merge { .. } => ("写真を結合", self.merge_body(cx)),
         };
         Some(
             div()
@@ -655,6 +669,7 @@ impl Lumen {
                 .absolute()
                 .inset_0()
                 .bg(rgba(0x00000099))
+                .occlude()
                 .flex()
                 .items_center()
                 .justify_center()

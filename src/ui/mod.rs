@@ -6,7 +6,7 @@ mod edit;
 mod filters;
 mod grid;
 mod icons;
-mod actions;
+pub(crate) mod actions;
 mod grade;
 mod masks;
 #[path = "../../rust/meters/lib.rs"]

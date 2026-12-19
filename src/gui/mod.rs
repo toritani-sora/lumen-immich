@@ -4,6 +4,7 @@
 //! egui editor and the browser, so a photo edited in one shows the same in the
 //! others. Screens move here from `crate::ui` one by one; once all of them
 //! have, the egui editor goes away.
+mod actions;
 mod crop;
 mod curve;
 mod develop;
@@ -37,7 +38,17 @@ use tools::{Naming, Tool};
 
 actions!(
     lumen,
-    [Next, Previous, Undo, Redo, ToggleGrid, Confirm, Cancel]
+    [
+        Next,
+        Previous,
+        Undo,
+        Redo,
+        ToggleGrid,
+        Confirm,
+        Cancel,
+        CopySettings,
+        PasteSettings
+    ]
 );
 
 /// Sizes a live frame may take, as in the egui editor.
@@ -52,6 +63,11 @@ const EDITOR_W: f32 = 320.;
 pub(crate) enum Msg {
     Status(Result<V>),
     Albums(Result<V>),
+    Batch {
+        undo: bool,
+        result: Result<V>,
+    },
+    Merged(Result<V>),
     Imported(Vec<Result<V>>),
     Connected(Result<V>),
     Listed {
@@ -148,6 +164,9 @@ pub(crate) struct Lumen {
     curve_bounds: Rc<std::cell::Cell<Bounds<gpui::Pixels>>>,
     curve_drag: Option<usize>,
     grade_range: usize,
+    clipboard: Option<V>,
+    batch_undo: Option<(String, usize)>,
+    menu_open: bool,
     web: String,
     dialog: Option<dialogs::Dialog>,
     ui_values: HashMap<String, f32>,
@@ -201,6 +220,16 @@ pub fn run(s: App, web: &str) -> Result<()> {
                 KeyBinding::new("g", ToggleGrid, Some("Lumen")),
                 KeyBinding::new("enter", Confirm, Some("Lumen")),
                 KeyBinding::new("escape", Cancel, None),
+                KeyBinding::new(
+                    if MAC { "cmd-shift-c" } else { "ctrl-shift-c" },
+                    CopySettings,
+                    Some("Lumen"),
+                ),
+                KeyBinding::new(
+                    if MAC { "cmd-shift-v" } else { "ctrl-shift-v" },
+                    PasteSettings,
+                    Some("Lumen"),
+                ),
             ]);
             cx.on_window_closed(|cx, _| cx.quit()).detach();
             let bounds = Bounds::centered(None, size(px(1440.), px(900.)), cx);
@@ -407,6 +436,9 @@ impl Lumen {
             curve_bounds: Rc::default(),
             curve_drag: None,
             grade_range: 0,
+            clipboard: None,
+            batch_undo: None,
+            menu_open: false,
             web,
             dialog: None,
             ui_values: HashMap::new(),
@@ -740,6 +772,8 @@ impl Lumen {
                 Err(e) => self.toast(e.to_string()),
             },
             Msg::Imported(r) => self.on_imported(r),
+            Msg::Batch { undo, result } => self.on_batch(undo, result, window, cx),
+            Msg::Merged(r) => self.on_merged(r),
             Msg::Connected(r) => self.on_connected(r),
             Msg::Albums(r) => match r {
                 Ok(v) => self.albums = v.as_array().cloned().unwrap_or_default(),
@@ -993,6 +1027,12 @@ impl Lumen {
             .on_click(cx.listener(|v, _, window, cx| v.open_connect(window, cx))),
         )
         .child(
+            button("ops-open", "その他 ▾", self.menu_open).on_click(cx.listener(|v, _, _, cx| {
+                v.menu_open = !v.menu_open;
+                cx.notify();
+            })),
+        )
+        .child(
             button("export-open", "書き出し", true)
                 .on_click(cx.listener(|v, _, _, cx| v.open_export(cx))),
         )
@@ -1184,6 +1224,14 @@ impl Render for Lumen {
                 v.follow = true;
                 cx.notify();
             }))
+            .on_action(cx.listener(|v, _: &CopySettings, _, cx| {
+                v.copy_settings();
+                cx.notify();
+            }))
+            .on_action(cx.listener(|v, _: &PasteSettings, window, cx| {
+                v.paste_settings(window, cx);
+                cx.notify();
+            }))
             .on_action(cx.listener(|v, _: &Cancel, _, cx| {
                 if v.dialog.take().is_some() {
                     cx.notify();
@@ -1209,6 +1257,7 @@ impl Render for Lumen {
                     .child(self.library(cx))
                     .child(body),
             )
+            .children(self.ops_menu(cx))
             .children(self.dialog_layer(cx))
     }
 }

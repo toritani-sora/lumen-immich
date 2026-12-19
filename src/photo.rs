@@ -280,11 +280,27 @@ pub enum Export {
 impl Studio {
     pub fn thumbnail(&self, p: &V, preview: bool) -> Result<(Vec<u8>, String)> {
         let mime = "image/jpeg".to_owned();
-        if !preview
-            && p["edits"] != json!({})
-            && let Ok(bytes) = fs::read(self.cache.join(format!("{}.preview.jpg", text(p, "id"))))
-        {
-            return Ok((bytes, mime));
+        if !preview && p["edits"] != json!({}) {
+            let id = text(p, "id");
+            let stored = self.cache.join(format!("{id}.preview.jpg"));
+            if let Ok(bytes) = fs::read(&stored) {
+                return Ok((bytes, mime));
+            }
+            // Edited, but the thumbnail is gone (a batch paste, or the cache was
+            // cleared): develop one rather than show the photo unedited. Cloud
+            // photos are left out, since that could fetch the original.
+            if p["source"] != "cloud"
+                && let Ok((rgb, _)) = self.preview_rgb(
+                    &id,
+                    &json!({"edits": p["edits"], "edge": 600, "thumbnail": true}),
+                )
+            {
+                if let Ok(bytes) = fs::read(&stored) {
+                    return Ok((bytes, mime));
+                }
+                let (w, h) = dims(rgb.width(), rgb.height(), 380);
+                return Ok((jpg(&resize8(&rgb, w, h)?, 91, None)?, mime));
+            }
         }
         let path = if p["source"] == "cloud" {
             let client = self.matching(p)?;
