@@ -665,6 +665,8 @@ impl Lumen {
                         .on_click(cx.listener(|v, _, window, cx| v.reset_all(window, cx))),
                 ),
         );
+        col = col.child(self.shot_info(&v));
+        col = col.child(self.quick_actions(cx));
         col = col.child(self.choice("profile", "プロファイル", &PROFILES, "color", cx));
         let profile = self.choice_value("profile").unwrap_or_default();
         if !profile.is_empty() && profile != "color" {
@@ -819,6 +821,91 @@ impl Lumen {
             col = col.child(g);
         }
         col
+    }
+
+    /// ISO, focal length, aperture and shutter, and where live frames develop.
+    fn shot_info(&self, v: &V) -> AnyElement {
+        let e = &v["exif"];
+        let mut parts = Vec::new();
+        if let Some(iso) = e["iso"].as_f64() {
+            parts.push(format!("ISO {iso}"));
+        }
+        if let Some(f) = e["focal_mm"].as_f64().or_else(|| e["focalLength"].as_f64()) {
+            parts.push(format!("{} mm", f.round()));
+        }
+        if let Some(a) = e["aperture"].as_f64().or_else(|| e["fNumber"].as_f64()) {
+            parts.push(format!("ƒ/{a:.1}"));
+        }
+        if let Some(s) = e["shutter"].as_str().or_else(|| e["exposureTime"].as_str()) {
+            parts.push(s.to_owned());
+        }
+        let engine = match lumen_engine::gpu_name() {
+            Some(gpu) => format!("ライブ現像: GPU（{gpu}）"),
+            None => "ライブ現像: CPU".to_owned(),
+        };
+        div()
+            .flex()
+            .flex_col()
+            .py_1()
+            .text_xs()
+            .text_color(rgb(DIM))
+            .when(!parts.is_empty(), |d| d.child(parts.join("   ")))
+            .child(engine)
+            .into_any_element()
+    }
+
+    /// Auto tone, black and white, and AI noise reduction.
+    fn quick_actions(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let bw = self.flag("bw");
+        let ai = self.value("ai", 0.) > 0.;
+        div()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .gap_1()
+            .py_1()
+            .child(
+                button("auto", "自動補正", false).on_click(cx.listener(|v, _, _, cx| {
+                    let Some(p) = &v.photo else { return };
+                    let (s, photo, id) = (v.s.clone(), p.v.clone(), p.id.clone());
+                    v.busy = Some("自動補正中".into());
+                    v.job(move || super::Msg::Apply {
+                        id,
+                        name: "自動補正",
+                        replace: false,
+                        result: s
+                            .original(&photo)
+                            .and_then(|path| lumen_engine::auto(&path)),
+                    });
+                    cx.notify();
+                })),
+            )
+            .child(
+                button("bw", "白黒", bw).on_click(cx.listener(move |v, _, window, cx| {
+                    v.patch("白黒", window, cx, |e| {
+                        e.insert("bw".into(), json!(!bw));
+                    });
+                })),
+            )
+            .child(button("ai", "AI ノイズ除去", ai).on_click(cx.listener(
+                move |v, _, window, cx| {
+                    if v.status["ai"]["available"] == false {
+                        let err = text(&v.status["ai"], "error");
+                        v.toast(if err.is_empty() {
+                            "AI ノイズ除去は使用できません".into()
+                        } else {
+                            err
+                        });
+                        cx.notify();
+                        return;
+                    }
+                    v.sections.insert("detail");
+                    v.patch("AI ノイズ除去", window, cx, |e| {
+                        e.insert("ai".into(), json!(if ai { 0 } else { 50 }));
+                    });
+                },
+            )))
+            .into_any_element()
     }
 
     fn color(&mut self, p: &V, cx: &mut Context<Self>) -> Vec<AnyElement> {

@@ -7,6 +7,7 @@
 mod curve;
 mod develop;
 mod render;
+mod tools;
 
 use crate::library::{App, QueryMap};
 use anyhow::Result;
@@ -27,6 +28,7 @@ use std::{
     sync::{Arc, Condvar, Mutex},
     time::{Duration, Instant},
 };
+use tools::Tool;
 
 actions!(lumen, [Next, Previous, Undo, Redo, ToggleGrid]);
 
@@ -55,6 +57,14 @@ pub(crate) enum Msg {
     },
     Rendered(Box<Rendered>),
     Saved(Result<V>),
+    Presets(Result<V>),
+    /// Settings to merge into a photo (auto tone, settings restored from Immich).
+    Apply {
+        id: String,
+        name: &'static str,
+        replace: bool,
+        result: Result<V>,
+    },
 }
 
 enum Thumb {
@@ -104,6 +114,8 @@ pub(crate) struct Lumen {
     sliders: HashMap<String, (Entity<SliderState>, f32, String)>,
     sections: std::collections::HashSet<&'static str>,
     open_list: Option<&'static str>,
+    tool: Tool,
+    presets: Vec<V>,
     color_band: usize,
     curve_channel: &'static str,
     curve_bounds: Rc<std::cell::Cell<Bounds<gpui::Pixels>>>,
@@ -123,41 +135,73 @@ pub(crate) struct Lumen {
 
 /// Opens the GPUI editor and runs until its window closes.
 pub fn run(s: App, _web: &str) -> Result<()> {
-    gpui::Application::with_platform(platform()).run(move |cx: &mut Cx| {
-        gpui_component::init(cx);
-        Theme::change(ThemeMode::Dark, None, cx);
-        cx.bind_keys([
-            KeyBinding::new("right", Next, Some("Lumen")),
-            KeyBinding::new("left", Previous, Some("Lumen")),
-            KeyBinding::new(if MAC { "cmd-z" } else { "ctrl-z" }, Undo, Some("Lumen")),
-            KeyBinding::new(
-                if MAC { "cmd-shift-z" } else { "ctrl-shift-z" },
-                Redo,
-                Some("Lumen"),
-            ),
-            KeyBinding::new("g", ToggleGrid, Some("Lumen")),
-        ]);
-        cx.on_window_closed(|cx, _| cx.quit()).detach();
-        let bounds = Bounds::centered(None, size(px(1440.), px(900.)), cx);
-        let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
-            titlebar: Some(gpui::TitlebarOptions {
-                title: Some("Lumen".into()),
+    gpui::Application::with_platform(platform())
+        .with_assets(Assets)
+        .run(move |cx: &mut Cx| {
+            gpui_component::init(cx);
+            Theme::change(ThemeMode::Dark, None, cx);
+            cx.bind_keys([
+                KeyBinding::new("right", Next, Some("Lumen")),
+                KeyBinding::new("left", Previous, Some("Lumen")),
+                KeyBinding::new(if MAC { "cmd-z" } else { "ctrl-z" }, Undo, Some("Lumen")),
+                KeyBinding::new(
+                    if MAC { "cmd-shift-z" } else { "ctrl-shift-z" },
+                    Redo,
+                    Some("Lumen"),
+                ),
+                KeyBinding::new("g", ToggleGrid, Some("Lumen")),
+            ]);
+            cx.on_window_closed(|cx, _| cx.quit()).detach();
+            let bounds = Bounds::centered(None, size(px(1440.), px(900.)), cx);
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                titlebar: Some(gpui::TitlebarOptions {
+                    title: Some("Lumen".into()),
+                    ..Default::default()
+                }),
                 ..Default::default()
-            }),
-            ..Default::default()
-        };
-        let s = s.clone();
-        cx.open_window(options, move |window, cx| {
-            let view = cx.new(|cx| Lumen::new(s, window, cx));
-            let focus = view.read(cx).focus.clone();
-            window.focus(&focus, cx);
-            cx.new(|cx| Root::new(view, window, cx))
-        })
-        .detach_and_log_err(cx);
-        cx.activate(true);
-    });
+            };
+            let s = s.clone();
+            cx.open_window(options, move |window, cx| {
+                let view = cx.new(|cx| Lumen::new(s, window, cx));
+                let focus = view.read(cx).focus.clone();
+                window.focus(&focus, cx);
+                cx.new(|cx| Root::new(view, window, cx))
+            })
+            .detach_and_log_err(cx);
+            cx.activate(true);
+        });
     Ok(())
+}
+
+/// Lucide icons (ISC) from the browser edition's sprite, as single SVG files
+/// at `icons/<name>.svg`: one set of icons for both editions.
+struct Assets;
+
+const SPRITE: &str = include_str!("../../static/icons.svg");
+
+fn icon_svg(name: &str) -> Option<String> {
+    let start = SPRITE.find(&format!("<symbol id=\"{name}\""))?;
+    let body = &SPRITE[start..];
+    let open = body.find('>')? + 1;
+    let close = body.find("</symbol>")?;
+    Some(format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">{}</svg>"#,
+        &body[open..close]
+    ))
+}
+
+impl gpui::AssetSource for Assets {
+    fn load(&self, path: &str) -> Result<Option<std::borrow::Cow<'static, [u8]>>> {
+        Ok(path
+            .strip_prefix("icons/")
+            .and_then(|p| p.strip_suffix(".svg"))
+            .and_then(icon_svg)
+            .map(|s| s.into_bytes().into()))
+    }
+    fn list(&self, _: &str) -> Result<Vec<SharedString>> {
+        Ok(Vec::new())
+    }
 }
 
 fn platform() -> Rc<dyn gpui::Platform> {
@@ -263,6 +307,8 @@ impl Lumen {
             sliders: HashMap::new(),
             sections: ["light", "color"].into(),
             open_list: None,
+            tool: Tool::Edit,
+            presets: Vec::new(),
             color_band: 0,
             curve_channel: "curve",
             curve_bounds: Rc::default(),
@@ -281,6 +327,8 @@ impl Lumen {
         };
         let s = view.s.clone();
         view.job(move || Msg::Status(s.status()));
+        let s = view.s.clone();
+        view.job(move || Msg::Presets(s.presets(None)));
         view.load_list();
         view
     }
@@ -637,6 +685,34 @@ impl Lumen {
                     Err(e) => self.toast(e.to_string()),
                 }
             }
+            Msg::Apply {
+                id,
+                name,
+                replace,
+                result,
+            } => {
+                self.busy = None;
+                match result {
+                    Ok(v) if self.photo.as_ref().is_some_and(|p| p.id == id) => {
+                        self.patch(name, window, cx, |e| {
+                            if replace {
+                                e.clear();
+                            }
+                            if let Some(o) = v.as_object() {
+                                for (k, x) in o {
+                                    e.insert(k.clone(), x.clone());
+                                }
+                            }
+                        });
+                    }
+                    Ok(_) => {}
+                    Err(e) => self.toast(e.to_string()),
+                }
+            }
+            Msg::Presets(result) => match result {
+                Ok(v) => self.presets = v.as_array().cloned().unwrap_or_default(),
+                Err(e) => self.toast(e.to_string()),
+            },
             Msg::Saved(result) => {
                 if let Err(e) = result {
                     self.toast(format!("保存できません: {e}"));
@@ -945,7 +1021,8 @@ impl Lumen {
 impl Render for Lumen {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let viewport = window.viewport_size();
-        let center = f32::from(viewport.width) - LIBRARY_W - if self.grid { 0. } else { EDITOR_W };
+        let center =
+            f32::from(viewport.width) - LIBRARY_W - if self.grid { 0. } else { EDITOR_W + 44. };
         self.stage_px = center.max(f32::from(viewport.height) - 160.);
         let body: AnyElement = if self.grid {
             div()
@@ -962,7 +1039,8 @@ impl Render for Lumen {
                 .flex()
                 .flex_row()
                 .child(self.stage(cx))
-                .child(self.editor(cx))
+                .child(self.rail(cx))
+                .child(self.tool_panel(cx))
                 .into_any_element()
         };
         // Redraw once the note should disappear.

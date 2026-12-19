@@ -1,0 +1,373 @@
+//! The tool rail and the panels other than develop: presets and info.
+//! Tools that have not moved yet say so and point to the egui editor.
+use super::develop::PROFILES;
+use super::{ACCENT, DIM, EDITOR_W, LINE, Lumen, Msg, PANEL, TEXT, button, text};
+use gpui::{AnyElement, Context, SharedString, Svg, div, prelude::*, px, rgb, svg};
+use serde_json::{Value as V, json};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Tool {
+    Edit,
+    Presets,
+    Crop,
+    Heal,
+    Mask,
+    Grade,
+    History,
+    Info,
+}
+
+const RAIL: [(Tool, &str, &str); 8] = [
+    (Tool::Edit, "sliders-horizontal", "編集"),
+    (Tool::Presets, "blend", "プリセット"),
+    (Tool::Crop, "crop", "切り抜きと回転"),
+    (Tool::Heal, "eraser", "削除"),
+    (Tool::Mask, "circle-dashed", "マスク"),
+    (Tool::Grade, "palette", "カラー（ノード）"),
+    (Tool::History, "history", "バージョンと履歴"),
+    (Tool::Info, "info", "情報"),
+];
+const LABELS: [u32; 5] = [0xe66061, 0xeac146, 0x4eb752, 0x5083d5, 0xb479d2];
+
+/// A Lucide icon in the current text colour.
+pub(super) fn icon(name: &str, size: f32) -> Svg {
+    svg()
+        .path(format!("icons/{name}.svg"))
+        .size(px(size))
+        .flex_none()
+}
+
+impl Lumen {
+    pub(super) fn rail(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let mut col = div()
+            .w(px(44.))
+            .flex_none()
+            .h_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap_1()
+            .py_2()
+            .bg(rgb(PANEL))
+            .border_l_1()
+            .border_color(rgb(LINE));
+        for (i, (tool, glyph, _)) in RAIL.into_iter().enumerate() {
+            if i == 6 {
+                col = col.child(div().h(px(1.)).w(px(28.)).my_2().bg(rgb(LINE)));
+            }
+            let on = self.tool == tool;
+            col = col.child(
+                div()
+                    .id(SharedString::from(format!("tool-{i}")))
+                    .size(px(34.))
+                    .rounded_md()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .when(on, |d| d.bg(rgb(0x233250)))
+                    .hover(|s| s.bg(rgb(0x2e2e32)))
+                    .child(icon(glyph, 18.).text_color(rgb(if on { ACCENT } else { 0xc8c8c8 })))
+                    .on_click(cx.listener(move |v, _, _, cx| {
+                        v.tool = tool;
+                        cx.notify();
+                    })),
+            );
+        }
+        col.into_any_element()
+    }
+
+    /// The right-hand panel for the current tool.
+    pub(super) fn tool_panel(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        if self.tool == Tool::Edit {
+            return self.editor(cx).into_any_element();
+        }
+        let title = RAIL
+            .iter()
+            .find(|r| r.0 == self.tool)
+            .map(|r| r.2)
+            .unwrap_or("");
+        let body: Vec<AnyElement> = match self.tool {
+            Tool::Presets => self.presets_tool(cx),
+            Tool::Info => self.info_tool(cx),
+            _ => vec![
+                div()
+                    .text_sm()
+                    .text_color(rgb(DIM))
+                    .child(
+                        "この画面は移行中です。今は従来の画面（--gpui を付けずに起動）で使えます。",
+                    )
+                    .into_any_element(),
+            ],
+        };
+        div()
+            .id("tool-panel")
+            .w(px(EDITOR_W))
+            .flex_none()
+            .h_full()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .p_3()
+            .bg(rgb(PANEL))
+            .border_l_1()
+            .border_color(rgb(LINE))
+            .overflow_y_scroll()
+            .child(
+                div()
+                    .text_color(rgb(TEXT))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .pb_2()
+                    .child(title),
+            )
+            .children(body)
+            .into_any_element()
+    }
+
+    fn presets_tool(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let mut rows = vec![
+            div()
+                .text_sm()
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .child("ユーザープリセット")
+                .into_any_element(),
+        ];
+        if self.presets.is_empty() {
+            rows.push(
+                div()
+                    .text_xs()
+                    .text_color(rgb(DIM))
+                    .child("従来の画面で作成したプリセットがここに並びます。")
+                    .into_any_element(),
+            );
+        }
+        for (i, p) in self.presets.clone().into_iter().enumerate() {
+            let name = text(&p, "name");
+            let edits = p["edits"].clone();
+            let delete = name.clone();
+            rows.push(
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap_1()
+                    .child(
+                        button(format!("preset-{i}"), name.clone(), false)
+                            .flex_1()
+                            .on_click(cx.listener(move |v, _, window, cx| {
+                                let edits = edits.clone();
+                                v.patch("プリセット", window, cx, |e| {
+                                    if let Some(o) = edits.as_object() {
+                                        for (k, x) in o {
+                                            e.insert(k.clone(), x.clone());
+                                        }
+                                    }
+                                });
+                            })),
+                    )
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("preset-del-{i}")))
+                            .px_2()
+                            .flex()
+                            .items_center()
+                            .cursor_pointer()
+                            .child(icon("trash-2", 15.).text_color(rgb(DIM)))
+                            .on_click(cx.listener(move |v, _, _, _| {
+                                let (s, name) = (v.s.clone(), delete.clone());
+                                v.job(move || {
+                                    Msg::Presets(
+                                        s.presets(Some(&json!({"name": name, "delete": true}))),
+                                    )
+                                });
+                            })),
+                    )
+                    .into_any_element(),
+            );
+        }
+        rows.push(
+            div()
+                .mt_3()
+                .text_sm()
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .child("プロファイル")
+                .into_any_element(),
+        );
+        let current = self
+            .photo
+            .as_ref()
+            .and_then(|p| p.edits["profile"].as_str().map(str::to_owned))
+            .unwrap_or_else(|| "color".into());
+        let mut grid = div().flex().flex_row().flex_wrap().gap_1();
+        for (value, name) in PROFILES {
+            grid = grid.child(
+                button(format!("profile-{value}"), name, current == value)
+                    .w(px((EDITOR_W - 30.) / 2.))
+                    .on_click(cx.listener(move |v, _, window, cx| {
+                        v.patch("プロファイル", window, cx, |e| {
+                            e.insert("profile".into(), json!(value));
+                            e.insert("bw".into(), json!(false));
+                        });
+                    })),
+            );
+        }
+        rows.push(grid.into_any_element());
+        rows
+    }
+
+    /// Ratings, flags and labels are saved at once.
+    fn mark(&mut self, key: &str, value: Option<V>) {
+        let Some(p) = &mut self.photo else { return };
+        if !p.v["marks"].is_object() {
+            p.v["marks"] = json!({});
+        }
+        let marks = p.v["marks"].as_object_mut().unwrap();
+        match value {
+            Some(v) => {
+                marks.insert(key.into(), v);
+            }
+            None => {
+                marks.remove(key);
+            }
+        }
+        let marks = p.v["marks"].clone();
+        let id = p.id.clone();
+        if let Some(item) = self.items.iter_mut().find(|v| v["id"] == json!(id)) {
+            item["marks"] = marks.clone();
+            item["rating"] = marks["rating"].clone();
+            if item["rating"].is_null() {
+                item["rating"] = json!(0)
+            }
+        }
+        let s = self.s.clone();
+        self.job(move || Msg::Saved(s.save(&id, &json!({ "marks": marks }))));
+    }
+
+    fn info_tool(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let Some(p) = &self.photo else {
+            return Vec::new();
+        };
+        let v = p.v.clone();
+        let e = &v["exif"];
+        let source = match text(&v, "source").as_str() {
+            "cloud" => "Immich",
+            "local" => "ローカル",
+            _ => "サンプル",
+        };
+        let pick = |a: &str, b: &str| e[a].as_str().or(e[b].as_str()).unwrap_or("").to_owned();
+        let fields = [
+            ("ファイル名", text(&v, "name")),
+            (
+                "撮影日時",
+                text(&v, "date")
+                    .replace('T', " ")
+                    .chars()
+                    .take(19)
+                    .collect(),
+            ),
+            (
+                "サイズ",
+                if v["width"].is_number() {
+                    format!("{} × {}", v["width"], v["height"])
+                } else {
+                    String::new()
+                },
+            ),
+            ("カメラ", pick("camera", "model")),
+            ("レンズ", pick("lens", "lensModel")),
+            (
+                "タイトル",
+                v["marks"]["title"]
+                    .as_str()
+                    .unwrap_or(e["title"].as_str().unwrap_or(""))
+                    .to_owned(),
+            ),
+            (
+                "説明",
+                v["marks"]["caption"]
+                    .as_str()
+                    .unwrap_or(pick("caption", "description").as_str())
+                    .to_owned(),
+            ),
+            ("保存先", source.to_owned()),
+        ];
+        let mut rows = Vec::new();
+        for (k, val) in fields {
+            if val.is_empty() {
+                continue;
+            }
+            rows.push(
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap_3()
+                    .py(px(3.))
+                    .text_sm()
+                    .child(div().w(px(80.)).flex_none().text_color(rgb(DIM)).child(k))
+                    .child(div().flex_1().child(val))
+                    .into_any_element(),
+            );
+        }
+        let marks = v["marks"].clone();
+        let rating = marks["rating"].as_i64().unwrap_or(0);
+        let mut stars = div().flex().flex_row().gap_1().py_1();
+        for n in 1..=5i64 {
+            stars = stars.child(
+                div()
+                    .id(SharedString::from(format!("star-{n}")))
+                    .cursor_pointer()
+                    .child(icon("star", 18.).text_color(rgb(if n <= rating {
+                        0xf2c94c
+                    } else {
+                        0x55555a
+                    })))
+                    .on_click(cx.listener(move |v, _, _, cx| {
+                        v.mark("rating", (n != rating).then(|| json!(n)));
+                        cx.notify();
+                    })),
+            );
+        }
+        rows.push(div().mt_3().text_sm().child("評価").into_any_element());
+        rows.push(stars.into_any_element());
+        let current = marks["label"].as_i64();
+        let mut labels = div().flex().flex_row().gap_1().py_1();
+        for (i, c) in LABELS.iter().enumerate() {
+            let on = current == Some(i as i64);
+            labels = labels.child(
+                div()
+                    .id(SharedString::from(format!("label-{i}")))
+                    .size(px(24.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .child(
+                        div()
+                            .size(px(18.))
+                            .rounded_full()
+                            .bg(rgb(*c))
+                            .when(on, |d| d.border_2().border_color(rgb(0xffffff))),
+                    )
+                    .on_click(cx.listener(move |v, _, _, cx| {
+                        v.mark("label", (!on).then(|| json!(i)));
+                        cx.notify();
+                    })),
+            );
+        }
+        rows.push(
+            div()
+                .mt_2()
+                .text_sm()
+                .child("カラーラベル")
+                .into_any_element(),
+        );
+        rows.push(labels.into_any_element());
+        rows.push(
+            div()
+                .text_xs()
+                .text_color(rgb(DIM))
+                .child("評価、フラグ、ラベル、説明はこの PC に保存します。")
+                .into_any_element(),
+        );
+        rows
+    }
+}
