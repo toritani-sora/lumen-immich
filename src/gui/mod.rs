@@ -7,6 +7,7 @@
 mod crop;
 mod curve;
 mod develop;
+mod grade;
 mod masks;
 mod render;
 mod tools;
@@ -138,6 +139,9 @@ pub(crate) struct Lumen {
     curve_bounds: Rc<std::cell::Cell<Bounds<gpui::Pixels>>>,
     curve_drag: Option<usize>,
     grade_range: usize,
+    grade_node: usize,
+    grade_tab: usize,
+    grade_hue: usize,
     histogram: Option<[[u32; 256]; 3]>,
     mean: Option<[f32; 3]>,
     gesture: Option<V>,
@@ -357,6 +361,9 @@ impl Lumen {
             curve_bounds: Rc::default(),
             curve_drag: None,
             grade_range: 0,
+            grade_node: 0,
+            grade_tab: 0,
+            grade_hue: 0,
             histogram: None,
             mean: None,
             gesture: None,

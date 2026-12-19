@@ -49,11 +49,20 @@ fn at(k: &[tone_curve::Knot], x: f64) -> f64 {
 }
 
 impl Lumen {
+    /// The colour page edits the curves of the selected node instead.
+    fn on_grade_page(&self) -> bool {
+        self.tool == super::tools::Tool::Grade
+    }
+
     fn curve_points(&self) -> Vec<[f64; 2]> {
-        let mut points: Vec<[f64; 2]> = self
-            .photo
-            .as_ref()
-            .and_then(|p| p.edits[self.curve_channel].as_array().cloned())
+        let stored = if self.on_grade_page() {
+            self.grade_param(self.curve_channel).as_array().cloned()
+        } else {
+            self.photo
+                .as_ref()
+                .and_then(|p| p.edits[self.curve_channel].as_array().cloned())
+        };
+        let mut points: Vec<[f64; 2]> = stored
             .unwrap_or_default()
             .iter()
             .filter_map(|p| Some([p[0].as_f64()?, p[1].as_f64()?]))
@@ -66,6 +75,11 @@ impl Lumen {
 
     fn set_curve_points(&mut self, points: &[[f64; 2]]) {
         let key = self.curve_channel;
+        if self.on_grade_page() {
+            let straight = points == [[0., 0.], [1., 1.]];
+            self.grade_param_set(key, (!straight).then(|| json!(points)));
+            return;
+        }
         let Some(p) = &mut self.photo else { return };
         if !p.edits.is_object() {
             p.edits = json!({});
@@ -199,6 +213,13 @@ impl Lumen {
                 .child("↺")
                 .on_click(cx.listener(|v, _, window: &mut Window, cx| {
                     let key = v.curve_channel;
+                    if v.on_grade_page() {
+                        v.begin();
+                        v.grade_param_set(key, None);
+                        v.commit("カーブの初期化");
+                        cx.notify();
+                        return;
+                    }
                     v.patch("カーブの初期化", window, cx, |e| {
                         e.remove(key);
                     });

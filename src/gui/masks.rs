@@ -102,7 +102,7 @@ impl Lumen {
         }
     }
 
-    fn begin(&mut self) {
+    pub(super) fn begin(&mut self) {
         if let Some(p) = &self.photo {
             self.gesture.get_or_insert_with(|| p.edits.clone());
         }

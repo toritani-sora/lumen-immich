@@ -198,6 +198,9 @@ impl Lumen {
         if let Some((i, field)) = super::masks::parse_mask_key(key) {
             return self.mask_num(i, field, def);
         }
+        if super::grade::parse_grade_key(key).is_some() {
+            return self.grade_value(key);
+        }
         self.photo
             .as_ref()
             .and_then(|p| p.edits[key].as_f64())
@@ -262,6 +265,18 @@ impl Lumen {
         self.gesture.get_or_insert_with(|| p.edits.clone());
         if !p.edits.is_object() {
             p.edits = json!({});
+        }
+        if super::grade::parse_grade_key(&s.key).is_some() {
+            // In f64, so 79.7 is stored as 79.7 and not 79.700005.
+            let step = s.step as f64;
+            self.grade_put(&s.key, (v as f64 / step).round() * step);
+            if done {
+                self.commit(s.name);
+            } else {
+                self.send_render(Want::Live);
+            }
+            cx.notify();
+            return;
         }
         if let Some((i, field)) = super::masks::parse_mask_key(&s.key) {
             // Mask fields are always stored, as the browser does.
@@ -348,10 +363,20 @@ impl Lumen {
                     .child(div().text_color(rgb(DIM)).child(shown))
                     // Double-click the name to reset, as in the egui editor.
                     .on_click(cx.listener(move |v, ev: &ClickEvent, window, cx| {
-                        if ev.click_count() < 2
-                            || v.photo
-                                .as_ref()
-                                .is_none_or(|p| p.edits.get(&reset.key).is_none())
+                        if ev.click_count() < 2 {
+                            return;
+                        }
+                        if super::grade::parse_grade_key(&reset.key).is_some() {
+                            v.begin();
+                            v.grade_put(&reset.key, reset.def as f64);
+                            v.sync_sliders(window, cx);
+                            v.commit(reset.name);
+                            cx.notify();
+                            return;
+                        }
+                        if v.photo
+                            .as_ref()
+                            .is_none_or(|p| p.edits.get(&reset.key).is_none())
                         {
                             return;
                         }

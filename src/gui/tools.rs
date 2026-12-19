@@ -94,6 +94,7 @@ impl Lumen {
             Tool::History => self.history_tool(cx),
             Tool::Mask => self.mask_tool(cx),
             Tool::Heal => self.heal_tool(cx),
+            Tool::Grade => self.grade_tool(cx),
             _ => vec![
                 div()
                     .text_sm()
