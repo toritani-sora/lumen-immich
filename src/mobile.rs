@@ -205,7 +205,7 @@ struct Configuration {
     generation: u64,
 }
 
-struct Hub {
+pub(crate) struct Hub {
     config: Mutex<Configuration>,
     path: PathBuf,
     app: App,
@@ -382,13 +382,34 @@ impl Hub {
     }
 }
 
-// Never expose this route from the mobile listener.
-pub fn desktop(app: App) -> MethodRouter<App> {
-    let hub = Arc::new(Hub {
+/// The desktop's pairing state, shared by /api/mobile and the native app.
+pub(crate) fn hub(app: App) -> Arc<Hub> {
+    Arc::new(Hub {
         path: app.home.join("mobile.dat"),
         config: Mutex::default(),
         app,
-    });
+    })
+}
+
+/// Pairing controls for the native app, which runs outside the server's
+/// runtime: the listener it starts belongs to that runtime.
+#[derive(Clone)]
+#[cfg_attr(target_os = "android", allow(dead_code))]
+pub(crate) struct Pairing {
+    pub hub: Arc<Hub>,
+    pub runtime: tokio::runtime::Handle,
+}
+
+#[cfg_attr(target_os = "android", allow(dead_code))]
+impl Pairing {
+    pub fn control(&self, body: &V) -> Result<V> {
+        let _guard = self.runtime.enter();
+        self.hub.control(body)
+    }
+}
+
+// Never expose this route from the mobile listener.
+pub fn desktop(hub: Arc<Hub>) -> MethodRouter<App> {
     post(move |Json(body): Json<V>| async move {
         run_on_worker(move || Ok(Json(hub.control(&body)?).into_response())).await
     })

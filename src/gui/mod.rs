@@ -21,6 +21,7 @@ mod meta;
 #[allow(dead_code)]
 mod meters;
 mod node_graph;
+mod phone;
 mod prefs;
 mod recover;
 mod render;
@@ -108,6 +109,10 @@ pub(crate) enum Msg {
     },
     Recovered {
         id: String,
+        result: Result<V>,
+    },
+    Phone {
+        action: String,
         result: Result<V>,
     },
     Saved(Result<V>),
@@ -269,10 +274,14 @@ pub(crate) struct Lumen {
     note: Option<(String, Instant)>,
     busy: Option<String>,
     issue: Option<recover::Issue>,
+    /// Android pairing; None where this window has no server of its own.
+    pairing: Option<crate::mobile::Pairing>,
+    phone: V,
+    phone_qr: Option<(String, Arc<RenderImage>)>,
 }
 
 /// Opens the GPUI editor and runs until its window closes.
-pub fn run(s: App, web: &str, check: bool) -> Result<()> {
+pub fn run(s: App, web: &str, check: bool, pairing: crate::mobile::Pairing) -> Result<()> {
     let web = web.to_owned();
     gpui::Application::with_platform(platform())
         .with_assets(Assets)
@@ -320,9 +329,12 @@ pub fn run(s: App, web: &str, check: bool) -> Result<()> {
             };
             let s = s.clone();
             let web = web.clone();
+            let pairing = pairing.clone();
             cx.open_window(options, move |window, cx| {
                 let view = cx.new(|cx| {
                     let mut view = Lumen::new(s, web, window, cx);
+                    view.pairing = Some(pairing);
+                    view.phone_status();
                     if check {
                         view.start_check(window, cx);
                     }
@@ -601,6 +613,9 @@ impl Lumen {
             note: None,
             busy: None,
             issue: None,
+            pairing: None,
+            phone: V::Null,
+            phone_qr: None,
         };
         // Immich remakes thumbnails on its own time: look again now and then.
         cx.spawn(async move |this, cx| {
@@ -916,6 +931,7 @@ impl Lumen {
             Msg::Rendered(r) => self.on_rendered(*r, cx),
             Msg::Candidates { id, result } => self.on_candidates(id, result),
             Msg::Recovered { id, result } => self.on_recovered(id, result),
+            Msg::Phone { action, result } => self.on_phone(action, result),
             Msg::Thumb { id, image } => {
                 // Only thumbnails still wanted: a newer edit may have dropped it.
                 if let Some(slot) = self.thumbs.get_mut(&id) {
@@ -1210,6 +1226,18 @@ impl Lumen {
                 v.toast("ブラウザ版を開きました。編集はこの画面と共有されます。");
                 cx.notify();
             })),
+        )
+        .child(
+            button(
+                "phone-open",
+                if self.phone["enabled"] == true {
+                    "Android 接続中"
+                } else {
+                    "Android と接続"
+                },
+                false,
+            )
+            .on_click(cx.listener(|v, _, window, cx| v.open_phone(window, cx))),
         )
         .child(
             button(

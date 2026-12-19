@@ -257,7 +257,7 @@ async fn pair_over_tls_require_auth_revoke_and_restore_after_restart() -> Result
     let (_root, s) = app()?;
     let desktop = TcpListener::bind((LOOP, 0)).await?;
     let addr = desktop.local_addr()?;
-    let router = crate::routes(s.clone());
+    let router = crate::routes(s.clone(), super::hub(s.clone()));
     let server = tokio::spawn(async move { axum::serve(desktop, router).await });
     let control = |body: V| async move {
         let (status, v) = request(

@@ -94,6 +94,7 @@ pub(super) enum Dialog {
     },
     Help,
     Filter,
+    Phone(super::phone::PhoneDialog),
 }
 
 fn option_row(
@@ -834,6 +835,7 @@ impl Lumen {
             Dialog::Prefs { .. } => ("環境設定", self.prefs_body(cx)),
             Dialog::Help => ("Lumen の使い方", self.help_body(cx)),
             Dialog::Filter => ("詳細フィルター", self.filter_body(cx)),
+            Dialog::Phone(_) => ("Android と接続", self.phone_body(cx)),
         };
         Some(
             div()
