@@ -13,8 +13,17 @@ pub(super) const BACKGROUNDS: [(&str, u32); 4] = [
     ("グレー", 0x555555),
 ];
 const FILMS: [(f32, &str); 4] = [(0., "自動"), (56., "小"), (80., "中"), (105., "大")];
+/// Edit panel widths, as in the browser; 0 is automatic.
+const WIDTHS: [(f32, &str); 4] = [(0., "自動"), (270., "狭い"), (305., "標準"), (355., "広い")];
+/// Space above and below each control: automatic, compact, standard, roomy.
+const DENSITIES: [(u8, &str, f32); 4] = [
+    (0, "自動", 4.),
+    (1, "コンパクト", 1.),
+    (2, "標準", 4.),
+    (3, "広め", 8.),
+];
 
-const KEYS: [(&str, &str); 23] = [
+const KEYS: [(&str, &str); 27] = [
     ("グリッド / 詳細", "G / D"),
     ("編集 / 切り抜き", "E / C"),
     ("削除 / マスク", "H / M"),
@@ -25,6 +34,7 @@ const KEYS: [(&str, &str); 23] = [
     ("選別モード", "Q"),
     ("別の写真と比較（候補の変更 / 編集）", "N（[ ] / Enter）"),
     ("評価", "0 – 5"),
+    ("自動送りの一時反転", "Shift + 評価"),
     ("採用 / 除外 / 解除", "Z / X / U"),
     ("ラベル（赤・黄・緑・青・紫）", "6 – 9 / 0 は評価"),
     ("設定をコピー / 貼り付け", "⌘ / Ctrl + Shift + C / V"),
@@ -32,6 +42,9 @@ const KEYS: [(&str, &str); 23] = [
     ("複数選択", "⌘ / Ctrl / Shift + クリック"),
     ("書き出し", "⌘ / Ctrl + Shift + E"),
     ("ライブラリの表示", "P"),
+    ("全画面（写真だけを表示）", "F / Tab"),
+    ("フィルムストリップの表示", "/"),
+    ("写真を追加", "⌘ / Ctrl + O"),
     ("白黒", "V"),
     ("情報", "I"),
     ("プリセット", "R"),
@@ -47,6 +60,10 @@ pub(super) struct Prefs {
     pub film: f32,
     pub hist: bool,
     pub solo: bool,
+    /// Rating or flagging while culling moves to the next photo.
+    pub advance: bool,
+    pub width: f32,
+    pub density: u8,
 }
 
 impl Default for Prefs {
@@ -56,6 +73,9 @@ impl Default for Prefs {
             film: 0.,
             hist: true,
             solo: false,
+            advance: true,
+            width: 0.,
+            density: 0,
         }
     }
 }
@@ -72,6 +92,13 @@ impl Prefs {
             film: v["film"].as_f64().map(|f| f as f32).unwrap_or(d.film),
             hist: v["hist"].as_bool().unwrap_or(d.hist),
             solo: v["solo"].as_bool().unwrap_or(d.solo),
+            advance: v["advance"].as_bool().unwrap_or(d.advance),
+            width: v["width"]
+                .as_f64()
+                .map(|f| f as f32)
+                .filter(|w| WIDTHS.iter().any(|x| x.0 == *w))
+                .unwrap_or(d.width),
+            density: (v["density"].as_u64().unwrap_or(0) as u8).min(3),
         }
     }
 
@@ -79,13 +106,28 @@ impl Prefs {
         let _ = std::fs::write(
             home.join("native-prefs.json"),
             json!({"background": self.background, "film": self.film,
-                "hist": self.hist, "solo": self.solo})
+                "hist": self.hist, "solo": self.solo, "advance": self.advance,
+                "width": self.width, "density": self.density})
             .to_string(),
         );
     }
 
     pub fn stage_color(&self) -> u32 {
         BACKGROUNDS[self.background].1
+    }
+
+    /// Width of the edit panel.
+    pub fn panel_width(&self) -> f32 {
+        if self.width > 0. {
+            self.width
+        } else {
+            super::EDITOR_W
+        }
+    }
+
+    /// Space above and below each slider.
+    pub fn row_pad(&self) -> f32 {
+        DENSITIES[self.density as usize].2
     }
 
     pub fn film_size(&self) -> f32 {
@@ -153,11 +195,38 @@ impl Lumen {
                     .on_click(cx.listener(move |v, _, _, cx| v.set_prefs(cx, |p| p.film = f))),
             );
         }
+        let mut widths = div().flex().flex_row().flex_wrap().gap_1();
+        for (w, name) in WIDTHS {
+            widths =
+                widths
+                    .child(chip(format!("width-{name}"), name, p.width == w).on_click(
+                        cx.listener(move |v, _, _, cx| v.set_prefs(cx, |p| p.width = w)),
+                    ));
+        }
+        let mut density = div().flex().flex_row().flex_wrap().gap_1();
+        for (d, name, _) in DENSITIES {
+            density = density.child(
+                chip(format!("density-{d}"), name, p.density == d)
+                    .on_click(cx.listener(move |v, _, _, cx| v.set_prefs(cx, |p| p.density = d))),
+            );
+        }
         vec![
             label("背景色").into_any_element(),
             bg.into_any_element(),
             label("フィルムストリップの大きさ").into_any_element(),
             film.into_any_element(),
+            label("編集パネルの幅").into_any_element(),
+            widths.into_any_element(),
+            label("編集パネルの密度").into_any_element(),
+            density.into_any_element(),
+            label("選別").into_any_element(),
+            chip(
+                "pref-advance",
+                "評価・フラグの後に次の写真へ（Shift で一時反転）",
+                p.advance,
+            )
+            .on_click(cx.listener(|v, _, _, cx| v.set_prefs(cx, |p| p.advance = !p.advance)))
+            .into_any_element(),
             label("編集パネル").into_any_element(),
             div()
                 .flex()
@@ -297,26 +366,22 @@ impl Lumen {
             "]" if self.pair.is_some() => self.move_pair(1),
             "z" | "x" | "u" if has => {
                 let flag = match key {
-                    "z" => Some(json!(1)),
-                    "x" => Some(json!(-1)),
-                    _ => None,
+                    "z" => 1,
+                    "x" => -1,
+                    _ => 0,
                 };
-                self.mark("flag", flag);
-                self.refresh_shown();
+                self.rate_and_move("flag", flag, m.shift);
             }
             "0" | "1" | "2" | "3" | "4" | "5" if has => {
                 let n: i64 = key.parse().unwrap_or(0);
-                self.mark("rating", (n > 0).then(|| json!(n)));
-                self.refresh_shown();
+                self.rate_and_move("rating", n, m.shift);
             }
             "6" | "7" | "8" | "9" if has => {
                 let l: i64 = key.parse::<i64>().unwrap_or(6) - 6;
-                let same = self
-                    .photo
-                    .as_ref()
-                    .is_some_and(|p| p.v["marks"]["label"].as_i64() == Some(l));
-                self.mark("label", (!same).then(|| json!(l)));
+                self.rate_and_move("label", l, m.shift);
             }
+            "f" | "tab" => self.clean = !self.clean,
+            "/" => self.strip = !self.strip,
             "v" if has => {
                 let bw = self.photo.as_ref().is_some_and(|p| p.edits["bw"] == true);
                 self.patch("白黒", window, cx, |e| {

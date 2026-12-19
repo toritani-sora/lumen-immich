@@ -1,6 +1,6 @@
 //! The tool rail and the panels other than develop: presets and info.
 use super::develop::PROFILES;
-use super::{ACCENT, DIM, EDITOR_W, LINE, Lumen, Msg, PANEL, TEXT, button, text};
+use super::{ACCENT, DIM, LINE, Lumen, Msg, PANEL, TEXT, button, text};
 use gpui::{AnyElement, Context, SharedString, Svg, div, prelude::*, px, rgb, svg};
 use serde_json::{Value as V, json};
 
@@ -98,7 +98,7 @@ impl Lumen {
         };
         div()
             .id("tool-panel")
-            .w(px(EDITOR_W))
+            .w(px(self.prefs.panel_width()))
             .flex_none()
             .h_full()
             .flex()
@@ -208,7 +208,7 @@ impl Lumen {
         for (value, name) in PROFILES {
             grid = grid.child(
                 button(format!("profile-{value}"), name, current == value)
-                    .w(px((EDITOR_W - 30.) / 2.))
+                    .w(px((self.prefs.panel_width() - 30.) / 2.))
                     .on_click(cx.listener(move |v, _, window, cx| {
                         v.patch("プロファイル", window, cx, |e| {
                             e.insert("profile".into(), json!(value));

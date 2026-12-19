@@ -1,7 +1,7 @@
 //! The develop panel of the GPUI editor: histogram, profile and the
 //! adjustment groups, each bound to the same edit keys as the browser
 //! and the browser.
-use super::{ACCENT, DIM, EDITOR_W, LINE, Lumen, PANEL, TEXT, Want, button, text};
+use super::{ACCENT, DIM, LINE, Lumen, PANEL, TEXT, Want, button, text};
 use gpui::{
     AnyElement, ClickEvent, Context, PathBuilder, SharedString, Window, canvas, div, point,
     prelude::*, px, rgb, rgba,
@@ -359,7 +359,7 @@ impl Lumen {
             .flex()
             .flex_col()
             .gap_1()
-            .py_1()
+            .py(px(self.prefs.row_pad()))
             .child(
                 div()
                     .id(SharedString::from(format!("label-{id}")))
@@ -700,7 +700,7 @@ impl Lumen {
     pub(super) fn editor(&mut self, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         let mut col = div()
             .id("editor")
-            .w(px(EDITOR_W))
+            .w(px(self.prefs.panel_width()))
             .flex_none()
             .h_full()
             .flex()

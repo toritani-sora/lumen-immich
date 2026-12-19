@@ -53,6 +53,7 @@ actions!(
         Undo,
         Redo,
         ToggleGrid,
+        AddPhotos,
         Confirm,
         Cancel,
         CopySettings,
@@ -204,6 +205,10 @@ pub(crate) struct Lumen {
     scale_factor: f32,
     prefs: prefs::Prefs,
     show_library: bool,
+    /// Photo only: no library, panels or filmstrip (F / Tab).
+    clean: bool,
+    /// The filmstrip under the photo (/).
+    strip: bool,
     clipboard: Option<V>,
     batch_undo: Option<(String, usize)>,
     menu_open: bool,
@@ -255,6 +260,12 @@ pub fn run(s: App, web: &str, check: bool) -> Result<()> {
                 KeyBinding::new(
                     if MAC { "cmd-shift-z" } else { "ctrl-shift-z" },
                     Redo,
+                    Some("Lumen"),
+                ),
+                KeyBinding::new(if MAC { "cmd-y" } else { "ctrl-y" }, Redo, Some("Lumen")),
+                KeyBinding::new(
+                    if MAC { "cmd-o" } else { "ctrl-o" },
+                    AddPhotos,
                     Some("Lumen"),
                 ),
                 KeyBinding::new("g", ToggleGrid, Some("Lumen")),
@@ -520,6 +531,8 @@ impl Lumen {
             scale_factor: 1.,
             prefs,
             show_library: true,
+            clean: false,
+            strip: true,
             clipboard: None,
             batch_undo: None,
             menu_open: false,
@@ -1290,17 +1303,19 @@ impl Lumen {
                         |d, overlay| d.child(overlay),
                     ),
             )
-            .child(self.bottom_bar(cx))
-            .child(
-                div()
-                    .h(px(strip_edge + 8.))
-                    .w_full()
-                    .bg(rgb(PANEL))
-                    .border_t_1()
-                    .border_color(rgb(LINE))
-                    .py(px(4.))
-                    .child(strip),
-            )
+            .when(!self.clean, |d| d.child(self.bottom_bar(cx)))
+            .when(self.strip && !self.clean, |d| {
+                d.child(
+                    div()
+                        .h(px(strip_edge + 8.))
+                        .w_full()
+                        .bg(rgb(PANEL))
+                        .border_t_1()
+                        .border_color(rgb(LINE))
+                        .py(px(4.))
+                        .child(strip),
+                )
+            })
     }
 }
 
@@ -1309,15 +1324,15 @@ impl Render for Lumen {
         let viewport = window.viewport_size();
         self.scale_factor = window.scale_factor();
         let center = f32::from(viewport.width)
-            - if self.show_library && !self.cull {
+            - if self.show_library && !self.cull && !self.clean {
                 LIBRARY_W
             } else {
                 0.
             }
-            - if self.grid || self.cull {
+            - if self.grid || self.cull || self.clean {
                 0.
             } else {
-                EDITOR_W + 44.
+                self.prefs.panel_width() + 44.
             };
         self.stage_px = center.max(f32::from(viewport.height) - 160.);
         let body: AnyElement = if self.grid {
@@ -1338,7 +1353,7 @@ impl Render for Lumen {
                 .flex()
                 .flex_row()
                 .child(self.stage(cx))
-                .when(!self.cull, |d| {
+                .when(!self.cull && !self.clean, |d| {
                     d.child(self.rail(cx)).child(self.tool_panel(cx))
                 })
                 .into_any_element()
@@ -1414,6 +1429,10 @@ impl Render for Lumen {
             }))
             .on_action(cx.listener(|v, _: &Undo, window, cx| v.undo(false, window, cx)))
             .on_action(cx.listener(|v, _: &Redo, window, cx| v.undo(true, window, cx)))
+            .on_action(cx.listener(|v, _: &AddPhotos, _, cx| {
+                v.import(cx);
+                cx.notify();
+            }))
             .on_action(cx.listener(|v, _: &ToggleGrid, _, cx| {
                 v.grid = !v.grid;
                 v.follow = true;
@@ -1433,6 +1452,8 @@ impl Render for Lumen {
             .on_action(cx.listener(|v, _: &Cancel, _, cx| {
                 if v.dialog.take().is_some() || v.pair.take().is_some() || v.menu_open {
                     v.menu_open = false;
+                } else if v.clean {
+                    v.clean = false;
                 } else if v.cull {
                     v.cull = false;
                 } else {
@@ -1457,7 +1478,7 @@ impl Render for Lumen {
                     .flex()
                     .flex_row()
                     .overflow_hidden()
-                    .when(self.show_library && !self.cull, |d| {
+                    .when(self.show_library && !self.cull && !self.clean, |d| {
                         d.child(self.library(cx))
                     })
                     .child(body),

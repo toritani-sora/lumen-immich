@@ -131,3 +131,55 @@ impl Lumen {
         )
     }
 }
+
+impl Lumen {
+    /// Rate, flag or label the open photo as the browser does: while culling
+    /// (or with Shift otherwise, when the preference is on) the next photo
+    /// opens; a photo the filters now hide always gives way to the next one.
+    pub(super) fn rate_and_move(&mut self, kind: &str, value: i64, shift: bool) {
+        let Some(p) = &self.photo else { return };
+        let id = p.id.clone();
+        let marks = p.v["marks"].clone();
+        let auto = (self.cull && self.prefs.advance) != shift;
+        let value = match kind {
+            "label" if marks["label"].as_i64() == Some(value) => None,
+            "flag" if !auto && marks["flag"].as_i64() == Some(value) => None,
+            _ if value == 0 => None,
+            _ => Some(serde_json::json!(value)),
+        };
+        let before = self.shown_ids();
+        let i = before.iter().position(|x| *x == id);
+        self.mark(kind, value);
+        self.refresh_shown();
+        let after = self.shown_ids();
+        let removed = !after.contains(&id);
+        if !removed && !auto {
+            return;
+        }
+        let next = i
+            .and_then(|i| before.get(i + 1))
+            .filter(|n| after.contains(n))
+            .cloned()
+            .or_else(|| {
+                removed
+                    .then(|| {
+                        let i = i.unwrap_or(0).min(after.len().saturating_sub(1));
+                        after.get(i).or(after.first()).cloned()
+                    })
+                    .flatten()
+            });
+        match next {
+            Some(n) => {
+                self.selected = [n.clone()].into();
+                self.follow = true;
+                self.open(&n);
+            }
+            None if !removed => self.toast(if self.next.is_some() {
+                "残りの写真を読み込み中です。少し待ってから続けてください。"
+            } else {
+                "最後の写真です。"
+            }),
+            None => {}
+        }
+    }
+}

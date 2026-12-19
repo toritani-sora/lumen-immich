@@ -494,7 +494,11 @@ impl Lumen {
         rows
     }
 
-    pub(super) fn export_change(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut ExportOptions)) {
+    pub(super) fn export_change(
+        &mut self,
+        cx: &mut Context<Self>,
+        f: impl FnOnce(&mut ExportOptions),
+    ) {
         if let Some(Dialog::Export(o)) = &mut self.dialog {
             f(o);
         }
