@@ -361,6 +361,23 @@ impl Studio {
         let inspect = data["inspect"].as_i64().unwrap_or(-1) as i32;
         let edge = data["edge"].as_u64().unwrap_or(1600).min(4800) as u32;
         let live = data["live"] == true;
+        // While a slider moves, most edits are LightCraft's alone: the frame
+        // then goes to the screen as LightCraft draws it, without the 16-bit and
+        // float round trip that would give back the same 8-bit pixels.
+        if live
+            && data["nodeThumbs"] != true
+            && s["ai"].as_f64().unwrap_or_default() <= 0.
+            && engine::only_geometry(&s, inspect)
+        {
+            let path = self.original(&p)?;
+            let lc = lightcraft_settings(&s)?;
+            let started = std::time::Instant::now();
+            let frame = engine::render_live8(&path, &lc, edge)?;
+            if std::env::var_os("LUMEN_TRACE").is_some() {
+                eprintln!("develop8 edge={edge} {:?}", started.elapsed());
+            }
+            return Ok((engine::apply_geometry8(frame, &s)?, None));
+        }
         let (img, sheet) = render(
             self,
             &mut if live {

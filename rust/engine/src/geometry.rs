@@ -3,7 +3,7 @@ use crate::{
     settings::{flag, number},
 };
 use anyhow::{Context, Result, ensure};
-use image::imageops;
+use image::{ImageBuffer, Pixel, imageops};
 use rayon::prelude::*;
 use serde_json::Value;
 
@@ -59,6 +59,25 @@ fn straighten(input: &Rgb16Image, angle: f32) -> Rgb16Image {
 }
 
 pub(crate) fn transform(rgb: Rgb16Image, s: &Value) -> Result<Rgb16Image> {
+    let angle = number(s, "angle", -45., 45., 0.) as f32;
+    let rgb = turn_and_flip(rgb, s)?;
+    let rgb = if angle != 0. { straighten(&rgb, angle) } else { rgb };
+    crop(rgb, s)
+}
+
+/// Turns, flips and the crop, which copy pixels exactly, for any pixel type.
+/// Straightening is left out: callers check that the angle is zero.
+pub(crate) fn transform_exact<P>(rgb: ImageBuffer<P, Vec<P::Subpixel>>, s: &Value) -> Result<ImageBuffer<P, Vec<P::Subpixel>>>
+where
+    P: Pixel + 'static,
+{
+    crop(turn_and_flip(rgb, s)?, s)
+}
+
+fn turn_and_flip<P>(rgb: ImageBuffer<P, Vec<P::Subpixel>>, s: &Value) -> Result<ImageBuffer<P, Vec<P::Subpixel>>>
+where
+    P: Pixel + 'static,
+{
     ensure!(
         rgb.width() > 0 && rgb.height() > 0,
         "画像サイズが無効です。"
@@ -75,24 +94,27 @@ pub(crate) fn transform(rgb: Rgb16Image, s: &Value) -> Result<Rgb16Image> {
     if flag(s, "flipY") {
         imageops::flip_vertical_in_place(&mut rgb);
     }
-    let angle = number(s, "angle", -45., 45., 0.) as f32;
-    if angle != 0. {
-        rgb = straighten(&rgb, angle);
-    }
-    if !s["crop"].is_null() {
-        let (w, h) = rgb.dimensions();
-        let coordinate = |i: usize, size: u32| -> Result<u32> {
-            let v = s["crop"][i].as_f64().context("切り抜き範囲が無効です。")?;
-            Ok((v.clamp(0., 1.) * f64::from(size)).round() as u32)
-        };
-        let (x, y, r, b) = (
-            coordinate(0, w)?,
-            coordinate(1, h)?,
-            coordinate(2, w)?,
-            coordinate(3, h)?,
-        );
-        ensure!(r > x && b > y, "切り抜き範囲が小さすぎます。");
-        rgb = imageops::crop_imm(&rgb, x, y, r - x, b - y).to_image();
-    }
     Ok(rgb)
+}
+
+fn crop<P>(rgb: ImageBuffer<P, Vec<P::Subpixel>>, s: &Value) -> Result<ImageBuffer<P, Vec<P::Subpixel>>>
+where
+    P: Pixel + 'static,
+{
+    if s["crop"].is_null() {
+        return Ok(rgb);
+    }
+    let (w, h) = rgb.dimensions();
+    let coordinate = |i: usize, size: u32| -> Result<u32> {
+        let v = s["crop"][i].as_f64().context("切り抜き範囲が無効です。")?;
+        Ok((v.clamp(0., 1.) * f64::from(size)).round() as u32)
+    };
+    let (x, y, r, b) = (
+        coordinate(0, w)?,
+        coordinate(1, h)?,
+        coordinate(2, w)?,
+        coordinate(3, h)?,
+    );
+    ensure!(r > x && b > y, "切り抜き範囲が小さすぎます。");
+    Ok(imageops::crop_imm(&rgb, x, y, r - x, b - y).to_image())
 }

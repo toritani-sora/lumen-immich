@@ -346,6 +346,48 @@ pub fn apply_precise(
     Ok(apply_precise_with_node_thumbs(rgb, settings, inspect, false)?.0)
 }
 
+/// Masks that change pixels, in the order they are applied.
+fn active_masks(settings: &Value, inspect: i32) -> Vec<(usize, &Value)> {
+    settings["masks"]
+        .as_array()
+        .map(|masks| {
+            masks
+                .iter()
+                .take(30)
+                .enumerate()
+                .filter(|(i, m)| {
+                    !flag(m, "hidden")
+                        && (*i as i32 == inspect
+                            || ["exposure", "contrast", "temp", "saturation", "glow"]
+                                .iter()
+                                .any(|k| m[*k].as_f64().unwrap_or_default() != 0.))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// True when the effects after development are only turns, flips and a crop,
+/// which copy pixels exactly. A live frame can then skip the float stages and
+/// show LightCraft's 8-bit output as it is: the result is the same pixels.
+pub fn only_geometry(settings: &Value, inspect: i32) -> bool {
+    inspect < 0
+        && number(settings, "angle", -45., 45., 0.) == 0.
+        && !settings["heal"].as_array().is_some_and(|s| !s.is_empty())
+        && ["curve", "redCurve", "greenCurve", "blueCurve"]
+            .iter()
+            .all(|k| !settings[*k].as_array().is_some_and(|p| !p.is_empty()))
+        && percent(settings, "blur", 0.) <= 0.
+        && percent(settings, "glow", 0.) == 0.
+        && active_masks(settings, inspect).is_empty()
+        && crate::grading::is_noop(&settings["gradeGraph"])
+}
+
+/// [`apply_precise`] for frames where [`only_geometry`] holds, on 8-bit pixels.
+pub fn apply_geometry8(rgb: image::RgbImage, settings: &Value) -> Result<image::RgbImage> {
+    geometry::transform_exact(rgb, settings)
+}
+
 pub fn apply_precise_with_node_thumbs(
     rgb: Rgb16Image,
     settings: &Value,
@@ -372,19 +414,8 @@ pub fn apply_precise_with_node_thumbs(
                 }
             });
     }
-    if let Some(masks) = settings["masks"].as_array() {
-        let active: Vec<_> = masks
-            .iter()
-            .take(30)
-            .enumerate()
-            .filter(|(i, m)| {
-                !flag(m, "hidden")
-                    && (*i as i32 == inspect
-                        || ["exposure", "contrast", "temp", "saturation", "glow"]
-                            .iter()
-                            .any(|k| m[*k].as_f64().unwrap_or_default() != 0.))
-            })
-            .collect();
+    {
+        let active = active_masks(settings, inspect);
         // Multiple masks must always sample the same pre-adjustment pixels.
         let base = (active.len() > 1).then(|| img.clone());
         for (idx, m) in active {

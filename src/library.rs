@@ -95,7 +95,7 @@ fn local_summary(info: &V, edits: bool, marks: V) -> V {
     let mut v = json!({"edited":edits, "rating":marks.get("rating").or_else(||info.pointer("/exif/rating")).and_then(V::as_u64).unwrap_or(0),
         "f":facets::facets(info, &marks), "marks":marks});
     for k in [
-        "id", "name", "source", "width", "height", "raw", "date", "favorite",
+        "id", "name", "source", "width", "height", "raw", "date", "favorite", "thumb",
     ] {
         v[k] = info[k].clone()
     }
@@ -369,6 +369,16 @@ impl Studio {
             "cloud" => {
                 let c = self.matching(p)?;
                 let path = self.cache.join(file);
+                // Downloads land under a temporary name and are renamed when
+                // complete, so a file at either path is whole. Checking first
+                // keeps live frames from waiting behind another photo's download.
+                let recovered = self.recovery_path(p)?;
+                if recovered.is_file() {
+                    return Ok(recovered);
+                }
+                if path.is_file() {
+                    return Ok(path);
+                }
                 let _guard = self.downloads.lock();
                 let recovered = self.recovery_path(p)?;
                 if recovered.is_file() {

@@ -48,6 +48,11 @@ pub(crate) enum Msg {
         id: String,
         image: Result<ColorImage>,
     },
+    /// The newest photos again, quietly, to notice thumbnails Immich remade.
+    Fresh {
+        seq: u64,
+        result: Result<V>,
+    },
     Photo {
         seq: u64,
         result: Result<V>,
@@ -132,8 +137,14 @@ pub(crate) struct Photo {
 pub(crate) enum Thumb {
     Loading,
     Ready(TextureHandle),
-    Failed,
+    /// Tried again after a while: Immich may not have made it yet.
+    Failed(Instant),
 }
+
+/// How long a missing thumbnail waits before it is asked for again.
+const THUMB_RETRY: Duration = Duration::from_secs(15);
+/// How often the newest photos are listed again to notice new thumbnails.
+const FRESH_EVERY: Duration = Duration::from_secs(45);
 
 pub struct Lumen {
     pub(crate) s: App,
@@ -162,6 +173,9 @@ pub struct Lumen {
     list_seq: u64,
     pub(crate) listing: bool,
     pub(crate) thumbs: HashMap<String, Thumb>,
+    /// Each listed photo's thumbnail version (Immich's thumbhash).
+    thumb_versions: HashMap<String, String>,
+    fresh_at: Instant,
     pub(crate) selected: HashSet<String>,
     pub(crate) grid: bool,
     pub(crate) grid_size: f32,
@@ -341,6 +355,8 @@ impl Lumen {
             list_seq: 0,
             listing: false,
             thumbs: HashMap::new(),
+            thumb_versions: HashMap::new(),
+            fresh_at: Instant::now(),
             selected: HashSet::new(),
             grid: true,
             grid_size: 190.,
@@ -447,6 +463,49 @@ impl Lumen {
 
     // ----- library -------------------------------------------------------
 
+    /// Forget thumbnails whose Immich version changed, so they load again.
+    fn note_versions(&mut self, items: &[V]) {
+        for item in items {
+            let id = text(item, "id");
+            let version = text(item, "thumb");
+            if version.is_empty() {
+                continue;
+            }
+            if let Some(old) = self.thumb_versions.insert(id.clone(), version.clone())
+                && old != version
+            {
+                self.thumbs.remove(&id);
+            }
+        }
+    }
+
+    /// List the newest Immich photos again now and then. Thumbnails that Immich
+    /// remade meanwhile then show without reopening the library.
+    fn refresh_fresh(&mut self) {
+        if self.source != "cloud" {
+            return;
+        }
+        if self.listing || self.fresh_at.elapsed() < FRESH_EVERY {
+            self.ctx
+                .request_repaint_after(FRESH_EVERY.saturating_sub(self.fresh_at.elapsed()));
+            return;
+        }
+        self.fresh_at = Instant::now();
+        let seq = self.list_seq;
+        let mut q = QueryMap::new();
+        q.insert("source".into(), self.source.clone());
+        q.insert("page".into(), "1".into());
+        q.insert("album".into(), self.album.clone());
+        q.insert("query".into(), self.query.clone());
+        q.insert("raw".into(), self.raw_only.to_string());
+        q.insert("favorite".into(), self.favorite_only.to_string());
+        let s = self.s.clone();
+        self.job(move || Msg::Fresh {
+            seq,
+            result: s.list(&q),
+        });
+    }
+
     pub(crate) fn load_list(&mut self, append: bool) {
         if !append {
             self.flush_save();
@@ -464,6 +523,7 @@ impl Lumen {
         q.insert("raw".into(), self.raw_only.to_string());
         q.insert("favorite".into(), self.favorite_only.to_string());
         self.listing = true;
+        self.fresh_at = Instant::now();
         let s = self.s.clone();
         self.job(move || Msg::Listed {
             seq,
@@ -506,7 +566,7 @@ impl Lumen {
             1 => {
                 v.sort_by(|a, b| text(&self.items[*a], "date").cmp(&text(&self.items[*b], "date")))
             }
-            2 | 3 | 4 => v.sort_by(|a, b| {
+            2..=4 => v.sort_by(|a, b| {
                 let (x, y) = (key(a), key(b));
                 x.0.partial_cmp(&y.0)
                     .unwrap_or(std::cmp::Ordering::Equal)
@@ -540,8 +600,10 @@ impl Lumen {
     }
 
     pub(crate) fn want_thumb(&mut self, id: &str) {
-        if self.thumbs.contains_key(id) {
-            return;
+        match self.thumbs.get(id) {
+            Some(Thumb::Failed(at)) if at.elapsed() >= THUMB_RETRY => {}
+            Some(_) => return,
+            None => {}
         }
         self.thumbs.insert(id.to_owned(), Thumb::Loading);
         let (list, wake) = &*self.thumb_queue;
@@ -790,8 +852,10 @@ impl Lumen {
         }
         self.rendering_final = true;
         let mut delay = Duration::ZERO;
-        if want == Want::Sharp && !ai {
+        if !ai {
             // A full-size live frame at once, the exact render once things settle.
+            // Toggles, presets and undo show their change this way too, instead
+            // of waiting for the exact 16-bit export.
             let mut sharp = job.data.clone();
             sharp["sharp"] = json!(true);
             sharp["live"] = json!(true);
@@ -805,7 +869,9 @@ impl Lumen {
                 before: false,
             });
             r.live_wake.notify_one();
-            delay = Duration::from_millis(350);
+            if want == Want::Sharp {
+                delay = Duration::from_millis(350);
+            }
         }
         *r.exact.lock().unwrap() = Some((job, Instant::now() + delay));
         r.exact_wake.notify_one();
@@ -842,7 +908,10 @@ impl Lumen {
                                 img,
                                 TextureOptions::LINEAR,
                             )),
-                            Err(_) => Thumb::Failed,
+                            Err(_) => {
+                                self.ctx.request_repaint_after(THUMB_RETRY);
+                                Thumb::Failed(Instant::now())
+                            }
                         };
                         self.thumbs.insert(id, t);
                     }
@@ -885,6 +954,7 @@ impl Lumen {
                         Ok(mut v) => {
                             let new = v["items"].take();
                             let new = new.as_array().cloned().unwrap_or_default();
+                            self.note_versions(&new);
                             if append {
                                 let known: HashSet<V> =
                                     self.items.iter().map(|i| i["id"].clone()).collect();
@@ -924,6 +994,28 @@ impl Lumen {
                         Err(e) => self.failed(&e),
                     }
                 }
+                Msg::Fresh { seq, result } => {
+                    // Only the same listing: a filter changed meanwhile lists anew.
+                    if seq != self.list_seq || self.listing {
+                        continue;
+                    }
+                    if let Ok(mut v) = result {
+                        let new = v["items"].take();
+                        let new = new.as_array().cloned().unwrap_or_default();
+                        self.note_versions(&new);
+                        let at: HashMap<V, usize> = self
+                            .items
+                            .iter()
+                            .enumerate()
+                            .map(|(i, item)| (item["id"].clone(), i))
+                            .collect();
+                        for item in new {
+                            if let Some(&i) = at.get(&item["id"]) {
+                                self.items[i] = item;
+                            }
+                        }
+                    }
+                }
                 Msg::Photo { seq, result } => {
                     if seq != self.photo_seq {
                         continue;
@@ -945,6 +1037,10 @@ impl Lumen {
                                 v,
                             });
                             if !same {
+                                // The filmstrip follows the photo once it is
+                                // shown. Asking earlier scrolls to the photo
+                                // still on screen, as `open` runs in the background.
+                                self.scroll_to_current = true;
                                 self.undo.clear();
                                 self.redo.clear();
                                 self.gesture = None;
@@ -1618,6 +1714,7 @@ impl eframe::App for Lumen {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.receive();
+        self.refresh_fresh();
         self.shortcuts(&ctx);
         if let Some(due) = self.save_due {
             if Instant::now() >= due {

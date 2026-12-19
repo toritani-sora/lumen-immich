@@ -217,7 +217,7 @@ impl Lumen {
                     Color32::WHITE,
                 );
             }
-            Some(Thumb::Failed) => {
+            Some(Thumb::Failed(_)) => {
                 painter.text(
                     inner.center(),
                     Align2::CENTER_CENTER,

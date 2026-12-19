@@ -140,3 +140,35 @@ fn scene_mask_and_depth_use_packaged_models() -> Result<()> {
     assert_ne!(modified.as_raw(), blurred.as_raw());
     Ok(())
 }
+
+#[test]
+fn geometry_only_frames_match_the_float_route() -> Result<()> {
+    use lumen_engine::{apply_geometry8, apply_precise, dither8, only_geometry};
+    let rgb8 = image::RgbImage::from_fn(97, 61, |x, y| {
+        image::Rgb([(x * 7 % 256) as u8, (y * 11 % 256) as u8, ((x + y) * 5 % 256) as u8])
+    });
+    let wide = Rgb16Image::from_raw(97, 61, rgb8.as_raw().iter().map(|&v| u16::from(v) * 257).collect())
+        .unwrap();
+    for s in [
+        json!({}),
+        json!({"turn":1,"flipX":true,"crop":[0.1,0.2,0.9,0.7]}),
+        json!({"turn":-1,"flipY":true,"exposure":30,"masks":[{"exposure":0}]}),
+    ] {
+        assert!(only_geometry(&s, -1), "{s}");
+        let fast = apply_geometry8(rgb8.clone(), &s)?;
+        let slow = dither8(&apply_precise(wide.clone(), &s, -1)?);
+        assert_eq!(fast.dimensions(), slow.dimensions(), "{s}");
+        assert_eq!(fast.as_raw(), slow.as_raw(), "{s}");
+    }
+    for s in [
+        json!({"angle":2}),
+        json!({"curve":[[0,0],[1,0.9]]}),
+        json!({"glow":20}),
+        json!({"masks":[{"exposure":10}]}),
+        json!({"heal":[{"points":[[0.5,0.5]]}]}),
+    ] {
+        assert!(!only_geometry(&s, -1), "{s}");
+    }
+    assert!(!only_geometry(&json!({}), 0));
+    Ok(())
+}

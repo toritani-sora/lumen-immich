@@ -327,6 +327,18 @@ impl Live {
     /// The photo developed with `edits` (LightCraft settings), fitted in `size`
     /// pixels, from the source LightCraft keeps decoded, as its own editor does.
     fn preview(&mut self, edits: &Value, size: u32) -> Result<Rgb16Image> {
+        let (w, h, rgb) = self.preview_rgb8(edits, size)?;
+        let wide = rgb.into_iter().map(|v| u16::from(v) * 257).collect();
+        Rgb16Image::from_raw(w, h, wide).context("現像結果を読み取れません。")
+    }
+
+    /// [`Self::preview`] as LightCraft's 8-bit samples, without widening them.
+    fn preview8(&mut self, edits: &Value, size: u32) -> Result<image::RgbImage> {
+        let (w, h, rgb) = self.preview_rgb8(edits, size)?;
+        image::RgbImage::from_raw(w, h, rgb).context("現像結果を読み取れません。")
+    }
+
+    fn preview_rgb8(&mut self, edits: &Value, size: u32) -> Result<(u32, u32, Vec<u8>)> {
         self.frames += 1;
         let settings = if edits.as_object().is_some_and(|o| !o.is_empty()) {
             edits.clone()
@@ -341,13 +353,11 @@ impl Live {
             s.render_now(id, size, size).map_err(|_| anyhow!(UNREADABLE))
         })?
         .image;
-        let wide = image
-            .data
-            .iter()
-            .flat_map(|p| [p[0], p[1], p[2]])
-            .map(|v| u16::from(v) * 257)
-            .collect();
-        Rgb16Image::from_raw(image.width as u32, image.height as u32, wide).context("現像結果を読み取れません。")
+        let mut rgb = Vec::with_capacity(image.data.len() * 3);
+        for p in &image.data {
+            rgb.extend_from_slice(&[p[0], p[1], p[2]]);
+        }
+        Ok((image.width as u32, image.height as u32, rgb))
     }
 }
 
@@ -377,6 +387,10 @@ impl Live {
 }
 
 fn develop_live(path: &Path, edits: &Value, size: u32) -> Result<Rgb16Image> {
+    with_live(path, |l| l.preview(edits, size))
+}
+
+fn with_live<T>(path: &Path, frame: impl FnOnce(&mut Live) -> Result<T>) -> Result<T> {
     let mut live = LIVE.lock().unwrap_or_else(|p| p.into_inner());
     let now = stamp(path)?;
     let reuse = live
@@ -387,7 +401,7 @@ fn develop_live(path: &Path, edits: &Value, size: u32) -> Result<Rgb16Image> {
         *live = Some(Live::start(path)?);
     }
     let Some(session) = live.as_mut() else { bail!(UNREADABLE) };
-    let image = session.preview(edits, size);
+    let image = frame(session);
     if image.is_err() {
         *live = None;
     }
@@ -411,6 +425,17 @@ pub fn render_live(path: &Path, settings: &Value, size: u32) -> Result<Rgb16Imag
     match develop_live(&path, &edits, size) {
         Ok(image) => Ok(image),
         Err(_) => process(&path, &edits, size),
+    }
+}
+
+/// [`render_live`] as 8-bit pixels, straight from LightCraft's live frame.
+/// For frames whose later effects copy pixels exactly ([`crate::only_geometry`]),
+/// this skips widening to 16 bits and the float stages that only round back.
+pub fn render_live8(path: &Path, settings: &Value, size: u32) -> Result<image::RgbImage> {
+    let (path, edits) = live_edits(path, settings)?;
+    match with_live(&path, |l| l.preview8(&edits, size)) {
+        Ok(image) => Ok(image),
+        Err(_) => Ok(crate::dither8_from16(&process(&path, &edits, size)?)),
     }
 }
 
