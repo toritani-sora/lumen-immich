@@ -198,6 +198,8 @@ pub(crate) struct Lumen {
     clip_lo: bool,
     clip_hi: bool,
     scope: bool,
+    /// Which of `scopes::SCOPES` is shown.
+    scope_mode: usize,
     picker: bool,
     zoom: bool,
     pan: [f32; 2],
@@ -524,6 +526,7 @@ impl Lumen {
             clip_lo: false,
             clip_hi: false,
             scope: false,
+            scope_mode: 0,
             picker: false,
             zoom: false,
             pan: [0., 0.],

@@ -61,6 +61,38 @@ fn vector_image(img: &RgbImage) -> Arc<RenderImage> {
     bgra_rgba(512, 160, bytes)
 }
 
+/// Scope kinds under the histogram: the hue strip, then the browser's colour
+/// page scopes (`color_scope` modes).
+pub(super) const SCOPES: [(&str, Option<u32>); 5] = [
+    ("色相", None),
+    ("パレード", Some(0)),
+    ("波形", Some(1)),
+    ("RGB 波形", Some(3)),
+    ("ベクトル", Some(2)),
+];
+
+/// A parade, waveform or vectorscope of the frame, measured on a copy at most
+/// 768 pixels wide as in the browser.
+fn color_scope_image(img: &RgbImage, mode: u32) -> Option<Arc<RenderImage>> {
+    let small;
+    let src = if img.width() > 768 {
+        let h = (img.height() as u64 * 768 / img.width() as u64).max(1) as u32;
+        small = image::imageops::thumbnail(img, 768, h);
+        &small
+    } else {
+        img
+    };
+    let w = load(src);
+    let ptr = meters::color_scope(w, mode);
+    if ptr.is_null() {
+        return None;
+    }
+    let out_w = if mode == 2 { 256 } else { 768 };
+    // SAFETY: the scope buffer is out_w x 256 RGBA.
+    let bytes = unsafe { std::slice::from_raw_parts(ptr, out_w * 256 * 4) };
+    Some(bgra_rgba(out_w as u32, 256, bytes))
+}
+
 /// Warm/cool and tint offsets, each -100..100, around a point.
 fn neutral(img: &RgbImage, at: [f32; 2]) -> (f64, f64) {
     let w = load(img);
@@ -69,8 +101,16 @@ fn neutral(img: &RgbImage, at: [f32; 2]) -> (f64, f64) {
 }
 
 fn toggle(id: &'static str, name: &'static str, on: bool) -> gpui::Stateful<gpui::Div> {
+    toggle_owned(id, name, on)
+}
+
+fn toggle_owned(
+    id: impl Into<gpui::SharedString>,
+    name: &'static str,
+    on: bool,
+) -> gpui::Stateful<gpui::Div> {
     div()
-        .id(id)
+        .id(id.into())
         .px_2()
         .py(px(2.))
         .rounded_md()
@@ -101,7 +141,10 @@ impl Lumen {
             self.overlay = Some(clip_image(&rgb, self.clip_lo, self.clip_hi));
         }
         if self.scope {
-            self.scope_image = Some(vector_image(&rgb));
+            self.scope_image = match SCOPES[self.scope_mode].1 {
+                None => Some(vector_image(&rgb)),
+                Some(mode) => color_scope_image(&rgb, mode),
+            };
         }
     }
 
@@ -244,6 +287,17 @@ impl Lumen {
                 cx.notify();
             })),
         )
+        .when(self.scope, |d| {
+            d.children(SCOPES.iter().enumerate().map(|(i, (name, _))| {
+                toggle_owned(format!("scope-{i}"), name, self.scope_mode == i).on_click(
+                    cx.listener(move |v, _, _, cx| {
+                        v.scope_mode = i;
+                        v.refresh_overlay(cx);
+                        cx.notify();
+                    }),
+                )
+            }))
+        })
         .into_any_element()
     }
 
@@ -251,18 +305,49 @@ impl Lumen {
         if !self.scope {
             return None;
         }
+        let hue = SCOPES[self.scope_mode].1.is_none();
+        let vector = SCOPES[self.scope_mode].1 == Some(2);
+        let fit = if vector {
+            ObjectFit::Contain
+        } else {
+            ObjectFit::Fill
+        };
         Some(
             div()
-                .h(px(72.))
+                .h(px(if hue { 72. } else { 150. }))
                 .flex_none()
                 .w_full()
+                .relative()
                 .rounded_md()
                 .bg(rgb(0x141416))
-                .children(
-                    self.scope_image
-                        .clone()
-                        .map(|i| img(i).size_full().object_fit(ObjectFit::Fill)),
-                )
+                .overflow_hidden()
+                .children(self.scope_image.clone().map(|i| {
+                    // An image keeps its own aspect ratio over `size_full`,
+                    // so the square vectorscope gets an exact size.
+                    let pic = if vector {
+                        img(i).size(px(150.))
+                    } else {
+                        img(i).size_full().object_fit(fit)
+                    };
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .flex()
+                        .justify_center()
+                        .child(pic)
+                }))
+                // Quarter lines on the waveforms, as the browser draws them.
+                .when(!hue && !vector, |d| {
+                    d.children((1..4).map(|k| {
+                        div()
+                            .absolute()
+                            .left_0()
+                            .right_0()
+                            .top(gpui::relative(k as f32 / 4.))
+                            .h(px(1.))
+                            .bg(gpui::rgba(0xc5c9ce30))
+                    }))
+                })
                 .into_any_element(),
         )
     }
