@@ -114,6 +114,9 @@ impl Lumen {
         if self.tool == tool {
             return;
         }
+        if tool != Tool::Edit {
+            self.pair = None;
+        }
         let redraw = [Tool::Crop, Tool::Mask].contains(&self.tool)
             || [Tool::Crop, Tool::Mask].contains(&tool);
         if self.tool == Tool::Crop {

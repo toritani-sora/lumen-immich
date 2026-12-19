@@ -14,7 +14,7 @@ pub(super) const BACKGROUNDS: [(&str, u32); 4] = [
 ];
 const FILMS: [(f32, &str); 4] = [(0., "自動"), (56., "小"), (80., "中"), (105., "大")];
 
-const KEYS: [(&str, &str); 21] = [
+const KEYS: [(&str, &str); 23] = [
     ("グリッド / 詳細", "G / D"),
     ("編集 / 切り抜き", "E / C"),
     ("削除 / マスク", "H / M"),
@@ -22,6 +22,8 @@ const KEYS: [(&str, &str); 21] = [
     ("編集前を表示", "\\ / Y"),
     ("全体表示と 100%", "Space / ダブルクリック"),
     ("ピントの輪郭", "J"),
+    ("選別モード", "Q"),
+    ("別の写真と比較（候補の変更 / 編集）", "N（[ ] / Enter）"),
     ("評価", "0 – 5"),
     ("採用 / 除外 / 解除", "Z / X / U"),
     ("ラベル（赤・黄・緑・青・紫）", "6 – 9 / 0 は評価"),
@@ -289,6 +291,10 @@ impl Lumen {
             "\\" | "y" => self.toggle_before(),
             "space" => self.toggle_zoom(None),
             "j" => self.toggle_peaking(cx),
+            "q" => self.toggle_cull(),
+            "n" => self.toggle_pair(),
+            "[" if self.pair.is_some() => self.move_pair(-1),
+            "]" if self.pair.is_some() => self.move_pair(1),
             "z" | "x" | "u" if has => {
                 let flag = match key {
                     "z" => Some(json!(1)),

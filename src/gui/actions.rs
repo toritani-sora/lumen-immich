@@ -344,6 +344,39 @@ impl Lumen {
         let line = || div().h(px(1.)).my_1().bg(rgb(LINE)).into_any_element();
         let mut items = vec![
             self.menu_item(
+                "op-cull",
+                "list-checks",
+                if self.cull {
+                    "選別を終了（Q）"
+                } else {
+                    "プレビューで選別（Q）"
+                },
+                has,
+                cx,
+                |v, _, _| v.toggle_cull(),
+            ),
+            self.menu_item(
+                "op-pair",
+                "columns-2",
+                "別の写真と比較（N）",
+                has,
+                cx,
+                |v, _, _| v.toggle_pair(),
+            ),
+            self.menu_item(
+                "op-peaking",
+                "focus",
+                if self.peaking {
+                    "輪郭を非表示（J）"
+                } else {
+                    "ピントの輪郭を表示（J）"
+                },
+                has,
+                cx,
+                |v, _, cx| v.toggle_peaking(cx),
+            ),
+            line(),
+            self.menu_item(
                 "op-copy",
                 "copy",
                 "編集設定をコピー",

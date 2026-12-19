@@ -5,6 +5,7 @@
 //! others. Screens move here from `crate::ui` one by one; once all of them
 //! have, the egui editor goes away.
 mod actions;
+mod compare;
 mod crop;
 mod curve;
 mod develop;
@@ -170,6 +171,8 @@ pub(crate) struct Lumen {
     curve_bounds: Rc<std::cell::Cell<Bounds<gpui::Pixels>>>,
     curve_drag: Option<usize>,
     grade_range: usize,
+    cull: bool,
+    pair: Option<String>,
     adv: crate::ui::filters::Adv,
     filter_presets: Vec<V>,
     filter_inputs: HashMap<String, Entity<gpui_component::input::InputState>>,
@@ -462,6 +465,8 @@ impl Lumen {
             curve_bounds: Rc::default(),
             curve_drag: None,
             grade_range: 0,
+            cull: false,
+            pair: None,
             adv: Default::default(),
             filter_presets: Vec::new(),
             filter_inputs: HashMap::new(),
@@ -1008,6 +1013,7 @@ fn button(
     let id: SharedString = id.into();
     div()
         .id(id)
+        .flex_none()
         .px_3()
         .py_1()
         .rounded_md()
@@ -1066,17 +1072,32 @@ impl Lumen {
             .child(
                 button("import", "＋ 写真を追加", false)
                     .on_click(cx.listener(|v, _, _, cx| v.import(cx))),
-            )
-            .child(div().flex_1());
+            );
         let note = self
             .note
             .as_ref()
             .filter(|(_, at)| at.elapsed() < Duration::from_secs(4))
             .map(|(t, _)| t.clone())
             .or_else(|| self.busy.clone());
-        if let Some(t) = note {
-            bar = bar.child(div().text_sm().text_color(rgb(DIM)).mr_2().child(t));
-        }
+        // The note takes the free space and is cut short rather than
+        // pushing the buttons on the right out of the window.
+        bar = bar.child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .justify_end()
+                .overflow_hidden()
+                .children(note.map(|t| {
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_sm()
+                        .text_color(rgb(DIM))
+                        .mx_2()
+                        .child(t)
+                })),
+        );
         let connected = self.status["connected"] == true;
         bar.child(
             button("web", "ブラウザ版", false).on_click(cx.listener(|v, _, _, cx| {
@@ -1210,6 +1231,8 @@ impl Lumen {
                         div()
                             .absolute()
                             .inset_0()
+                            // While comparing, the open photo takes the left half.
+                            .when(self.pair.is_some(), |d| d.right(gpui::relative(0.5)))
                             .p_3()
                             .flex()
                             .items_center()
@@ -1218,6 +1241,7 @@ impl Lumen {
                             .into_any_element()
                     })
                     .children(self.overlay_layer(zoomed))
+                    .children(self.pair_side())
                     .when(self.tool == Tool::Crop && self.frame.is_some(), |d| {
                         d.child(self.crop_overlay())
                     })
@@ -1245,8 +1269,16 @@ impl Render for Lumen {
         let viewport = window.viewport_size();
         self.scale_factor = window.scale_factor();
         let center = f32::from(viewport.width)
-            - if self.show_library { LIBRARY_W } else { 0. }
-            - if self.grid { 0. } else { EDITOR_W + 44. };
+            - if self.show_library && !self.cull {
+                LIBRARY_W
+            } else {
+                0.
+            }
+            - if self.grid || self.cull {
+                0.
+            } else {
+                EDITOR_W + 44.
+            };
         self.stage_px = center.max(f32::from(viewport.height) - 160.);
         let body: AnyElement = if self.grid {
             div()
@@ -1266,8 +1298,9 @@ impl Render for Lumen {
                 .flex()
                 .flex_row()
                 .child(self.stage(cx))
-                .child(self.rail(cx))
-                .child(self.tool_panel(cx))
+                .when(!self.cull, |d| {
+                    d.child(self.rail(cx)).child(self.tool_panel(cx))
+                })
                 .into_any_element()
         };
         // Redraw once the note should disappear.
@@ -1323,7 +1356,10 @@ impl Render for Lumen {
                 }),
             )
             .on_action(cx.listener(|v, _: &Confirm, window, cx| {
-                if v.tool == Tool::Crop {
+                if v.pair.is_some() {
+                    v.pin_pair();
+                    cx.notify();
+                } else if v.tool == Tool::Crop {
                     v.apply_crop(window, cx)
                 }
             }))
@@ -1355,9 +1391,14 @@ impl Render for Lumen {
                 cx.notify();
             }))
             .on_action(cx.listener(|v, _: &Cancel, _, cx| {
-                if v.dialog.take().is_some() {
-                    cx.notify();
+                if v.dialog.take().is_some() || v.pair.take().is_some() || v.menu_open {
+                    v.menu_open = false;
+                } else if v.cull {
+                    v.cull = false;
+                } else {
+                    return;
                 }
+                cx.notify();
             }))
             .on_drop(cx.listener(|v, paths: &gpui::ExternalPaths, _, cx| {
                 v.add_files(paths.paths().to_vec());
@@ -1376,7 +1417,9 @@ impl Render for Lumen {
                     .flex()
                     .flex_row()
                     .overflow_hidden()
-                    .when(self.show_library, |d| d.child(self.library(cx)))
+                    .when(self.show_library && !self.cull, |d| {
+                        d.child(self.library(cx))
+                    })
                     .child(body),
             )
             .children(self.ops_menu(cx))
