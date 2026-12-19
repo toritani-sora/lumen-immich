@@ -3,7 +3,7 @@
 //! version (used for masks, retouching and the node colour page).
 mod dialogs;
 mod edit;
-mod filters;
+pub(crate) mod filters;
 mod grid;
 mod icons;
 pub(crate) mod actions;

@@ -9,6 +9,7 @@ mod crop;
 mod curve;
 mod develop;
 mod dialogs;
+mod filters;
 mod grade;
 mod library;
 mod masks;
@@ -169,6 +170,10 @@ pub(crate) struct Lumen {
     curve_bounds: Rc<std::cell::Cell<Bounds<gpui::Pixels>>>,
     curve_drag: Option<usize>,
     grade_range: usize,
+    adv: crate::ui::filters::Adv,
+    filter_presets: Vec<V>,
+    filter_inputs: HashMap<String, Entity<gpui_component::input::InputState>>,
+    filter_facet: Option<&'static str>,
     thumb_versions: HashMap<String, String>,
     last_rgb: Option<Arc<image::RgbImage>>,
     overlay: Option<Arc<RenderImage>>,
@@ -457,6 +462,10 @@ impl Lumen {
             curve_bounds: Rc::default(),
             curve_drag: None,
             grade_range: 0,
+            adv: Default::default(),
+            filter_presets: Vec::new(),
+            filter_inputs: HashMap::new(),
+            filter_facet: None,
             thumb_versions: HashMap::new(),
             last_rgb: None,
             overlay: None,
@@ -523,6 +532,7 @@ impl Lumen {
         view.job(move || Msg::Status(s.status()));
         let s = view.s.clone();
         view.job(move || Msg::Presets(s.presets(None)));
+        view.load_filter_presets();
         view.load_list(false);
         view
     }

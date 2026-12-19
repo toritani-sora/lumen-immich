@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 const NONE: &str = "";
 
 /// (key, label, fixed values). Values are compared as strings.
-const FACETS: [(&str, &str); 16] = [
+pub(crate) const FACETS: [(&str, &str); 16] = [
     ("fmt", "ファイル形式"),
     ("rating", "評価"),
     ("flag", "フラグ"),
@@ -26,10 +26,10 @@ const FACETS: [(&str, &str); 16] = [
     ("people", "人物"),
     ("kw", "キーワード・タグ"),
 ];
-const MULTI: [&str; 2] = ["people", "kw"];
+pub(crate) const MULTI: [&str; 2] = ["people", "kw"];
 
 /// (key, label, step)
-const RANGES: [(&str, &str, f64); 8] = [
+pub(crate) const RANGES: [(&str, &str, f64); 8] = [
     ("iso", "ISO", 1.),
     ("ap", "絞り（F 値）", 0.1),
     ("fl", "焦点距離（mm）", 1.),
@@ -40,7 +40,7 @@ const RANGES: [(&str, &str, f64); 8] = [
     ("mb", "ファイルサイズ（MB）", 0.1),
 ];
 
-const TRIS: [(&str, &str, [&str; 2]); 4] = [
+pub(crate) const TRIS: [(&str, &str, [&str; 2]); 4] = [
     ("edited", "編集", ["編集済み", "未編集"]),
     ("fav", "お気に入り", ["お気に入り", "お気に入り以外"]),
     ("flash", "フラッシュ", ["発光", "発光なし"]),
@@ -434,7 +434,7 @@ impl Adv {
         a
     }
 
-    fn chips(&self) -> Vec<(String, String)> {
+    pub(crate) fn chips(&self) -> Vec<(String, String)> {
         let mut out = Vec::new();
         if !self.text.trim().is_empty() {
             out.push(("text".into(), format!("「{}」", self.text.trim())));
@@ -479,7 +479,7 @@ impl Adv {
         out
     }
 
-    fn remove_chip(&mut self, key: &str) {
+    pub(crate) fn remove_chip(&mut self, key: &str) {
         let (kind, k) = key.split_once(':').unwrap_or((key, ""));
         match kind {
             "text" => self.text.clear(),

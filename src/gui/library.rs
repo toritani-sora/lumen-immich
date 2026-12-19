@@ -160,6 +160,7 @@ impl Lumen {
                         _ => true,
                     }
                     && (!self.edited_only || p["edited"] == true)
+                    && self.adv.matches(p)
             })
             .collect();
         let items = &self.items;
@@ -436,6 +437,8 @@ impl Lumen {
                 )
                 .into_any_element(),
             )
+            .child(self.heading_row("条件"))
+            .child(self.filter_side(cx))
             .child(self.heading_row("並べ替え"))
             .children(SORTS.iter().enumerate().map(|(i, name)| {
                 let on = self.sort == i;

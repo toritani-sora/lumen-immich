@@ -85,6 +85,7 @@ pub(super) enum Dialog {
         cache: String,
     },
     Help,
+    Filter,
 }
 
 fn option_row(
@@ -668,6 +669,7 @@ impl Lumen {
             Dialog::Merge { .. } => ("写真を結合", self.merge_body(cx)),
             Dialog::Prefs { .. } => ("環境設定", self.prefs_body(cx)),
             Dialog::Help => ("Lumen の使い方", self.help_body(cx)),
+            Dialog::Filter => ("詳細フィルター", self.filter_body(cx)),
         };
         Some(
             div()
