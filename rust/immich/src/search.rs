@@ -27,6 +27,17 @@ pub struct Narrow {
     pub tag: String,
 }
 
+/// Changes whenever Immich makes a new thumbnail: its thumbhash, else the
+/// asset's update time. Lumen reloads a thumbnail it holds when this changes.
+fn thumb_version(src: &Value) -> String {
+    [&src["thumbhash"], &src["updatedAt"]]
+        .into_iter()
+        .filter_map(Value::as_str)
+        .find(|s| !s.is_empty() && s.len() <= 256)
+        .unwrap_or_default()
+        .to_owned()
+}
+
 fn asset(src: &Value) -> Result<Value> {
     if src["type"] != "IMAGE" {
         return Err(error(422, "この項目は写真として開けません。"));
@@ -76,6 +87,7 @@ fn asset(src: &Value) -> Result<Value> {
         "width":dim("width","exifImageWidth"), "height":dim("height","exifImageHeight"),
         "exif":exif, "checksum":src["checksum"].as_str().unwrap_or_default(),
         "offline":src["isOffline"]==true, "trashed":src["isTrashed"]==true,
+        "thumb": thumb_version(src),
     }))
 }
 

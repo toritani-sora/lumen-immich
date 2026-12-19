@@ -1,14 +1,13 @@
 //! Advanced library filter (text, attributes, metadata ranges, date) and saved
 //! filters. Conditions run on the loaded items, as in the web UI.
-use super::{ACCENT, Lumen, text};
-use eframe::egui::{self, Color32, RichText};
+use super::text;
 use serde_json::{Value as V, json};
 use std::collections::{BTreeMap, BTreeSet};
 
 const NONE: &str = "";
 
 /// (key, label, fixed values). Values are compared as strings.
-const FACETS: [(&str, &str); 16] = [
+pub(crate) const FACETS: [(&str, &str); 16] = [
     ("fmt", "ファイル形式"),
     ("rating", "評価"),
     ("flag", "フラグ"),
@@ -26,10 +25,10 @@ const FACETS: [(&str, &str); 16] = [
     ("people", "人物"),
     ("kw", "キーワード・タグ"),
 ];
-const MULTI: [&str; 2] = ["people", "kw"];
+pub(crate) const MULTI: [&str; 2] = ["people", "kw"];
 
 /// (key, label, step)
-const RANGES: [(&str, &str, f64); 8] = [
+pub(crate) const RANGES: [(&str, &str, f64); 8] = [
     ("iso", "ISO", 1.),
     ("ap", "絞り（F 値）", 0.1),
     ("fl", "焦点距離（mm）", 1.),
@@ -40,7 +39,7 @@ const RANGES: [(&str, &str, f64); 8] = [
     ("mb", "ファイルサイズ（MB）", 0.1),
 ];
 
-const TRIS: [(&str, &str, [&str; 2]); 4] = [
+pub(crate) const TRIS: [(&str, &str, [&str; 2]); 4] = [
     ("edited", "編集", ["編集済み", "未編集"]),
     ("fav", "お気に入り", ["お気に入り", "お気に入り以外"]),
     ("flash", "フラッシュ", ["発光", "発光なし"]),
@@ -60,14 +59,6 @@ pub(crate) const TEXT_MODES: [(&str, &str); 4] = [
     ("any", "いずれかを含む"),
     ("none", "含まない"),
     ("start", "単語の先頭が一致"),
-];
-
-pub(crate) const SORTS: [&str; 5] = [
-    "撮影日（新しい順）",
-    "撮影日（古い順）",
-    "ファイル名",
-    "評価（高い順）",
-    "ファイルサイズ（大きい順）",
 ];
 
 #[derive(Clone, Default, PartialEq)]
@@ -434,7 +425,7 @@ impl Adv {
         a
     }
 
-    fn chips(&self) -> Vec<(String, String)> {
+    pub(crate) fn chips(&self) -> Vec<(String, String)> {
         let mut out = Vec::new();
         if !self.text.trim().is_empty() {
             out.push(("text".into(), format!("「{}」", self.text.trim())));
@@ -479,7 +470,7 @@ impl Adv {
         out
     }
 
-    fn remove_chip(&mut self, key: &str) {
+    pub(crate) fn remove_chip(&mut self, key: &str) {
         let (kind, k) = key.split_once(':').unwrap_or((key, ""));
         match kind {
             "text" => self.text.clear(),
@@ -496,251 +487,6 @@ impl Adv {
                 self.from.clear();
                 self.to.clear();
             }
-        }
-    }
-}
-
-fn range_field(ui: &mut egui::Ui, value: &mut Option<f64>, step: f64) {
-    let mut s = value.map(|v| v.to_string()).unwrap_or_default();
-    let r = ui.add(egui::TextEdit::singleline(&mut s).desired_width(64.));
-    if r.changed() {
-        *value = s.trim().parse::<f64>().ok().filter(|v| v.is_finite());
-    }
-    let _ = step;
-}
-
-impl Lumen {
-    pub(crate) fn load_filter_presets(&mut self) {
-        self.filter_presets = std::fs::read_to_string(self.s.home.join("native-filters.json"))
-            .ok()
-            .and_then(|t| serde_json::from_str::<V>(&t).ok())
-            .and_then(|v| v.as_array().cloned())
-            .unwrap_or_default();
-    }
-
-    fn store_filter_presets(&self) {
-        let _ = std::fs::write(
-            self.s.home.join("native-filters.json"),
-            V::Array(self.filter_presets.clone()).to_string(),
-        );
-    }
-
-    /// Chips and the saved-filter picker, shown in the library panel.
-    pub(crate) fn filter_chips(&mut self, ui: &mut egui::Ui) {
-        let n = self.adv.count();
-        ui.horizontal(|ui| {
-            if ui
-                .selectable_label(
-                    n > 0,
-                    format!(
-                        "{} 詳細フィルター{}",
-                        super::icons::SLIDERS_HORIZONTAL,
-                        if n > 0 {
-                            format!(" {n}")
-                        } else {
-                            String::new()
-                        }
-                    ),
-                )
-                .clicked()
-            {
-                self.filter_draft = Some(self.adv.clone());
-            }
-        });
-        let mut remove = None;
-        for (k, t) in self.adv.chips() {
-            ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new(t).small().color(Color32::from_gray(190)));
-                if ui.small_button(super::icons::X).clicked() {
-                    remove = Some(k);
-                }
-            });
-        }
-        if let Some(k) = remove {
-            self.adv.remove_chip(&k);
-        }
-        if !self.filter_presets.is_empty() {
-            let mut pick = None;
-            egui::ComboBox::from_id_salt("saved_filters")
-                .width(ui.available_width())
-                .selected_text("保存した条件")
-                .show_ui(ui, |ui| {
-                    for (i, p) in self.filter_presets.iter().enumerate() {
-                        if ui.selectable_label(false, text(p, "name")).clicked() {
-                            pick = Some(i);
-                        }
-                    }
-                });
-            if let Some(i) = pick {
-                self.adv = Adv::from_json(&self.filter_presets[i]["adv"]);
-            }
-        }
-    }
-
-    /// The filter editor window. Applies on every change so the grid follows.
-    pub(crate) fn filter_window(&mut self, ctx: &egui::Context) {
-        let Some(mut a) = self.filter_draft.take() else {
-            return;
-        };
-        let mut open = true;
-        let mut done = false;
-        let items = &self.items;
-        egui::Window::new("詳細フィルター")
-            .open(&mut open)
-            .default_width(460.)
-            .default_height(560.)
-            .collapsible(false)
-            .show(ctx, |ui| {
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.add(
-                            egui::TextEdit::singleline(&mut a.text)
-                                .hint_text("文字で絞り込む（-語 で除外）")
-                                .desired_width(200.),
-                        );
-                        let cur = TEXT_FIELDS
-                            .iter()
-                            .find(|f| f.0 == a.text_field)
-                            .map_or(TEXT_FIELDS[0].1, |f| f.1);
-                        egui::ComboBox::from_id_salt("tf")
-                            .selected_text(cur)
-                            .show_ui(ui, |ui| {
-                                for (k, n) in TEXT_FIELDS {
-                                    ui.selectable_value(&mut a.text_field, k.to_owned(), n);
-                                }
-                            });
-                        let cur = TEXT_MODES
-                            .iter()
-                            .find(|f| f.0 == a.text_mode)
-                            .map_or(TEXT_MODES[0].1, |f| f.1);
-                        egui::ComboBox::from_id_salt("tm")
-                            .selected_text(cur)
-                            .show_ui(ui, |ui| {
-                                for (k, n) in TEXT_MODES {
-                                    ui.selectable_value(&mut a.text_mode, k.to_owned(), n);
-                                }
-                            });
-                    });
-                    ui.separator();
-                    ui.label(RichText::new("属性").strong());
-                    for (k, label, names) in TRIS {
-                        ui.horizontal(|ui| {
-                            ui.label(label);
-                            let v = a.tri.entry(k.to_owned()).or_insert(0);
-                            ui.selectable_value(v, 0, "指定なし");
-                            ui.selectable_value(v, 1, names[0]);
-                            ui.selectable_value(v, 2, names[1]);
-                        });
-                    }
-                    ui.separator();
-                    ui.label(RichText::new("撮影日").strong());
-                    ui.horizontal(|ui| {
-                        ui.add(
-                            egui::TextEdit::singleline(&mut a.from)
-                                .hint_text("2026-01-01")
-                                .desired_width(100.),
-                        );
-                        ui.label("〜");
-                        ui.add(
-                            egui::TextEdit::singleline(&mut a.to)
-                                .hint_text("2026-12-31")
-                                .desired_width(100.),
-                        );
-                    });
-                    ui.separator();
-                    ui.label(RichText::new("範囲").strong());
-                    for (k, label, step) in RANGES {
-                        ui.horizontal(|ui| {
-                            ui.label(label);
-                            let r = a.rg.entry(k.to_owned()).or_insert((None, None));
-                            range_field(ui, &mut r.0, step);
-                            ui.label("〜");
-                            range_field(ui, &mut r.1, step);
-                        });
-                    }
-                    ui.separator();
-                    ui.label(RichText::new("一覧から選ぶ").strong());
-                    for (k, label) in FACETS {
-                        let mut counts: BTreeMap<String, usize> = BTreeMap::new();
-                        for p in items {
-                            for v in values_of(p, k) {
-                                *counts.entry(v).or_default() += 1;
-                            }
-                        }
-                        if counts.len() <= 1 && !a.fc.contains_key(k) {
-                            continue;
-                        }
-                        let c = a.fc.entry(k.to_owned()).or_default();
-                        let head = if c.sel.is_empty() {
-                            label.to_owned()
-                        } else {
-                            format!("{label}（{}）", c.sel.len())
-                        };
-                        egui::CollapsingHeader::new(head).id_salt(k).show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                ui.checkbox(&mut c.not, "以外");
-                                if MULTI.contains(&k) {
-                                    ui.checkbox(&mut c.all, "すべてを含む");
-                                }
-                            });
-                            let mut vals: Vec<(&String, &usize)> = counts.iter().collect();
-                            if k == "year" {
-                                vals.reverse();
-                            }
-                            for (v, n) in vals.into_iter().take(200) {
-                                let mut on = c.sel.contains(v);
-                                if ui
-                                    .checkbox(&mut on, format!("{}  ({n})", facet_name(k, v)))
-                                    .changed()
-                                {
-                                    if on {
-                                        c.sel.insert(v.clone());
-                                    } else {
-                                        c.sel.remove(v);
-                                    }
-                                }
-                            }
-                        });
-                    }
-                    ui.add_space(8.);
-                    ui.horizontal(|ui| {
-                        if ui.button("すべて解除").clicked() {
-                            a = Adv::default();
-                        }
-                        if ui
-                            .add_enabled(!a.is_empty(), egui::Button::new("この条件を保存"))
-                            .clicked()
-                        {
-                            self.filter_name = Some(String::new());
-                        }
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.add(egui::Button::new("閉じる").fill(ACCENT)).clicked() {
-                                done = true;
-                            }
-                        });
-                    });
-                    if let Some(name) = &mut self.filter_name {
-                        ui.horizontal(|ui| {
-                            ui.add(egui::TextEdit::singleline(name).hint_text("条件の名前"));
-                        });
-                    }
-                });
-            });
-        // Save under a name when the name box is confirmed with Enter.
-        if let Some(name) = self.filter_name.clone()
-            && !name.trim().is_empty()
-            && ctx.input(|i| i.key_pressed(egui::Key::Enter))
-        {
-            self.filter_presets
-                .push(json!({"name": name.trim(), "adv": a.to_json()}));
-            self.filter_presets.truncate(100);
-            self.store_filter_presets();
-            self.filter_name = None;
-            self.toast("条件を保存しました");
-        }
-        self.adv = a.clone();
-        if open && !done {
-            self.filter_draft = Some(a);
         }
     }
 }

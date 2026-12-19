@@ -99,6 +99,7 @@ const editGroups=[
  ['ホワイトバランス',['tempKelvin','temp','tint']],['彩度',['saturation','vibrance']],
  ['カーブ',['curve','redCurve','greenCurve','blueCurve']],['プロファイル・白黒',['profile','profileAmount','bw']],
  ['カラーミキサー',Array.from({length:8},(_,i)=>['hue','sat','lum','bw'].map(k=>k+i)).flat()],
+ ['ポイントカラー',['pointColors']],
  ['カラーグレーディング',['blending','balance',...Array.from({length:4},(_,i)=>['gradeHue','gradeSat','gradeLum'].map(k=>k+i)).flat()]],
  ['カラーノード',['gradeGraph']],
  ['効果',['texture','clarity','dehaze','vignette','vignetteMidpoint','vignetteFeather','vignetteRoundness','grain','grainSize','grainRoughness']],
@@ -107,7 +108,7 @@ const editGroups=[
  ['レンズ補正',['removeCA','lensProfile','distortion','vignetting','caRed','caBlue']],
  ['レンズぼかし',['blur','focus','lensBlur','bokeh','blurTransition','focusShape']],
  ['ジオメトリ',['vertical','horizontal','aspect','scale','offsetX','offsetY']],
- ['切り抜き・回転',['crop','turn','angle','flipX','flipY']],['マスク',['masks']],['修復・削除',['heal','aiHeal']]
+ ['切り抜き・回転',['crop','turn','angle','flipX','flipY']],['マスク・レイヤー',['masks','layers']],['修復・削除',['heal','aiHeal']]
 ];
 function pasteDialog(){
  const ids=[...S.selected],source=copy(clipboard),p=S.photo;

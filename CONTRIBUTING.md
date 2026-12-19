@@ -27,7 +27,7 @@ Lumen に関心を持っていただきありがとうございます。不具�
 
 - 変更したクレートのテストを実行します。メインのクレートは `cargo test --release --locked`、`rust/` 以下のクレートは `cargo test --release --locked --manifest-path rust/<名前>/Cargo.toml` です。LightCraft、GPU、サンプル写真が必要なテストは、環境がなければ実行できません。実行できなかったテストは Pull Request に書いてください。
 - `cargo clippy` の警告を増やさないでください。
-- 画面（`src/ui/`）を変えたときは、変更前後のスクリーンショットを Pull Request に添えてください。
+- 画面（`src/gui/`）を変えたときは、変更前後のスクリーンショットを Pull Request に添えてください。
 - 依存ライブラリを追加・更新したときは、ライセンスを確認し、`packaging/rust_licenses.py` で `RUST-LICENSES.txt` を作り直し、必要なライセンス文書を `packaging/licenses/` に追加してください。
 - 1 つの Pull Request では 1 つの目的だけを扱ってください。
 

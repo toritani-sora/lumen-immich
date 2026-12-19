@@ -1,9 +1,9 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
+#[cfg(not(target_os = "android"))]
+mod gui;
 mod library;
 mod mobile;
 mod photo;
-#[cfg(not(target_os = "android"))]
-mod ui;
 use crate::library::{App, QueryMap, Studio};
 use crate::photo::{Download, Export};
 use anyhow::{Context, Result, bail, ensure};
@@ -146,6 +146,7 @@ async fn asset(State(app): State<App>, Route(name): Route<String>) -> Response {
         "ttf" => "font/ttf",
         "txt" => "text/plain; charset=utf-8",
         "wasm" => "application/wasm",
+        "json" => "application/json",
         _ => return StatusCode::NOT_FOUND.into_response(),
     };
     match tokio::fs::read(app.root.join("static").join(name)).await {
@@ -237,6 +238,7 @@ async fn read(
                 data
             }
             "presets" => s.presets(None)?,
+            "workspaces" => s.workspaces(None)?,
             "cache" => s.cached_bytes(false)?,
             "thumb" => {
                 let p = s.photo(id)?;
@@ -256,6 +258,7 @@ async fn write(State(s): State<App>, Route(path): Route<String>, Json(body): Jso
             "connect" => s.connect(&body)?,
             "disconnect" => s.disconnect()?,
             "presets" => s.presets(Some(&body))?,
+            "workspaces" => s.workspaces(Some(&body))?,
             "favorite" => s.favorite(id, body["value"] == true)?,
             "sync" => s.sync(&s.photo(id)?, &body)?,
             "cache" if id == "clear" => s.cached_bytes(true)?,
@@ -333,11 +336,11 @@ async fn receive_photo(s: App, recover_id: Option<String>, mut mp: Multipart) ->
     .await;
     res.unwrap_or_else(failure)
 }
-fn routes(s: App) -> Router {
+fn routes(s: App, hub: std::sync::Arc<mobile::Hub>) -> Router {
     let router = Router::new()
         .route("/", get(index))
         .route("/static/{name}", get(asset))
-        .route("/api/mobile", mobile::desktop(s.clone()))
+        .route("/api/mobile", mobile::desktop(hub))
         .route("/api/{*path}", get(read).post(write))
         .layer(DefaultBodyLimit::max(24 * 1024 * 1024));
     router
@@ -545,14 +548,19 @@ fn launch() -> Result<()> {
         };
         let (shutdown, done) = tokio::sync::oneshot::channel::<()>();
         let studio = s.clone();
+        let hub = mobile::hub(s.clone());
+        let pairing = mobile::Pairing {
+            hub: hub.clone(),
+            runtime: runtime.handle().clone(),
+        };
         let task = runtime.spawn(async move {
-            axum::serve(tcp, routes(s))
+            axum::serve(tcp, routes(s, hub))
                 .with_graceful_shutdown(async {
                     let _ = done.await;
                 })
                 .await
         });
-        let result = ui::run(studio, &url, smoke);
+        let result = gui::run(studio, &url, smoke, pairing);
         let _ = shutdown.send(());
         runtime
             .block_on(async { tokio::time::timeout(Duration::from_secs(5), task).await })
@@ -562,7 +570,7 @@ fn launch() -> Result<()> {
     }
     runtime.block_on(async move {
         let tcp = tokio::net::TcpListener::from_std(listener)?;
-        let router = routes(s);
+        let router = routes(s.clone(), mobile::hub(s));
         if !headless {
             open_app(&url)?
         }

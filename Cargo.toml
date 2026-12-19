@@ -1,6 +1,6 @@
 [package]
 name = "Lumen"
-version = "1.7.0"
+version = "1.8.0"
 edition = "2024"
 publish = false
 
@@ -40,13 +40,23 @@ hyper-util = {version="0.1",features=["tokio","service"]}
 [target.'cfg(windows)'.dependencies]
 windows-sys = {version="0.61",features=["Win32_UI_WindowsAndMessaging"]}
 
-# The native editor (egui). Android keeps its WebView screens.
+# The desktop editor (GPUI). Android keeps its WebView screens.
+# The platform crates are named directly: gpui_platform also pulls in its web
+# backend, which the desktop app does not need.
 [target.'cfg(not(target_os = "android"))'.dependencies]
-eframe = {version="0.38",default-features=false,features=["glow","default_fonts"]}
-rfd = {version="0.18",default-features=false,features=["xdg-portal"]}
+gpui = "=0.3.0"
+gpui-component = "1.0.0"
+smallvec = "1"
+futures = "0.3"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+gpui_platform_macos = {version="=0.3.0", default-features=false, features=["runtime_shaders"]}
+
+[target.'cfg(windows)'.dependencies.gpui_platform_windows]
+version = "=0.3.0"
 
 [target.'cfg(target_os = "linux")'.dependencies]
-eframe = {version="0.38",default-features=false,features=["glow","default_fonts","x11","wayland"]}
+gpui_platform_linux = {version="=0.3.0", default-features=false, features=["x11","wayland"]}
 
 [build-dependencies]
 winresource = "0.1"

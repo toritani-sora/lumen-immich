@@ -1,6 +1,7 @@
 mod facets;
 mod paste;
 mod recovery;
+mod workspaces;
 use crate::{fail, photo::RenderCache, text};
 use anyhow::{Context, Result, ensure};
 use lumen_immich::{ImmichClient, Narrow, clear_config, is_raw, load_config, save_config};
@@ -24,6 +25,8 @@ pub struct Studio {
     pub render: Mutex<RenderCache>,
     /// Frames while a control moves never wait for an exact render.
     pub live_render: Mutex<RenderCache>,
+    /// Developed photos placed by image layers: key, frame.
+    pub layer_sources: Mutex<Vec<(String, lumen_engine::Rgb16Image)>>,
     pub progress: Mutex<HashMap<String, u8>>,
     pub(crate) downloads: Mutex<()>,
     db: Mutex<Connection>,
@@ -53,6 +56,22 @@ fn revision(row: &rusqlite::Row<'_>) -> rusqlite::Result<String> {
         h.update(bytes);
     }
     Ok(format!("{:x}", h.finalize()))
+}
+
+/// Earlier masks, each with its own adjustments, open as adjustment layers
+/// under any layers already there. The next save stores them as layers.
+pub fn upgrade_masks(mut edits: V) -> V {
+    if let Some(mut layers) = lumen_engine::layers_from_masks(&edits)
+        && let Some(obj) = edits.as_object_mut()
+    {
+        obj.remove("masks");
+        if let Some(V::Array(existing)) = obj.remove("layers") {
+            layers.extend(existing);
+        }
+        layers.truncate(30);
+        obj.insert("layers".into(), V::Array(layers));
+    }
+    edits
 }
 
 fn current_revision(db: &Connection, uid: &str) -> rusqlite::Result<String> {
@@ -95,7 +114,7 @@ fn local_summary(info: &V, edits: bool, marks: V) -> V {
     let mut v = json!({"edited":edits, "rating":marks.get("rating").or_else(||info.pointer("/exif/rating")).and_then(V::as_u64).unwrap_or(0),
         "f":facets::facets(info, &marks), "marks":marks});
     for k in [
-        "id", "name", "source", "width", "height", "raw", "date", "favorite",
+        "id", "name", "source", "width", "height", "raw", "date", "favorite", "thumb",
     ] {
         v[k] = info[k].clone()
     }
@@ -153,6 +172,35 @@ fn samples(root: &Path, db: &Connection) -> Result<()> {
     }
     Ok(())
 }
+/// Earlier versions saved the curve editor's untouched straight line as an
+/// edit whenever a photo was shown, which marked it as edited. Remove those.
+fn strip_straight_curves(db: &Connection) -> Result<()> {
+    let rows: Vec<(String, String)> = db
+        .prepare("SELECT id, edits FROM photos WHERE edits LIKE '%urve\":[[0.0,0.0],[1.0,1.0]]%'")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    for (id, edits) in rows {
+        let Ok(mut edits) = serde_json::from_str::<V>(&edits) else {
+            continue;
+        };
+        let Some(map) = edits.as_object_mut() else {
+            continue;
+        };
+        let before = map.len();
+        map.retain(|k, v| {
+            !(matches!(k.as_str(), "curve" | "redCurve" | "greenCurve" | "blueCurve")
+                && lumen_engine::active_curve(v).is_none())
+        });
+        if map.len() != before {
+            db.execute(
+                "UPDATE photos SET edits=? WHERE id=?",
+                params![edits.to_string(), id],
+            )?;
+        }
+    }
+    Ok(())
+}
+
 impl Studio {
     pub fn init(root: PathBuf, home: PathBuf) -> Result<App> {
         let cache = home.join("cache");
@@ -170,6 +218,7 @@ impl Studio {
                 original TEXT NOT NULL, applied_hash TEXT NOT NULL
             );")?;
         samples(&root, &db)?;
+        strip_straight_curves(&db)?;
         let result = load_config(&home.join("connection.dat")).and_then(|cred| {
             cred.map(|(url, key)| ImmichClient::new(&url, &key))
                 .transpose()
@@ -185,6 +234,7 @@ impl Studio {
             photos,
             render: Mutex::default(),
             live_render: Mutex::default(),
+            layer_sources: Mutex::default(),
             progress: Mutex::default(),
             downloads: Mutex::new(()),
             db: Mutex::new(db),
@@ -344,9 +394,14 @@ impl Studio {
         if !matches!(scope.as_str(), "local" | "sample") && self.cloud()?.scope != scope {
             return Err(fail(404, "写真が見つかりません。"));
         }
-        p["edits"] = edits;
+        p["edits"] = upgrade_masks(edits);
         p["marks"] = marks;
         p["versions"] = versions;
+        for v in p["versions"].as_array_mut().into_iter().flatten() {
+            if v.get("edits").is_some() {
+                v["edits"] = upgrade_masks(v["edits"].take());
+            }
+        }
         p["revision"] = json!(rev);
         if p["source"] == "cloud" && self.recovery_path(&p)?.is_file() {
             p["recovered"] = json!(true);
@@ -369,6 +424,16 @@ impl Studio {
             "cloud" => {
                 let c = self.matching(p)?;
                 let path = self.cache.join(file);
+                // Downloads land under a temporary name and are renamed when
+                // complete, so a file at either path is whole. Checking first
+                // keeps live frames from waiting behind another photo's download.
+                let recovered = self.recovery_path(p)?;
+                if recovered.is_file() {
+                    return Ok(recovered);
+                }
+                if path.is_file() {
+                    return Ok(path);
+                }
                 let _guard = self.downloads.lock();
                 let recovered = self.recovery_path(p)?;
                 if recovered.is_file() {
@@ -450,6 +515,12 @@ impl Studio {
         }
         if let Some(graph) = data.pointer("/edits/gradeGraph") {
             lumen_engine::validate_grade_graph(graph)?;
+        }
+        if let Some(points) = data.pointer("/edits/pointColors") {
+            lumen_engine::validate_point_colors(points)?;
+        }
+        if let Some(layers) = data.pointer("/edits/layers") {
+            lumen_engine::validate_layers(layers)?;
         }
         for k in ["edits", "versions", "marks"] {
             if let Some(v) = data.get(k) {

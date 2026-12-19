@@ -197,7 +197,9 @@ fn lightcraft_settings(s: &V) -> Result<V> {
         "greenCurve",
         "blueCurve",
         "gradeGraph",
+        "pointColors",
         "masks",
+        "layers",
         "glow",
         "glowStyle",
         "radius",
@@ -207,6 +209,52 @@ fn lightcraft_settings(s: &V) -> Result<V> {
         obj.remove(name);
     }
     Ok(lc)
+}
+
+/// The other photos that image layers place, each developed with its own
+/// saved edits (without its own layers) at the size of this render. A photo
+/// that cannot be read is left out, and the engine skips its layer.
+fn layer_sources(app: &Studio, p: &V, s: &V, edge: u32) -> engine::Sources {
+    let mut out = engine::Sources::new();
+    for uid in engine::image_assets(s) {
+        if uid == text(p, "id") {
+            continue;
+        }
+        match layer_source(app, &uid, edge) {
+            Ok(frame) => {
+                out.insert(uid, frame);
+            }
+            Err(e) => eprintln!("image layer {uid}: {e:#}"),
+        }
+    }
+    out
+}
+fn layer_source(app: &Studio, uid: &str, edge: u32) -> Result<Frame> {
+    let p = app.photo(uid)?;
+    let mut s = p["edits"].clone();
+    if let Some(obj) = s.as_object_mut() {
+        obj.remove("layers");
+        if let Some(graph) = obj.get_mut("gradeGraph").and_then(V::as_object_mut) {
+            graph.remove("inspect");
+        }
+    }
+    let key = format!("{uid}/{edge}/{s}");
+    if let Some((_, f)) = app.layer_sources.lock().iter().find(|(k, _)| *k == key) {
+        return Ok(f.clone());
+    }
+    let path = app.original(&p)?;
+    let lc = lightcraft_settings(&s)?;
+    let frame = engine::render(&path, &lc, edge)?;
+    let frame = engine::quantize16(&engine::apply_precise(frame, &s, -1)?);
+    if edge != 0 {
+        let mut cache = app.layer_sources.lock();
+        cache.retain(|(k, _)| !k.starts_with(&format!("{uid}/{edge}/")));
+        cache.push((key, frame.clone()));
+        if cache.len() > 6 {
+            cache.remove(0);
+        }
+    }
+    Ok(frame)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -258,8 +306,9 @@ fn render(
         }
         frame
     };
+    let sources = layer_sources(app, p, s, edge);
     let started = std::time::Instant::now();
-    let out = engine::apply_precise_with_node_thumbs(img, s, inspect, node_thumbs);
+    let out = engine::apply_layered(img, s, inspect, node_thumbs, &sources);
     if std::env::var_os("LUMEN_TRACE").is_some() {
         eprintln!(
             "render edge={edge} live={live} effects={:?}",
@@ -280,11 +329,27 @@ pub enum Export {
 impl Studio {
     pub fn thumbnail(&self, p: &V, preview: bool) -> Result<(Vec<u8>, String)> {
         let mime = "image/jpeg".to_owned();
-        if !preview
-            && p["edits"] != json!({})
-            && let Ok(bytes) = fs::read(self.cache.join(format!("{}.preview.jpg", text(p, "id"))))
-        {
-            return Ok((bytes, mime));
+        if !preview && p["edits"] != json!({}) {
+            let id = text(p, "id");
+            let stored = self.cache.join(format!("{id}.preview.jpg"));
+            if let Ok(bytes) = fs::read(&stored) {
+                return Ok((bytes, mime));
+            }
+            // Edited, but the thumbnail is gone (a batch paste, or the cache was
+            // cleared): develop one rather than show the photo unedited. Cloud
+            // photos are left out, since that could fetch the original.
+            if p["source"] != "cloud"
+                && let Ok((rgb, _)) = self.preview_rgb(
+                    id,
+                    &json!({"edits": p["edits"], "edge": 600, "thumbnail": true}),
+                )
+            {
+                if let Ok(bytes) = fs::read(&stored) {
+                    return Ok((bytes, mime));
+                }
+                let (w, h) = dims(rgb.width(), rgb.height(), 380);
+                return Ok((jpg(&resize8(&rgb, w, h)?, 91, None)?, mime));
+            }
         }
         let path = if p["source"] == "cloud" {
             let client = self.matching(p)?;
@@ -361,6 +426,23 @@ impl Studio {
         let inspect = data["inspect"].as_i64().unwrap_or(-1) as i32;
         let edge = data["edge"].as_u64().unwrap_or(1600).min(4800) as u32;
         let live = data["live"] == true;
+        // While a slider moves, most edits are LightCraft's alone: the frame
+        // then goes to the screen as LightCraft draws it, without the 16-bit and
+        // float round trip that would give back the same 8-bit pixels.
+        if live
+            && data["nodeThumbs"] != true
+            && s["ai"].as_f64().unwrap_or_default() <= 0.
+            && engine::only_geometry(&s, inspect)
+        {
+            let path = self.original(&p)?;
+            let lc = lightcraft_settings(&s)?;
+            let started = std::time::Instant::now();
+            let frame = engine::render_live8(&path, &lc, edge)?;
+            if std::env::var_os("LUMEN_TRACE").is_some() {
+                eprintln!("develop8 edge={edge} {:?}", started.elapsed());
+            }
+            return Ok((engine::apply_geometry8(frame, &s)?, None));
+        }
         let (img, sheet) = render(
             self,
             &mut if live {

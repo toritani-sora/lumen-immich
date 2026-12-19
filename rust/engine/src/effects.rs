@@ -97,12 +97,23 @@ fn lookup(lut: &[f32], x: f32) -> f32 {
     lut[i] + (lut[i + 1] - lut[i]) * t
 }
 
-fn curves(img: &mut Work, settings: &Value) -> Result<()> {
+/// The points of a curve that changes something: not empty, and not the
+/// straight line from black to white that the curve editor starts from.
+pub fn active_curve(points: &Value) -> Option<&Vec<Value>> {
+    let points = points.as_array().filter(|p| !p.is_empty())?;
+    let at = |p: &Value| Some((p.get(0)?.as_f64()?, p.get(1)?.as_f64()?));
+    let straight = points.len() == 2
+        && at(&points[0]) == Some((0., 0.))
+        && at(&points[1]) == Some((1., 1.));
+    (!straight).then_some(points)
+}
+
+pub(crate) fn curves(img: &mut Work, settings: &Value) -> Result<()> {
     for (channel, key) in ["curve", "redCurve", "greenCurve", "blueCurve"]
         .into_iter()
         .enumerate()
     {
-        let Some(points) = settings[key].as_array().filter(|p| !p.is_empty()) else {
+        let Some(points) = active_curve(&settings[key]) else {
             continue;
         };
         let lut = curve_lut(points)?;
@@ -153,13 +164,13 @@ fn depth_blur(img: &mut Work, s: &Value) -> Result<()> {
     Ok(())
 }
 
-struct Glow {
+pub(crate) struct Glow {
     halo: Field<3>,
     amount: f32,
     diffuse: bool,
 }
 impl Glow {
-    fn new(img: &Work, s: &Value) -> Option<Self> {
+    pub(crate) fn new(img: &Work, s: &Value) -> Option<Self> {
         let amount = percent(s, "glow", 0.);
         if amount == 0. {
             return None;
@@ -189,7 +200,7 @@ impl Glow {
             diffuse,
         })
     }
-    fn blend(&self, i: usize, x: &mut [f32; 3]) {
+    pub(crate) fn blend(&self, i: usize, x: &mut [f32; 3]) {
         let halo = self.halo.sample(i);
         for c in 0..3 {
             x[c] = if self.diffuse {
@@ -201,7 +212,7 @@ impl Glow {
     }
 }
 
-fn mask_map(img: &Work, m: &Value) -> Result<Vec<f32>> {
+pub(crate) fn mask_map(img: &Work, m: &Value) -> Result<Vec<f32>> {
     let kind = m["kind"].as_str().unwrap_or_default();
     let (w, h) = (img.width() as usize, img.height() as usize);
     let cx = number(m, "x", 0., 1., 0.5) as f32;
@@ -269,8 +280,21 @@ fn mask_map(img: &Work, m: &Value) -> Result<Vec<f32>> {
                     .collect()
             }
         }
+        "rect" | "lasso" => {
+            let mut a = if kind == "rect" {
+                crate::selection::rect(w, h, m)
+            } else {
+                crate::selection::lasso(w, h, m)
+            };
+            crate::selection::soften(w, h, &mut a, m);
+            a
+        }
+        "wand" => crate::selection::wand(img, m)?,
+        "quick" => crate::selection::quick(img, m)?,
+        "object" => crate::selection::object(img, m, |part| ai(part, "subject"))?,
         _ => bail!("未対応のマスクです。"),
     };
+    crate::selection::refine(img, &mut alpha, m);
     if flag(m, "invert") != (kind == "background") {
         alpha.par_iter_mut().for_each(|a| *a = 1. - *a);
     }
@@ -346,11 +370,79 @@ pub fn apply_precise(
     Ok(apply_precise_with_node_thumbs(rgb, settings, inspect, false)?.0)
 }
 
+/// Masks that change pixels, in the order they are applied.
+fn active_masks(settings: &Value, inspect: i32) -> Vec<(usize, &Value)> {
+    settings["masks"]
+        .as_array()
+        .map(|masks| {
+            masks
+                .iter()
+                .take(30)
+                .enumerate()
+                .filter(|(i, m)| {
+                    !flag(m, "hidden")
+                        && (*i as i32 == inspect
+                            || ["exposure", "contrast", "temp", "saturation", "glow"]
+                                .iter()
+                                .any(|k| m[*k].as_f64().unwrap_or_default() != 0.))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// True when the effects after development are only turns, flips and a crop,
+/// which copy pixels exactly. A live frame can then skip the float stages and
+/// show LightCraft's 8-bit output as it is: the result is the same pixels.
+pub fn only_geometry(settings: &Value, inspect: i32) -> bool {
+    inspect < 0
+        && number(settings, "angle", -45., 45., 0.) == 0.
+        && !settings["heal"].as_array().is_some_and(|s| !s.is_empty())
+        && ["curve", "redCurve", "greenCurve", "blueCurve"]
+            .iter()
+            .all(|k| active_curve(&settings[*k]).is_none())
+        && percent(settings, "blur", 0.) <= 0.
+        && percent(settings, "glow", 0.) == 0.
+        && active_masks(settings, inspect).is_empty()
+        && crate::grading::is_noop(&settings["gradeGraph"])
+        && crate::point_color::is_noop(settings, inspect)
+        && crate::layers::is_noop(settings, inspect)
+}
+
+/// [`apply_precise`] for frames where [`only_geometry`] holds, on 8-bit pixels.
+pub fn apply_geometry8(rgb: image::RgbImage, settings: &Value) -> Result<image::RgbImage> {
+    geometry::transform_exact(rgb, settings)
+}
+
 pub fn apply_precise_with_node_thumbs(
     rgb: Rgb16Image,
     settings: &Value,
     inspect: i32,
     node_thumbs: bool,
+) -> Result<(image::Rgb32FImage, Option<image::RgbImage>)> {
+    apply_layered(rgb, settings, inspect, node_thumbs, &crate::layers::Sources::new())
+}
+
+/// The editor's earlier masks, each with its own adjustments.
+pub(crate) fn apply_masks(img: &mut Work, settings: &Value, inspect: i32) -> Result<()> {
+    let active = active_masks(settings, inspect);
+    // Multiple masks must always sample the same pre-adjustment pixels.
+    let base = (active.len() > 1).then(|| img.clone());
+    for (idx, m) in active {
+        let alpha = mask_map(base.as_ref().unwrap_or(img), m)?;
+        local(img, m, &alpha, idx as i32 == inspect);
+    }
+    Ok(())
+}
+
+/// [`apply_precise_with_node_thumbs`] with the pixels of the other photos
+/// that image layers place ([`crate::image_assets`] names them).
+pub fn apply_layered(
+    rgb: Rgb16Image,
+    settings: &Value,
+    inspect: i32,
+    node_thumbs: bool,
+    sources: &crate::layers::Sources,
 ) -> Result<(image::Rgb32FImage, Option<image::RgbImage>)> {
     // Rotation, flips and crops copy pixels exactly. Straightening and healing
     // round once to 16 bits here, before any tonal edit is applied.
@@ -359,6 +451,7 @@ pub fn apply_precise_with_node_thumbs(
         settings,
     )?);
     curves(&mut img, settings)?;
+    crate::point_color::apply(&mut img, settings, inspect);
     depth_blur(&mut img, settings)?;
     if let Some(glow) = Glow::new(&img, settings) {
         img.as_mut()
@@ -372,26 +465,8 @@ pub fn apply_precise_with_node_thumbs(
                 }
             });
     }
-    if let Some(masks) = settings["masks"].as_array() {
-        let active: Vec<_> = masks
-            .iter()
-            .take(30)
-            .enumerate()
-            .filter(|(i, m)| {
-                !flag(m, "hidden")
-                    && (*i as i32 == inspect
-                        || ["exposure", "contrast", "temp", "saturation", "glow"]
-                            .iter()
-                            .any(|k| m[*k].as_f64().unwrap_or_default() != 0.))
-            })
-            .collect();
-        // Multiple masks must always sample the same pre-adjustment pixels.
-        let base = (active.len() > 1).then(|| img.clone());
-        for (idx, m) in active {
-            let alpha = mask_map(base.as_ref().unwrap_or(&img), m)?;
-            local(&mut img, m, &alpha, idx as i32 == inspect);
-        }
-    }
+    apply_masks(&mut img, settings, inspect)?;
+    crate::layers::apply(&mut img, settings, inspect, sources)?;
     let sheet = crate::grading::apply(&mut img, &settings["gradeGraph"], node_thumbs)?;
     let (w, h) = img.dimensions();
     let mut data = img.into_raw();

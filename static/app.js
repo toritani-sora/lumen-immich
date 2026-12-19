@@ -252,7 +252,7 @@ async function choose(uid,detail=true,keep=false){
  if(S.stack&&[...visiblePairs.values()].some(pair=>pair[1].id===uid)){S.stack=0;drawFilters()}
  if(!keep)S.selected.clear();
  S.selected.add(uid);
- S.photo=p;S.s=copy(p.edits);S.addMask=false;preview.style.filter='';S.undo=[];S.redo=[];S.history=[];S.compare=0;S.mask=0;S.inspect=false;S.picker=false;
+ S.photo=p;S.s=copy(p.edits);S.addMask=false;S.addLayer=false;S.layer=Math.max(0,(S.s.layers?.length||0)-1);preview.style.filter='';S.undo=[];S.redo=[];S.history=[];S.compare=0;S.mask=0;S.inspect=false;S.picker=false;S.point=0;S.pointPick=S.pointAdd=S.pointView=false;
  if(detail)S.grid=0;
  if(pocket&&detail){S.multi=false;document.body.classList.remove('multi');resetPhoneZoom()}
  S.zoom=S.x=S.y=0;beforeImage?.close?.();beforeImage=null;S.draft=null;lastSaved=JSON.stringify(S.s);
@@ -331,12 +331,12 @@ function undo(redo=false){
  const from=redo?S.redo:S.undo,to=redo?S.undo:S.redo;
  if(!from.length||S.grid)return;
  beforeImage?.close?.();beforeImage=null;S.compare=0;
- const rec=from.pop();to.push({s:S.s,name:rec.name});S.s=rec.s;S.mask=0;S.inspect=false;
+ const rec=from.pop();to.push({s:S.s,name:rec.name});S.s=rec.s;S.mask=0;S.inspect=false;S.layer=clamp(S.layer||0,0,Math.max(0,(S.s.layers?.length||0)-1));
  lastSaved=JSON.stringify(S.s);syncUndo();save();drawPanel();refresh();toast((redo?'やり直し　':'元に戻す　')+rec.name,1000)
 }
 function actualEdits(){
  const s=copy(S.s);
- if((rawLocked()?photoIssue.tool:S.tool)==='crop'){delete s.crop;delete s.masks;delete s.heal}
+ if((rawLocked()?photoIssue.tool:S.tool)==='crop'){delete s.crop;delete s.masks;delete s.layers;delete s.heal}
  return s;
 }
 // A preview is useful for identification and rating, never for developing or exporting.
@@ -451,7 +451,7 @@ async function paint(seq,live=false){
  const valid=()=>(live?seq>shownSeq:seq===renderSeq)&&p===S.photo&&!S.grid&&!S.cull;
  const full=pocket?phoneEdge():S.zoom>=1?0:Math.min(3600,Math.max(1500,Math.round(stage.clientWidth*devicePixelRatio*1.25)));
  const edge=live===true&&(pocket||S.zoom<1)?liveEdge(full):full;
- const inspect=tool==='mask'&&S.inspect?S.mask:-1;
+ const inspect=tool==='mask'&&S.inspect&&settings.layers?.[S.layer]?2000+S.layer:tool==='edit'&&S.pointView&&settings.pointColors?.[S.point||0]?1000+(S.point||0):-1;
  const gradeView=tool==='gradePage'&&GradePage.previewSettings(settings);
  let pendingUrl='';
  const img=new Image();
@@ -505,7 +505,7 @@ function fit(){
  box.style.width=W+'px';box.style.height=H+'px';
  S.x=clamp(S.x,-Math.max(0,(W-w)/2),Math.max(0,(W-w)/2));S.y=clamp(S.y,-Math.max(0,(H-h)/2),Math.max(0,(H-h)/2));
  box.style.transform=`translate(${S.x}px,${S.y}px)`;
- box.style.cursor=S.picker||['crop','heal','mask'].includes(S.tool)?'crosshair':S.zoom?'grab':'zoom-in';
+ box.style.cursor=S.picker||S.pointPick||['crop','heal','mask'].includes(S.tool)?'crosshair':S.zoom?'grab':'zoom-in';
  drawOverlay()
 }
 function zoom(value){
@@ -571,7 +571,7 @@ function drawOverlay(){
   for(const xx of [l,l+a])for(const yy of [t,t+d])ctx.fillRect(xx-4,yy-4,8,8)
  }
  if(S.tool==='mask'){
-  const m=S.s.masks?.[S.mask];
+  const m=curPart();
   if(m&&!m.hidden&&['radial','linear'].includes(m.kind)){
    const x=m.x*w,y=m.y*h;
    ctx.lineWidth=1.5;ctx.strokeStyle='#fffd';ctx.beginPath();
@@ -579,6 +579,14 @@ function drawOverlay(){
    else{const a=(m.angle||0)*Math.PI/180;ctx.moveTo(x-w*2*Math.cos(a),y+h*2*Math.sin(a));ctx.lineTo(x+w*2*Math.cos(a),y-h*2*Math.sin(a))}
    ctx.stroke();ctx.beginPath();ctx.arc(x,y,6,0,Math.PI*2);ctx.fillStyle='#151515';ctx.fill();ctx.stroke()
   }
+ }
+ if(S.tool==='mask'){
+  const m=curPart(),b=S.selBox||(m&&!m.hidden&&['rect','object'].includes(m.kind)?m.box:null),pts=S.lasso||(m&&!m.hidden&&m.kind==='lasso'?m.points:null);
+  ctx.lineWidth=1.5;ctx.strokeStyle='#fffd';ctx.setLineDash([5,4]);
+  if(b){const [x0,y0,x1,y1]=b;ctx.strokeRect(Math.min(x0,x1)*w,Math.min(y0,y1)*h,Math.abs(x1-x0)*w,Math.abs(y1-y0)*h)}
+  if(pts?.length>1){ctx.beginPath();ctx.moveTo(pts[0][0]*w,pts[0][1]*h);for(const [x,y] of pts)ctx.lineTo(x*w,y*h);if(!S.lasso)ctx.closePath();ctx.stroke()}
+  if(m&&!m.hidden&&m.kind==='wand'&&m.seed){ctx.setLineDash([]);ctx.beginPath();ctx.arc(m.seed[0]*w,m.seed[1]*h,6,0,Math.PI*2);ctx.stroke()}
+  ctx.setLineDash([])
  }
  if(S.stroke){
   const st=S.stroke;ctx.beginPath();ctx.lineCap=ctx.lineJoin='round';ctx.strokeStyle=st.erase?'#ffffffaa':'#fc4832bb';ctx.lineWidth=st.size*Math.min(w,h);

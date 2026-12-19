@@ -733,6 +733,13 @@ pub fn validate_grade_graph(graph: &Value) -> Result<()> {
     Ok(())
 }
 
+/// True when the color nodes would leave every pixel as it is.
+pub(crate) fn is_noop(graph: &Value) -> bool {
+    graph.is_null()
+        || flag(graph, "bypass")
+        || Plan::compile(graph).is_ok_and(|plan| plan.steps.is_empty())
+}
+
 pub(crate) fn apply(
     img: &mut Work,
     graph: &Value,

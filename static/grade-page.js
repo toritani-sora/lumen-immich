@@ -61,7 +61,7 @@ window.GradePage=(()=>{
  </div>
  <div class="gcPages">
   ${button('grid','layout-grid','ライブラリ','ライブラリ')}${button('leave','sliders-horizontal','編集ページに戻る','編集')}
-  <strong>${ico('palette')}カラー</strong>${button('export','share','書き出し','書き出し')}
+  <strong>${ico('palette')}カラー</strong>${button('workspace','panels-top-left','ワークスペース','ワークスペース')}${button('export','share','書き出し','書き出し')}
  </div>
  <div class="gcMenu" hidden></div>`;
  document.body.append(page);
@@ -355,6 +355,7 @@ window.GradePage=(()=>{
     menu.hidden=!menu.hidden;return
    }
    case 'leave':showTool('edit');return;
+   case 'workspace':workspaceDialog();return;
    case 'help':
     q('.gcMenu').hidden=true;
     modal('カラーの使い方',`<p>赤枠のノードに補正が入ります。1つ目で色かぶりを直し、次のノードで空だけを選んで色を変えるなど、補正を分けて調整できます。</p>

@@ -37,7 +37,7 @@
 
 次のものは、各プロジェクトに直接報告してください。
 
-- Immich、LightCraft、egui、ONNX Runtime などの依存ライブラリや外部ソフトウェア自体の脆弱性
+- Immich、LightCraft、GPUI、ONNX Runtime などの依存ライブラリや外部ソフトウェア自体の脆弱性
 - GitHub、Android、Windows、macOS の脆弱性
 
 Lumen がそれらを不適切に使っていて問題になる場合は、こちらに報告してください。

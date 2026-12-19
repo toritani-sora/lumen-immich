@@ -10,15 +10,22 @@ mod brush;
 mod effects;
 mod geometry;
 mod grading;
+mod layers;
 mod native;
 mod output;
+mod point_color;
+mod selection;
 mod settings;
 pub mod tone_curve;
-pub use effects::{apply, apply_precise, apply_precise_with_node_thumbs, apply_with_node_thumbs};
+pub use effects::{
+    active_curve, apply, apply_geometry8, apply_layered, apply_precise, apply_precise_with_node_thumbs, apply_with_node_thumbs, only_geometry,
+};
 pub use grading::validate_grade_graph;
+pub use layers::{BLENDS, Sources, VIEW as LAYER_VIEW, image_assets, layers_from_masks, validate_layers};
+pub use point_color::validate_point_colors;
 pub use native::{
     auto, close_live, develop, gpu_name, gpu_shutdown, gpu_warm_up, lensfun_path, merge, metadata, render, render_edited,
-    render_live, warm_live,
+    render_live, render_live8, warm_live,
 };
 pub use output::{dither8, dither8_from16, quantize16};
 

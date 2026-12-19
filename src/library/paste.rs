@@ -56,10 +56,20 @@ fn masks(v: &V) -> bool {
                         | "roads"
                         | "animals"
                         | "vehicles"
+                        | "rect"
+                        | "lasso"
+                        | "wand"
+                        | "quick"
+                        | "object"
                 ) && m.as_object().is_some_and(|fields| {
                     fields.iter().all(|(k, x)| match k.as_str() {
                         "kind" => true,
-                        "hidden" | "invert" => x.is_boolean(),
+                        "hidden" | "invert" | "contiguous" => x.is_boolean(),
+                        "points" => valid_points(x),
+                        "box" | "seed" => x.as_array().is_some_and(|a| {
+                            a.len() == if k == "box" { 4 } else { 2 } && a.iter().all(V::is_number)
+                        }),
+                        "tolerance" | "refine" => x.is_number(),
                         "strokes" => strokes(x),
                         "x" | "y" | "r" | "feather" | "amount" | "center" | "angle"
                         | "exposure" | "temp" | "contrast" | "saturation" | "glow" => x.is_number(),
@@ -102,6 +112,8 @@ fn valid_setting(key: &str, value: Option<&V>) -> bool {
             value.is_none_or(|x| matches!(x.as_str(), Some("auto" | "round" | "wide" | "tall")))
         }
         "masks" => value.is_none_or(masks),
+        "pointColors" => value.is_none_or(|p| lumen_engine::validate_point_colors(p).is_ok()),
+        "layers" => value.is_none_or(|l| lumen_engine::validate_layers(l).is_ok()),
         "heal" => value.is_none_or(strokes),
         "exposure" | "contrast" | "shadows" | "highlights" | "whites" | "blacks" | "temp"
         | "tint" | "tempKelvin" | "saturation" | "vibrance" | "blending" | "balance"
