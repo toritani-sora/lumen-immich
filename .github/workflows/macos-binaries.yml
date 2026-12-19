@@ -42,11 +42,12 @@ jobs:
           otool -L target/aarch64-apple-darwin/release/Lumen
       - name: Desktop smoke test
         continue-on-error: true
+        timeout-minutes: 5
         run: |
           mkdir -p samples native/lensfun
           python3 -m pip install --quiet --break-system-packages pillow || python3 -m pip install --quiet pillow
           python3 -c "from PIL import Image; Image.radial_gradient('L').convert('RGB').resize((1200,800)).save('samples/00_check.jpg', quality=90)"
-          LUMEN_ROOT="$PWD" timeout 180 target/aarch64-apple-darwin/release/Lumen --desktop-check
+          LUMEN_ROOT="$PWD" target/aarch64-apple-darwin/release/Lumen --desktop-check
       - name: Collect
         run: |
           mkdir -p out/aarch64-apple-darwin/release out/x86_64-apple-darwin/release
