@@ -14,6 +14,7 @@ mod filters;
 mod grade;
 mod library;
 mod masks;
+mod meta;
 #[path = "../../rust/meters/lib.rs"]
 #[allow(dead_code)]
 mod meters;
@@ -167,6 +168,7 @@ pub(crate) struct Lumen {
     mask_drag: bool,
     pointer: Option<gpui::Point<gpui::Pixels>>,
     naming: Option<Naming>,
+    meta: meta::MetaFields,
     name_input: Entity<gpui_component::input::InputState>,
     crop_draft: Option<[f32; 4]>,
     crop_ratio: f32,
@@ -428,6 +430,7 @@ impl Lumen {
             },
         )
         .detach();
+        let meta = meta::MetaFields::new(window, cx);
         let name_input = cx.new(|cx| gpui_component::input::InputState::new(window, cx));
         cx.subscribe_in(
             &name_input,
@@ -478,6 +481,7 @@ impl Lumen {
             mask_drag: false,
             pointer: None,
             naming: None,
+            meta,
             name_input,
             crop_draft: None,
             crop_ratio: 0.,
@@ -975,6 +979,7 @@ impl Lumen {
                             self.follow = true;
                         }
                         self.sync_sliders(window, cx);
+                        self.fill_meta(window, cx);
                         self.remember();
                         self.send_render(Want::Exact);
                     }

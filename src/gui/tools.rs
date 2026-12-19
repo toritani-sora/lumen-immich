@@ -281,20 +281,17 @@ impl Lumen {
             ("カメラ", pick("camera", "model")),
             ("レンズ", pick("lens", "lensModel")),
             (
-                "タイトル",
-                v["marks"]["title"]
-                    .as_str()
-                    .unwrap_or(e["title"].as_str().unwrap_or(""))
-                    .to_owned(),
-            ),
-            (
-                "説明",
-                v["marks"]["caption"]
-                    .as_str()
-                    .unwrap_or(pick("caption", "description").as_str())
-                    .to_owned(),
+                "フォーマット",
+                v["format"].as_str().map(str::to_owned).unwrap_or_else(|| {
+                    text(&v, "name")
+                        .rsplit('.')
+                        .next()
+                        .unwrap_or("")
+                        .to_uppercase()
+                }),
             ),
             ("保存先", source.to_owned()),
+            ("デコーダー", text(&v, "decoder")),
         ];
         let mut rows = Vec::new();
         for (k, val) in fields {
@@ -308,7 +305,7 @@ impl Lumen {
                     .gap_3()
                     .py(px(3.))
                     .text_sm()
-                    .child(div().w(px(80.)).flex_none().text_color(rgb(DIM)).child(k))
+                    .child(div().w(px(92.)).flex_none().text_color(rgb(DIM)).child(k))
                     .child(div().flex_1().child(val))
                     .into_any_element(),
             );
@@ -367,8 +364,10 @@ impl Lumen {
                 .into_any_element(),
         );
         rows.push(labels.into_any_element());
+        rows.extend(self.meta_rows());
         rows.push(
             div()
+                .mt_2()
                 .text_xs()
                 .text_color(rgb(DIM))
                 .child("評価、フラグ、ラベル、説明はこの PC に保存します。")

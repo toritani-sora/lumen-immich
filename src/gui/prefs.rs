@@ -345,5 +345,6 @@ impl Lumen {
         self.dialog.is_some()
             || self.naming.is_some()
             || gpui::Focusable::focus_handle(self.query_input.read(cx), cx).is_focused(window)
+            || self.meta.focused(window, cx)
     }
 }
