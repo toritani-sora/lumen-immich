@@ -29,6 +29,7 @@ mod render;
 mod scopes;
 mod stack;
 mod tools;
+mod workspaces;
 
 use crate::library::App;
 use anyhow::Result;
@@ -116,6 +117,7 @@ pub(crate) enum Msg {
         action: String,
         result: Result<V>,
     },
+    Workspaces(Result<V>),
     Saved(Result<V>),
     Presets(Result<V>),
     Done(Result<String>),
@@ -280,6 +282,9 @@ pub(crate) struct Lumen {
     point_pick: bool,
     point_add: bool,
     point_view: bool,
+    /// Saved and built-in workspaces, and the one last applied or saved.
+    workspaces: Vec<V>,
+    workspace: String,
     /// Android pairing; None where this window has no server of its own.
     pairing: Option<crate::mobile::Pairing>,
     phone: V,
@@ -623,6 +628,8 @@ impl Lumen {
             point_pick: false,
             point_add: false,
             point_view: false,
+            workspaces: vec![],
+            workspace: String::new(),
             pairing: None,
             phone: V::Null,
             phone_qr: None,
@@ -944,6 +951,7 @@ impl Lumen {
             Msg::Candidates { id, result } => self.on_candidates(id, result),
             Msg::Recovered { id, result } => self.on_recovered(id, result),
             Msg::Phone { action, result } => self.on_phone(action, result),
+            Msg::Workspaces(result) => self.on_workspaces(result),
             Msg::Thumb { id, image } => {
                 // Only thumbnails still wanted: a newer edit may have dropped it.
                 if let Some(slot) = self.thumbs.get_mut(&id) {
@@ -1237,6 +1245,10 @@ impl Lumen {
         );
         let connected = self.status["connected"] == true;
         bar.child(
+            button("workspace-open", "ワークスペース", false)
+                .on_click(cx.listener(|v, _, window, cx| v.open_workspaces(window, cx))),
+        )
+        .child(
             button("web", "ブラウザ版", false).on_click(cx.listener(|v, _, _, cx| {
                 cx.open_url(&v.web);
                 v.toast("ブラウザ版を開きました。編集はこの画面と共有されます。");

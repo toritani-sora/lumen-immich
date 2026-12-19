@@ -95,6 +95,7 @@ pub(super) enum Dialog {
     Help,
     Filter,
     Phone(super::phone::PhoneDialog),
+    Workspaces(super::workspaces::WorkspaceDialog),
 }
 
 fn option_row(
@@ -836,6 +837,7 @@ impl Lumen {
             Dialog::Help => ("Lumen の使い方", self.help_body(cx)),
             Dialog::Filter => ("詳細フィルター", self.filter_body(cx)),
             Dialog::Phone(_) => ("Android と接続", self.phone_body(cx)),
+            Dialog::Workspaces(_) => ("ワークスペース", self.workspaces_body(cx)),
         };
         Some(
             div()

@@ -1,6 +1,7 @@
 mod facets;
 mod paste;
 mod recovery;
+mod workspaces;
 use crate::{fail, photo::RenderCache, text};
 use anyhow::{Context, Result, ensure};
 use lumen_immich::{ImmichClient, Narrow, clear_config, is_raw, load_config, save_config};

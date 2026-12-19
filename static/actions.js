@@ -182,6 +182,7 @@ async function action(id,v='',el){
  case 'sort':modal('並べ替え',[[ 'default','読み込み順'],['date','撮影日時'],['name','ファイル名'],['stars','評価']].map(([k,n])=>btn('order',S.sort===k?'check':null,n,false,n,k,'item')).join(''));break;
  case 'order':S.sort=v;drawPhotos();break;
  case 'help':help();break;
+ case 'workspace':workspaceDialog();break;
  case 'settings':preferences();break;
  case 'cacheClear':await api('cache/clear',{});$('#cacheSize').textContent='0 MB';break;
  case 'import':if(android)android.pick();else $('#file').click();break;

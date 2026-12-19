@@ -237,6 +237,7 @@ async fn read(
                 data
             }
             "presets" => s.presets(None)?,
+            "workspaces" => s.workspaces(None)?,
             "cache" => s.cached_bytes(false)?,
             "thumb" => {
                 let p = s.photo(id)?;
@@ -256,6 +257,7 @@ async fn write(State(s): State<App>, Route(path): Route<String>, Json(body): Jso
             "connect" => s.connect(&body)?,
             "disconnect" => s.disconnect()?,
             "presets" => s.presets(Some(&body))?,
+            "workspaces" => s.workspaces(Some(&body))?,
             "favorite" => s.favorite(id, body["value"] == true)?,
             "sync" => s.sync(&s.photo(id)?, &body)?,
             "cache" if id == "clear" => s.cached_bytes(true)?,
