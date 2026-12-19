@@ -183,9 +183,16 @@ fn live_loop(r: &Renderer, s: &App, deliver: &Deliver) {
                 slot = r.live_wake.wait(slot).unwrap();
             }
         };
-        *r.last_live.lock().unwrap() = Some(Instant::now());
+        // Only frames of a moving control hold the exact render back; the
+        // full-size frame sent on release does not.
+        let moving = job.data["sharp"] != true;
+        if moving {
+            *r.last_live.lock().unwrap() = Some(Instant::now());
+        }
         run_job(job, s, deliver);
-        *r.last_live.lock().unwrap() = Some(Instant::now());
+        if moving {
+            *r.last_live.lock().unwrap() = Some(Instant::now());
+        }
     }
 }
 

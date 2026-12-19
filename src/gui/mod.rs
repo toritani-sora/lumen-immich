@@ -339,8 +339,14 @@ pub fn run(s: App, web: &str, check: bool, pairing: crate::mobile::Pairing) -> R
             ]);
             cx.on_window_closed(|cx, _| cx.quit()).detach();
             let bounds = Bounds::centered(None, size(px(1440.), px(900.)), cx);
+            // LUMEN_CHECK_MAXIMIZED: measure at the size people edit at.
+            let window_bounds = if std::env::var_os("LUMEN_CHECK_MAXIMIZED").is_some() {
+                WindowBounds::Maximized(bounds)
+            } else {
+                WindowBounds::Windowed(bounds)
+            };
             let options = WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                window_bounds: Some(window_bounds),
                 titlebar: Some(gpui::TitlebarOptions {
                     title: Some("Lumen".into()),
                     ..Default::default()
@@ -885,7 +891,7 @@ impl Lumen {
             self.renderer.live(job);
             return;
         }
-        let mut delay = Duration::ZERO;
+        let delay = Duration::ZERO;
         if !ai {
             // A full-size live frame at once; the exact render once things settle.
             let mut sharp = job.data.clone();
@@ -900,9 +906,9 @@ impl Lumen {
                 live: true,
                 sent: job.sent,
             });
-            if want == Want::Sharp {
-                delay = Duration::from_millis(350);
-            }
+            // On release the exact render starts at once: the control has
+            // stopped, so it no longer competes with live frames.
+            let _ = want;
         }
         self.renderer.exact(job, delay);
     }
