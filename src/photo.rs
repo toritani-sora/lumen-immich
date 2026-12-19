@@ -326,6 +326,35 @@ pub enum Export {
     Cloud(V),
     Local(Download),
 }
+/// Decode a JPEG XL preview (Immich 4 can make them) to 8-bit sRGB. HDR
+/// previews are tone mapped by the decoder; transparency is dropped.
+pub(crate) fn jxl_rgb(bytes: &[u8]) -> Result<RgbImage> {
+    use jxl_oxide::{EnumColourEncoding, JxlImage, RenderingIntent};
+    let mut image = JxlImage::builder()
+        .read(bytes)
+        .map_err(|e| anyhow::anyhow!("JPEG XL のプレビューを読み込めません: {e}"))?;
+    image.request_color_encoding(EnumColourEncoding::srgb(RenderingIntent::Relative));
+    let (w, h) = (image.width(), image.height());
+    ensure!(
+        w > 0 && h > 0 && u64::from(w) * u64::from(h) <= 64 << 20,
+        "JPEG XL のプレビューの大きさが不正です。"
+    );
+    let render = image
+        .render_frame(0)
+        .map_err(|e| anyhow::anyhow!("JPEG XL のプレビューを展開できません: {e}"))?;
+    let mut stream = render.stream_no_alpha();
+    let (w, h) = (stream.width(), stream.height());
+    let channels = stream.channels() as usize;
+    let mut buf = vec![0u8; w as usize * h as usize * channels];
+    stream.write_to_buffer(&mut buf);
+    let rgb: Vec<u8> = match channels {
+        3 => buf,
+        1 => buf.iter().flat_map(|&v| [v, v, v]).collect(),
+        n => bail!("JPEG XL のプレビューの色数（{n}）に対応していません。"),
+    };
+    RgbImage::from_raw(w, h, rgb).context("JPEG XL のプレビューを展開できません。")
+}
+
 impl Studio {
     pub fn thumbnail(&self, p: &V, preview: bool) -> Result<(Vec<u8>, String)> {
         let mime = "image/jpeg".to_owned();
@@ -360,6 +389,9 @@ impl Studio {
                 // Never fetch the cloud original for a gallery request. A previously
                 // verified local copy can provide a missing thumbnail or preview.
                 match client.thumbnail(text(p, "remote"), preview) {
+                    Ok((bytes, mime)) if mime == "image/jxl" => {
+                        return Ok((jpg(&jxl_rgb(&bytes)?, 90, None)?, "image/jpeg".into()));
+                    }
                     Ok(image) => return Ok(image),
                     Err(e)
                         if e.downcast_ref::<lumen_immich::ImmichError>()
@@ -682,4 +714,25 @@ pub fn filename(name: &str) -> String {
             }
         })
         .collect()
+}
+
+#[cfg(test)]
+mod jxl_tests {
+    #[test]
+    fn jxl_previews_become_rgb() {
+        // 16x8 solid (200,40,10), lossless JPEG XL codestream.
+        let hex = "ff0ac14124080001005c004b188b1500d48831c68c197302290b00f2ff2031972102";
+        let bytes: Vec<u8> = (0..hex.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+            .collect();
+        let rgb = super::jxl_rgb(&bytes).unwrap();
+        assert_eq!(rgb.dimensions(), (16, 8));
+        let px = rgb.get_pixel(5, 3).0;
+        assert!(
+            px[0].abs_diff(200) <= 2 && px[1].abs_diff(40) <= 2 && px[2].abs_diff(10) <= 2,
+            "{px:?}"
+        );
+        assert!(super::jxl_rgb(b"\xff\x0a\x01").is_err());
+    }
 }

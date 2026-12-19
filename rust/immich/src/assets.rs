@@ -133,6 +133,11 @@ impl ImmichClient {
             "image/png"
         } else if image.get(4..12) == Some(b"ftypavif") {
             "image/avif"
+        } else if image.starts_with(b"\xff\x0a")
+            || image.starts_with(b"\0\0\0\x0cJXL \r\n\x87\x0a")
+        {
+            // Immich 4 recommends JPEG XL previews. Lumen converts them.
+            "image/jxl"
         } else {
             return Err(error(
                 502,
