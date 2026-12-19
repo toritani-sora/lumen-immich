@@ -13,6 +13,7 @@ mod grading;
 mod native;
 mod output;
 mod point_color;
+mod selection;
 mod settings;
 pub mod tone_curve;
 pub use effects::{

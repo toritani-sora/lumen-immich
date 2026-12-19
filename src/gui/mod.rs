@@ -190,6 +190,9 @@ pub(crate) struct Lumen {
     brush_erase: bool,
     stroke: Vec<[f32; 2]>,
     mask_drag: bool,
+    /// Selection tools: the box being drawn (start, end) and the lasso outline.
+    sel_box: Option<[f32; 4]>,
+    lasso: Vec<[f32; 2]>,
     pointer: Option<gpui::Point<gpui::Pixels>>,
     naming: Option<Naming>,
     meta: meta::MetaFields,
@@ -544,6 +547,8 @@ impl Lumen {
             brush: 0.04,
             brush_erase: false,
             stroke: Vec::new(),
+            sel_box: None,
+            lasso: Vec::new(),
             mask_drag: false,
             pointer: None,
             naming: None,
@@ -1501,7 +1506,8 @@ impl Render for Lumen {
                     v.crop_move(ev.position, cx)
                 }
                 v.pointer = Some(ev.position);
-                if !v.stroke.is_empty() || v.mask_drag {
+                if !v.stroke.is_empty() || v.mask_drag || v.sel_box.is_some() || !v.lasso.is_empty()
+                {
                     v.mask_move(ev.position, cx)
                 } else if matches!(v.tool, Tool::Heal | Tool::Mask) {
                     // The brush ring follows the pointer.

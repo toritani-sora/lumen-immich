@@ -36,10 +36,20 @@ const SCENES: [(&str, &str, &str); 10] = [
     ("vehicles", "scan", "乗り物"),
 ];
 
+/// Selection tools, as in the browser.
+const SELECTS: [(&str, &str, &str); 5] = [
+    ("rect", "square-dashed", "長方形選択"),
+    ("lasso", "pen-tool", "なげなわ"),
+    ("wand", "wand-2", "自動選択"),
+    ("quick", "paintbrush", "クイック選択"),
+    ("object", "square-dashed-mouse-pointer", "オブジェクト選択"),
+];
+
 fn kind_name(kind: &str) -> &'static str {
     KINDS
         .iter()
         .chain(SCENES.iter())
+        .chain(SELECTS.iter())
         .find(|k| k.0 == kind)
         .map(|k| k.2)
         .unwrap_or("マスク")
@@ -114,7 +124,18 @@ impl Lumen {
             return;
         }
         if self.status["ai"]["available"] == false
-            && !matches!(kind, "brush" | "linear" | "radial" | "depth" | "luma")
+            && !matches!(
+                kind,
+                "brush"
+                    | "linear"
+                    | "radial"
+                    | "depth"
+                    | "luma"
+                    | "rect"
+                    | "lasso"
+                    | "wand"
+                    | "quick"
+            )
         {
             self.toast("AI による自動選択は使用できません");
             return;
@@ -124,8 +145,15 @@ impl Lumen {
         if matches!(kind, "depth" | "luma") {
             m["center"] = json!(55);
         }
-        if kind == "brush" {
+        if kind == "brush" || kind == "quick" {
             m["strokes"] = json!([]);
+        }
+        if matches!(kind, "rect" | "lasso") {
+            m["feather"] = json!(10);
+        }
+        if SELECTS.iter().any(|s| s.0 == kind) {
+            // Show what is selected while it is being drawn.
+            self.inspect = true;
         }
         let n = self.masks().len();
         self.mask_sel = n;
@@ -146,7 +174,18 @@ impl Lumen {
                 && self
                     .masks()
                     .get(self.mask_sel)
-                    .is_some_and(|m| m["kind"] == "brush"))
+                    .is_some_and(|m| m["kind"] == "brush" || m["kind"] == "quick"))
+    }
+
+    /// The selected mask's kind when it is drawn as a box, an outline or a click.
+    fn select_kind(&self) -> Option<String> {
+        if self.tool != Tool::Mask || self.mask_new {
+            return None;
+        }
+        self.masks()
+            .get(self.mask_sel)
+            .and_then(|m| m["kind"].as_str().map(str::to_owned))
+            .filter(|k| matches!(k.as_str(), "rect" | "object" | "lasso" | "wand"))
     }
 
     fn gradient_kind(&self) -> Option<String> {
@@ -172,6 +211,21 @@ impl Lumen {
             return;
         }
         let n = self.photo_norm(ev.position);
+        if let Some(kind) = self.select_kind() {
+            self.begin();
+            match kind.as_str() {
+                "wand" => {
+                    let i = self.mask_sel;
+                    let r4 = |v: f32| (v as f64 * 1e4).round() / 1e4;
+                    self.mask_put(i, "seed", json!([r4(n[0]), r4(n[1])]));
+                    self.commit("自動選択");
+                }
+                "lasso" => self.lasso = vec![n],
+                _ => self.sel_box = Some([n[0], n[1], n[0], n[1]]),
+            }
+            cx.notify();
+            return;
+        }
         if self.painting() {
             self.begin();
             self.stroke = vec![n];
@@ -189,6 +243,24 @@ impl Lumen {
     }
 
     pub(super) fn mask_move(&mut self, pos: Point<Pixels>, cx: &mut Context<Self>) {
+        if self.sel_box.is_some() {
+            let n = self.photo_norm(pos);
+            if let Some(b) = &mut self.sel_box {
+                b[2] = n[0];
+                b[3] = n[1];
+            }
+            cx.notify();
+            return;
+        }
+        if !self.lasso.is_empty() {
+            let n = self.photo_norm(pos);
+            let last = self.lasso[self.lasso.len() - 1];
+            if self.lasso.len() < 2000 && (n[0] - last[0]).hypot(n[1] - last[1]) > 0.003 {
+                self.lasso.push(n);
+            }
+            cx.notify();
+            return;
+        }
         if !self.stroke.is_empty() {
             if self.stroke.len() < MAX_POINTS {
                 let n = self.photo_norm(pos);
@@ -223,6 +295,32 @@ impl Lumen {
     }
 
     pub(super) fn mask_up(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) {
+        let r4 = |v: f32| (v as f64 * 1e4).round() / 1e4;
+        if let Some(b) = self.sel_box.take() {
+            let i = self.mask_sel;
+            if (b[2] - b[0]).abs() > 0.01 && (b[3] - b[1]).abs() > 0.01 {
+                let object = self.masks().get(i).is_some_and(|m| m["kind"] == "object");
+                self.mask_put(i, "box", json!(b.map(r4)));
+                self.commit(if object {
+                    "オブジェクト選択"
+                } else {
+                    "長方形選択"
+                });
+            }
+            cx.notify();
+            return;
+        }
+        if !self.lasso.is_empty() {
+            let pts = std::mem::take(&mut self.lasso);
+            if pts.len() > 2 {
+                let i = self.mask_sel;
+                let list: Vec<V> = pts.iter().map(|p| json!([r4(p[0]), r4(p[1])])).collect();
+                self.mask_put(i, "points", V::Array(list));
+                self.commit("なげなわ");
+            }
+            cx.notify();
+            return;
+        }
         if self.mask_drag {
             self.mask_drag = false;
             self.sync_sliders(window, cx);
@@ -248,18 +346,28 @@ impl Lumen {
             });
         } else {
             let i = self.mask_sel;
-            self.patch("ブラシ", window, cx, |e| {
-                if let Some(m) = e
-                    .get_mut("masks")
-                    .and_then(|a| a.get_mut(i))
-                    .and_then(V::as_object_mut)
-                {
-                    let a = m.entry("strokes").or_insert_with(|| json!([]));
-                    if let Some(a) = a.as_array_mut() {
-                        a.push(s);
+            let quick = self.masks().get(i).is_some_and(|m| m["kind"] == "quick");
+            self.patch(
+                if quick {
+                    "クイック選択"
+                } else {
+                    "ブラシ"
+                },
+                window,
+                cx,
+                |e| {
+                    if let Some(m) = e
+                        .get_mut("masks")
+                        .and_then(|a| a.get_mut(i))
+                        .and_then(V::as_object_mut)
+                    {
+                        let a = m.entry("strokes").or_insert_with(|| json!([]));
+                        if let Some(a) = a.as_array_mut() {
+                            a.push(s);
+                        }
                     }
-                }
-            });
+                },
+            );
         }
     }
 
@@ -268,7 +376,28 @@ impl Lumen {
         let heal = self.tool == Tool::Heal;
         let painting = self.painting();
         let gradient = self.gradient_kind();
-        if !painting && gradient.is_none() {
+        // A selection's outline: the box, the lasso or the wand's point.
+        let select = self.select_kind();
+        let current = self.masks().get(self.mask_sel).cloned().unwrap_or_default();
+        let shown = current["hidden"] != true;
+        let sel_box = self.sel_box.or_else(|| {
+            let b = current["box"].as_array()?;
+            (shown && select.is_some() && b.len() == 4)
+                .then(|| std::array::from_fn(|k| b[k].as_f64().unwrap_or(0.) as f32))
+        });
+        let outline = if self.lasso.is_empty() {
+            if shown && select.as_deref() == Some("lasso") {
+                points(&current["points"])
+            } else {
+                vec![]
+            }
+        } else {
+            self.lasso.clone()
+        };
+        let seed = (shown && select.as_deref() == Some("wand"))
+            .then(|| points(&json!([current["seed"]])).first().copied())
+            .flatten();
+        if !painting && gradient.is_none() && select.is_none() {
             return None;
         }
         let r = self.picture_rect();
@@ -344,6 +473,39 @@ impl Lumen {
                         if let Ok(path) = path.build() {
                             window.paint_path(path, colour);
                         }
+                    }
+                    if let Some([x0, y0, x1, y1]) = sel_box {
+                        let (a, b) = (at(x0.min(x1), y0.min(y1)), at(x0.max(x1), y0.max(y1)));
+                        window.paint_quad(quad(
+                            Bounds::new(a, size(b.x - a.x, b.y - a.y)),
+                            px(0.),
+                            rgba(0),
+                            px(1.5),
+                            rgb(0xffffff),
+                            gpui::BorderStyle::Dashed,
+                        ));
+                    }
+                    if outline.len() > 1 {
+                        let mut path = PathBuilder::stroke(px(1.5));
+                        path.move_to(at(outline[0][0], outline[0][1]));
+                        for p in &outline[1..] {
+                            path.line_to(at(p[0], p[1]));
+                        }
+                        path.line_to(at(outline[0][0], outline[0][1]));
+                        if let Ok(path) = path.build() {
+                            window.paint_path(path, rgb(0xffffff));
+                        }
+                    }
+                    if let Some([x, y]) = seed {
+                        let c = at(x, y);
+                        window.paint_quad(quad(
+                            Bounds::new(point(c.x - px(6.), c.y - px(6.)), size(px(12.), px(12.))),
+                            px(6.),
+                            rgba(0),
+                            px(1.5),
+                            rgb(0xffffff),
+                            gpui::BorderStyle::default(),
+                        ));
                     }
                     if let Some((p, brush)) = ring {
                         let radius = (short * brush / 2.).max(px(2.));
@@ -587,6 +749,15 @@ impl Lumen {
                     .mt_2()
                     .text_sm()
                     .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .child("選択ツール")
+                    .into_any_element(),
+            );
+            rows.push(self.tiles(&SELECTS, cx));
+            rows.push(
+                div()
+                    .mt_2()
+                    .text_sm()
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
                     .child("AI 自動選択")
                     .into_any_element(),
             );
@@ -622,8 +793,25 @@ impl Lumen {
                 .into_any_element(),
         );
         let range = matches!(kind.as_str(), "depth" | "luma");
-        if kind == "brush" {
+        if kind == "brush" || kind == "quick" {
             rows.extend(self.brush_controls(cx));
+        }
+        let note = match kind.as_str() {
+            "rect" => "写真上でドラッグして範囲を囲みます。",
+            "lasso" => "写真上でドラッグして範囲をなぞります。",
+            "wand" => "選びたい色をクリックします。",
+            "quick" => "選びたい部分をなぞると、似た色の範囲に広がります。",
+            "object" => "選びたい物をドラッグで囲むと、AI がその中の物を選びます。",
+            _ => "",
+        };
+        if !note.is_empty() {
+            rows.push(
+                div()
+                    .text_xs()
+                    .text_color(rgb(DIM()))
+                    .child(note)
+                    .into_any_element(),
+            );
         }
         let field = |f: &str, name: &'static str, (min, max, step, def): (f32, f32, f32, f32)| {
             spec(mask_key(i, f), name, min, max, step, def)
@@ -652,9 +840,35 @@ impl Lumen {
             let name = if range { "範囲" } else { "サイズ" };
             rows.push(self.slider(field("r", name, (0.01, 1., 0.01, 0.28)), cx));
         }
-        if !matches!(kind.as_str(), "subject" | "background" | "linear") {
+        if matches!(kind.as_str(), "wand" | "quick") {
+            rows.push(self.slider(field("tolerance", "許容値", (0., 100., 1., 25.)), cx));
+        }
+        if kind == "wand" {
+            let contiguous = masks[i]["contiguous"] != false;
+            rows.push(
+                button("mask-contiguous", "隣接する範囲のみ", contiguous)
+                    .on_click(cx.listener(move |v, _, _, cx| {
+                        v.begin();
+                        v.mask_put(
+                            i,
+                            "contiguous",
+                            if contiguous { json!(false) } else { V::Null },
+                        );
+                        v.commit("自動選択");
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+            );
+        }
+        if matches!(kind.as_str(), "rect" | "lasso") {
+            rows.push(self.slider(field("feather", "ぼかし", (0., 100., 1., 10.)), cx));
+        } else if !matches!(
+            kind.as_str(),
+            "subject" | "background" | "linear" | "wand" | "quick" | "object"
+        ) {
             rows.push(self.slider(field("feather", "ぼかし", (1., 100., 1., 50.)), cx));
         }
+        rows.push(self.slider(field("refine", "境界を調整", (0., 100., 1., 0.)), cx));
         for (f, name, range) in [
             ("amount", "適用量", (0., 100., 1., 100.)),
             ("exposure", "露光量", (-5., 5., 0.01, 0.)),

@@ -2,7 +2,7 @@
 //! cloud photo's original is gone from Immich (404/410), the person can point
 //! at a file with the same checksum, which is kept as a local copy, or open a
 //! matching local RAW as a separate record. Immich itself is never changed.
-use super::{ACCENT, DIM, LINE, Lumen, Msg, PANEL, TEXT, Want, button, text};
+use super::{DIM, LINE, Lumen, Msg, PANEL, TEXT, Want, button, text};
 use anyhow::Result;
 use gpui::{AnyElement, Context, PathPromptOptions, div, prelude::*, px, rgb};
 use serde_json::Value as V;

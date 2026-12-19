@@ -580,6 +580,14 @@ function drawOverlay(){
    ctx.stroke();ctx.beginPath();ctx.arc(x,y,6,0,Math.PI*2);ctx.fillStyle='#151515';ctx.fill();ctx.stroke()
   }
  }
+ if(S.tool==='mask'){
+  const m=S.s.masks?.[S.mask],b=S.selBox||(m&&!m.hidden&&['rect','object'].includes(m.kind)?m.box:null),pts=S.lasso||(m&&!m.hidden&&m.kind==='lasso'?m.points:null);
+  ctx.lineWidth=1.5;ctx.strokeStyle='#fffd';ctx.setLineDash([5,4]);
+  if(b){const [x0,y0,x1,y1]=b;ctx.strokeRect(Math.min(x0,x1)*w,Math.min(y0,y1)*h,Math.abs(x1-x0)*w,Math.abs(y1-y0)*h)}
+  if(pts?.length>1){ctx.beginPath();ctx.moveTo(pts[0][0]*w,pts[0][1]*h);for(const [x,y] of pts)ctx.lineTo(x*w,y*h);if(!S.lasso)ctx.closePath();ctx.stroke()}
+  if(m&&!m.hidden&&m.kind==='wand'&&m.seed){ctx.setLineDash([]);ctx.beginPath();ctx.arc(m.seed[0]*w,m.seed[1]*h,6,0,Math.PI*2);ctx.stroke()}
+  ctx.setLineDash([])
+ }
  if(S.stroke){
   const st=S.stroke;ctx.beginPath();ctx.lineCap=ctx.lineJoin='round';ctx.strokeStyle=st.erase?'#ffffffaa':'#fc4832bb';ctx.lineWidth=st.size*Math.min(w,h);
   ctx.moveTo(st.p[0][0]*w,st.p[0][1]*h);st.p.forEach(([x,y])=>ctx.lineTo(x*w,y*h));ctx.stroke()

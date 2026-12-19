@@ -280,8 +280,21 @@ fn mask_map(img: &Work, m: &Value) -> Result<Vec<f32>> {
                     .collect()
             }
         }
+        "rect" | "lasso" => {
+            let mut a = if kind == "rect" {
+                crate::selection::rect(w, h, m)
+            } else {
+                crate::selection::lasso(w, h, m)
+            };
+            crate::selection::soften(w, h, &mut a, m);
+            a
+        }
+        "wand" => crate::selection::wand(img, m)?,
+        "quick" => crate::selection::quick(img, m)?,
+        "object" => crate::selection::object(img, m, |part| ai(part, "subject"))?,
         _ => bail!("未対応のマスクです。"),
     };
+    crate::selection::refine(img, &mut alpha, m);
     if flag(m, "invert") != (kind == "background") {
         alpha.par_iter_mut().for_each(|a| *a = 1. - *a);
     }

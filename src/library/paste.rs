@@ -56,10 +56,20 @@ fn masks(v: &V) -> bool {
                         | "roads"
                         | "animals"
                         | "vehicles"
+                        | "rect"
+                        | "lasso"
+                        | "wand"
+                        | "quick"
+                        | "object"
                 ) && m.as_object().is_some_and(|fields| {
                     fields.iter().all(|(k, x)| match k.as_str() {
                         "kind" => true,
-                        "hidden" | "invert" => x.is_boolean(),
+                        "hidden" | "invert" | "contiguous" => x.is_boolean(),
+                        "points" => valid_points(x),
+                        "box" | "seed" => x.as_array().is_some_and(|a| {
+                            a.len() == if k == "box" { 4 } else { 2 } && a.iter().all(V::is_number)
+                        }),
+                        "tolerance" | "refine" => x.is_number(),
                         "strokes" => strokes(x),
                         "x" | "y" | "r" | "feather" | "amount" | "center" | "angle"
                         | "exposure" | "temp" | "contrast" | "saturation" | "glow" => x.is_number(),

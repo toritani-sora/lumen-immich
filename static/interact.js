@@ -27,7 +27,8 @@ editor.addEventListener('change',e=>{
   const c=controls[key];if(c.parent===S)return;
   setControl(c,Number(el.value)||0,true);commit(c.name,null,key==='ai');
   if(key==='ai'&&!S.server.ai.available)toast(S.server.ai.error);
- }else if(el.dataset.check)patch({[el.dataset.check]:el.checked},el.parentElement.textContent);
+ }else if(el.dataset.maskCheck){const prev=copy(S.s),m=S.s.masks?.[S.mask];if(m){m[el.dataset.maskCheck]=el.checked;commit('自動選択',prev,true)}}
+ else if(el.dataset.check)patch({[el.dataset.check]:el.checked},el.parentElement.textContent);
  else if(el.dataset.meta)mark(el.dataset.meta,el.value).catch(failed);
  else if(el.id==='profile')patch({profile:el.value,bw:false},'プロファイル');
  else if(el.id==='glowStyle'||el.id==='focusShape')patch({[el.id]:el.value},'スタイル');
@@ -179,13 +180,14 @@ box.onpointerdown=e=>{
   });return
  }
  const mask=S.s.masks?.[S.mask];
- if(e.button===0&&(S.tool==='heal'||S.tool==='mask'&&mask?.kind==='brush')){
+ if(e.button===0&&S.tool==='mask'&&mask&&['rect','object','lasso','wand'].includes(mask.kind)){selectDown(e,mask,x,y);return}
+ if(e.button===0&&(S.tool==='heal'||S.tool==='mask'&&(mask?.kind==='brush'||mask?.kind==='quick'))){
   const prev=copy(S.s);
   S.stroke={size:S.brush,erase:!!S.brushEraser,p:[[x,y]]};drawOverlay();
   drag(box,e,ev=>{if(S.stroke&&S.stroke.p.length<3000)S.stroke.p.push(localPoint(ev));drawOverlay()},()=>{
    if(!S.stroke)return;
    const array=S.tool==='heal'?(S.s.heal??=[]):(mask.strokes??=[]);
-   array.push(S.stroke);S.stroke=null;drawOverlay();commit(S.tool==='heal'?'削除':'ブラシ',prev)
+   array.push(S.stroke);S.stroke=null;drawOverlay();commit(S.tool==='heal'?'削除':mask.kind==='quick'?'クイック選択':'ブラシ',prev)
   });return
  }
  if(e.button===0&&S.tool==='mask'&&mask&&['linear','radial'].includes(mask.kind)){
@@ -208,6 +210,23 @@ box.onpointerdown=e=>{
    if(!moved){const value=S.zoom?0:1;zoom(value);if(value){S.x=(.5-x)*(S.cull?preview.naturalWidth:S.photo.width||preview.naturalWidth);S.y=(.5-y)*(S.cull?preview.naturalHeight:S.photo.height||preview.naturalHeight);fit()}}
  })
 };
+// Selection tools: a box, a freehand outline, or a clicked colour.
+function selectDown(e,mask,x,y){
+ const prev=copy(S.s);
+ if(mask.kind==='wand'){mask.seed=[+x.toFixed(4),+y.toFixed(4)];commit('自動選択',prev,true);return}
+ if(mask.kind==='lasso'){
+  S.lasso=[[x,y]];drawOverlay();
+  drag(box,e,ev=>{const p=localPoint(ev),q=S.lasso.at(-1);if(S.lasso.length<2000&&Math.hypot(p[0]-q[0],p[1]-q[1])>.003)S.lasso.push(p);drawOverlay()},()=>{
+   const pts=S.lasso;S.lasso=null;
+   if(pts.length>2){mask.points=pts.map(p=>p.map(v=>+v.toFixed(4)));commit('なげなわ',prev,true)}else drawOverlay()
+  });return
+ }
+ S.selBox=[x,y,x,y];drawOverlay();
+ drag(box,e,ev=>{const [a,b]=localPoint(ev);S.selBox=[x,y,a,b];drawOverlay()},()=>{
+  const [a,b,c,d]=S.selBox;S.selBox=null;
+  if(Math.abs(c-a)>.01&&Math.abs(d-b)>.01){mask.box=[a,b,c,d].map(v=>+v.toFixed(4));commit(mask.kind==='object'?'オブジェクト選択':'長方形選択',prev,true)}else drawOverlay()
+ })
+}
 stage.addEventListener('wheel',e=>{
  if(S.grid||pocket)return;
  e.preventDefault();

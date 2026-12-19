@@ -10,7 +10,8 @@ const profileNames=[
 ];
 const maskTypes=[['subject','scan-face','被写体'],['background','image','背景'],['brush','brush','ブラシ'],['linear','venetian-mask','線形グラデーション'],['radial','circle-dashed','円形グラデーション'],['depth','layers','深度範囲'],['luma','sun-medium','輝度範囲']];
 const sceneKinds=[['sky','cloud','空'],['people','user-round','人物'],['vegetation','image','植物'],['water','droplet','水面'],['mountains','mountain','山'],['buildings','library','建物'],['roads','split-square-horizontal','道路'],['ground','layers','地面'],['animals','scan-eye','動物'],['vehicles','scan','乗り物']];
-maskTypes.push(...sceneKinds);
+const selectKinds=[['rect','square-dashed','長方形選択'],['lasso','pen-tool','なげなわ'],['wand','wand-2','自動選択'],['quick','paintbrush','クイック選択'],['object','square-dashed-mouse-pointer','オブジェクト選択']];
+maskTypes.push(...sceneKinds,...selectKinds);
 const titles={edit:'編集',mask:'マスク',heal:'削除',crop:'切り抜きと回転',info:'情報',presets:'プリセット',history:'バージョン',favoriteTools:'お気に入り'};
 let controls={},defaultCurve=[[0,0],[1,1]],dragRange=false;
 function drawRail(){
@@ -146,19 +147,27 @@ function maskPanel(){
  const masks=S.s.masks||[],m=masks[S.mask];
  const list=masks.map((v,i)=>`<div class="row">${btn('maskSelect',v.hidden?'eye-off':'circle-dashed','マスク '+(i+1),i===S.mask,(i+1)+'　'+maskTypes.find(a=>a[0]===v.kind)?.[2],i,'item flex')}${btn('maskToggle',v.hidden?'eye-off':'eye','表示切り替え',false,'',i)}${btn('maskRemove','trash-2','削除',false,'',i)}</div>`).join('');
  const tiles=items=>`<div class="maskgrid">${items.map(([k,i,n])=>btn('maskAdd',i,n,false,n,k)).join('')}</div>`;
- const types=tiles(maskTypes.slice(0,7))+'<hr><h3>AI 自動選択</h3>'+tiles(sceneKinds);
+ const types=tiles(maskTypes.slice(0,7))+'<hr><h3>選択ツール</h3>'+tiles(selectKinds)+'<hr><h3>AI 自動選択</h3>'+tiles(sceneKinds);
  if(!m||S.addMask)return title('新規マスク',m?btn('maskClose','x','戻る'):'')+`<div class="space">${list}${types}</div>`;
  const range=['depth','luma'].includes(m.kind);
  const slide=(key,n,min=-100,max=100,step=1,def=0)=>slider(key,n,min,max,step,def,'',m);
  return title('マスク',btn('maskNew','plus','新規マスク',false,'新規'))+
  `<div class="body">${list}<hr><div class="between">${btn('inspect','eye','マスク範囲を表示',S.inspect,'オーバーレイ')}${btn('maskInvert','contrast','反転',m.invert,'反転')}</div>
- ${m.kind==='brush'?brushControls():''}
+ ${m.kind==='brush'||m.kind==='quick'?brushControls():''}
+ ${selectNote(m)}
+ ${['wand','quick'].includes(m.kind)?slide('tolerance','許容値',0,100,1,25):''}
+ ${m.kind==='wand'?`<label class="check"><input type="checkbox" data-mask-check="contiguous" ${m.contiguous===false?'':'checked'}>隣接する範囲のみ</label>`:''}
  ${range?slide('center',m.kind==='depth'?'距離（遠 → 近）':'輝度',0,100,1,55):''}
  ${m.kind==='linear'?slide('angle','角度',-180,180):''}
  ${['radial','linear'].includes(m.kind)?'<p class="note">写真上でドラッグして位置と大きさを指定します。</p>':''}
  ${['radial','linear','depth','luma'].includes(m.kind)?slide('r',range?'範囲':'サイズ',.01,1,.01,.28):''}
- ${!['subject','background','linear'].includes(m.kind)?slide('feather','ぼかし',1,100,1,50):''}
+ ${!['subject','background','linear','wand','quick','object'].includes(m.kind)?slide('feather','ぼかし',['rect','lasso'].includes(m.kind)?0:1,100,1,['rect','lasso'].includes(m.kind)?10:50):''}
+ ${slide('refine','境界を調整',0,100,1,0)}
  <hr>${slide('amount','適用量',0,100,1,100)}${slide('exposure','露光量',-5,5,.01)}${slide('contrast','コントラスト')}${slide('temp','色温度')}${slide('saturation','彩度')}${slide('glow','光彩',0)}<p class="note">オーバーレイをオフにすると調整結果を確認できます。</p></div>`
+}
+function selectNote(m){
+ const notes={rect:'写真上でドラッグして範囲を囲みます。',lasso:'写真上でドラッグして範囲をなぞります。',wand:'選びたい色をクリックします。',quick:'選びたい部分をなぞると、似た色の範囲に広がります。',object:'選びたい物をドラッグで囲むと、AI がその中の物を選びます。'};
+ return notes[m.kind]?`<p class="note">${notes[m.kind]}</p>`:''
 }
 function photoLine(){
  const e=S.photo?.exif||{};
