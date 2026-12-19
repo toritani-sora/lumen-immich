@@ -64,7 +64,24 @@ impl Lumen {
         if fw == 0 || fh == 0 {
             return b;
         }
-        let scale = (f32::from(w) / fw as f32).min(f32::from(h) / fh as f32);
+        let mut scale = (f32::from(w) / fw as f32).min(f32::from(h) / fh as f32);
+        if self.zoom {
+            // 100%: one pixel of the developed original per device pixel.
+            let p = self.photo.as_ref();
+            let ow = p.and_then(|p| p.v["width"].as_f64()).unwrap_or(0.) as f32;
+            let oh = p.and_then(|p| p.v["height"].as_f64()).unwrap_or(0.) as f32;
+            let long = fw.max(fh) as f32;
+            let full = ow.max(oh).max(long) / long / self.scale_factor.max(0.5);
+            scale = full.max(scale);
+            let (iw, ih) = (px(fw as f32 * scale), px(fh as f32 * scale));
+            return Bounds::new(
+                point(
+                    b.origin.x + b.size.width / 2. + px(self.pan[0]) - iw / 2.,
+                    b.origin.y + b.size.height / 2. + px(self.pan[1]) - ih / 2.,
+                ),
+                size(iw, ih),
+            );
+        }
         let (iw, ih) = (px(fw as f32 * scale), px(fh as f32 * scale));
         Bounds::new(
             point(

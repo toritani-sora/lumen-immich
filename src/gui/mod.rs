@@ -164,6 +164,10 @@ pub(crate) struct Lumen {
     curve_bounds: Rc<std::cell::Cell<Bounds<gpui::Pixels>>>,
     curve_drag: Option<usize>,
     grade_range: usize,
+    zoom: bool,
+    pan: [f32; 2],
+    pan_drag: Option<(gpui::Point<gpui::Pixels>, [f32; 2])>,
+    scale_factor: f32,
     prefs: prefs::Prefs,
     show_library: bool,
     clipboard: Option<V>,
@@ -439,6 +443,10 @@ impl Lumen {
             curve_bounds: Rc::default(),
             curve_drag: None,
             grade_range: 0,
+            zoom: false,
+            pan: [0., 0.],
+            pan_drag: None,
+            scale_factor: 1.,
             prefs,
             show_library: true,
             clipboard: None,
@@ -617,6 +625,9 @@ impl Lumen {
     // ----- rendering -----------------------------------------------------
 
     fn full_edge(&self) -> u32 {
+        if self.zoom {
+            return 0;
+        }
         (self.stage_px * 1.15).clamp(1200., 3600.) as u32
     }
 
@@ -861,6 +872,8 @@ impl Lumen {
                         if !same {
                             self.show_before = false;
                             self.grade_node = 0;
+                            self.zoom = false;
+                            self.pan = [0., 0.];
                             self.curve_drag = None;
                             self.crop_draft = None;
                             self.crop_drag = None;
@@ -1063,7 +1076,20 @@ impl Lumen {
                 .scroll_to_item(pos, ScrollStrategy::Center);
             self.follow = false;
         }
+        let zoomed = self.zoom && self.frame.is_some();
         let picture: AnyElement = match &self.frame {
+            Some(f) if zoomed => {
+                let r = self.picture_rect();
+                let o = self.stage_bounds.get().origin;
+                div()
+                    .absolute()
+                    .left(r.origin.x - o.x)
+                    .top(r.origin.y - o.y)
+                    .w(r.size.width)
+                    .h(r.size.height)
+                    .child(img(f.clone()).size_full())
+                    .into_any_element()
+            }
             Some(f) => img(f.clone())
                 .size_full()
                 .object_fit(ObjectFit::Contain)
@@ -1112,6 +1138,7 @@ impl Lumen {
                         cx.listener(|v, ev, _, cx| {
                             v.crop_down(ev, cx);
                             v.mask_down(ev, cx);
+                            v.zoom_down(ev, cx);
                         }),
                     )
                     .child({
@@ -1120,7 +1147,9 @@ impl Lumen {
                             .absolute()
                             .inset_0()
                     })
-                    .child(
+                    .child(if zoomed {
+                        picture
+                    } else {
                         div()
                             .absolute()
                             .inset_0()
@@ -1128,8 +1157,9 @@ impl Lumen {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .child(picture),
-                    )
+                            .child(picture)
+                            .into_any_element()
+                    })
                     .when(self.tool == Tool::Crop && self.frame.is_some(), |d| {
                         d.child(self.crop_overlay())
                     })
@@ -1155,6 +1185,7 @@ impl Lumen {
 impl Render for Lumen {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let viewport = window.viewport_size();
+        self.scale_factor = window.scale_factor();
         let center = f32::from(viewport.width)
             - if self.show_library { LIBRARY_W } else { 0. }
             - if self.grid { 0. } else { EDITOR_W + 44. };
@@ -1203,6 +1234,13 @@ impl Render for Lumen {
                 "Lumen"
             })
             .on_mouse_move(cx.listener(|v, ev: &gpui::MouseMoveEvent, _, cx| {
+                if let Some((from, pan)) = v.pan_drag {
+                    v.pan = [
+                        pan[0] + f32::from(ev.position.x - from.x),
+                        pan[1] + f32::from(ev.position.y - from.y),
+                    ];
+                    cx.notify();
+                }
                 if v.curve_drag.is_some() {
                     v.curve_move(ev.position, cx)
                 }
@@ -1220,6 +1258,7 @@ impl Render for Lumen {
             .on_mouse_up(
                 gpui::MouseButton::Left,
                 cx.listener(|v, _, window, cx| {
+                    v.pan_drag = None;
                     v.curve_up(cx);
                     v.crop_up(cx);
                     v.mask_up(window, cx);

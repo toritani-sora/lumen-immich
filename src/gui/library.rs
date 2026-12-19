@@ -113,6 +113,44 @@ impl Lumen {
         self.shown = v;
     }
 
+    /// Fit or 100%, around a point of the stage (its centre when None).
+    pub(super) fn toggle_zoom(&mut self, at: Option<gpui::Point<gpui::Pixels>>) {
+        if self.photo.is_none() || self.grid {
+            return;
+        }
+        let before = self.picture_rect();
+        self.zoom = !self.zoom;
+        self.pan = [0., 0.];
+        if self.zoom
+            && let Some(pos) = at
+        {
+            // Keep the clicked point under the pointer.
+            let after = self.picture_rect();
+            let rx = f32::from(pos.x - before.origin.x) / f32::from(before.size.width).max(1.);
+            let ry = f32::from(pos.y - before.origin.y) / f32::from(before.size.height).max(1.);
+            let tx = f32::from(after.origin.x) + rx * f32::from(after.size.width);
+            let ty = f32::from(after.origin.y) + ry * f32::from(after.size.height);
+            self.pan = [f32::from(pos.x) - tx, f32::from(pos.y) - ty];
+        }
+        self.send_render(Want::Exact);
+    }
+
+    pub(super) fn zoom_down(&mut self, ev: &gpui::MouseDownEvent, cx: &mut Context<Self>) {
+        if matches!(
+            self.tool,
+            super::tools::Tool::Crop | super::tools::Tool::Mask | super::tools::Tool::Heal
+        ) {
+            return;
+        }
+        if ev.click_count >= 2 {
+            self.pan_drag = None;
+            self.toggle_zoom(Some(ev.position));
+        } else if self.zoom {
+            self.pan_drag = Some((ev.position, self.pan));
+        }
+        cx.notify();
+    }
+
     pub(super) fn toggle_before(&mut self) {
         if self.grid || self.photo.is_none() {
             return;
@@ -662,6 +700,12 @@ impl Lumen {
                 );
         } else {
             bar = bar
+                .child(button("bar-zoom", "100%", self.zoom).on_click(cx.listener(
+                    |v, _, _, cx| {
+                        v.toggle_zoom(None);
+                        cx.notify();
+                    },
+                )))
                 .child(
                     button("bar-before", "編集前", self.show_before).on_click(cx.listener(
                         |v, _, _, cx| {

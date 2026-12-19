@@ -14,12 +14,13 @@ pub(super) const BACKGROUNDS: [(&str, u32); 4] = [
 ];
 const FILMS: [(f32, &str); 4] = [(0., "自動"), (56., "小"), (80., "中"), (105., "大")];
 
-const KEYS: [(&str, &str); 19] = [
+const KEYS: [(&str, &str); 20] = [
     ("グリッド / 詳細", "G / D"),
     ("編集 / 切り抜き", "E / C"),
     ("削除 / マスク", "H / M"),
     ("前後の写真へ", "← / →"),
     ("編集前を表示", "\\ / Y"),
+    ("全体表示と 100%", "Space / ダブルクリック"),
     ("評価", "0 – 5"),
     ("採用 / 除外 / 解除", "Z / X / U"),
     ("ラベル（赤・黄・緑・青・紫）", "6 – 9 / 0 は評価"),
@@ -285,6 +286,7 @@ impl Lumen {
             "b" => self.show_tool(Tool::History),
             "p" => self.show_library = !self.show_library,
             "\\" | "y" => self.toggle_before(),
+            "space" => self.toggle_zoom(None),
             "z" | "x" | "u" if has => {
                 let flag = match key {
                     "z" => Some(json!(1)),
