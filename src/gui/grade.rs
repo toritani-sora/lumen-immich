@@ -11,14 +11,41 @@ use super::{ACCENT, DIM, Lumen, TEXT, button};
 use gpui::{AnyElement, Context, SharedString, Window, div, prelude::*, px, rgb};
 use serde_json::{Value as V, json};
 
-const TABS: [&str; 6] = [
+const TABS: [&str; 7] = [
     "プライマリー",
     "カーブ",
     "色相カーブ",
     "RGB ミキサー",
     "クオリファイアー",
     "ウィンドウ",
+    "ワーパー",
 ];
+/// The colour warper's twelve points: six hues at 50% and 100% saturation.
+const WARP_HUES: [&str; 6] = [
+    "レッド",
+    "イエロー",
+    "グリーン",
+    "シアン",
+    "ブルー",
+    "マゼンタ",
+];
+
+/// `grade.warp.<i>.<axis>` → (point, axis).
+fn warp_sub(sub: Option<&str>) -> (usize, usize) {
+    let (i, a) = sub.and_then(|s| s.split_once('.')).unwrap_or(("0", "0"));
+    (
+        i.parse::<usize>().unwrap_or(0).min(11),
+        a.parse::<usize>().unwrap_or(0).min(1),
+    )
+}
+
+/// One warper point as (hue shift in degrees, saturation shift -1..1).
+fn warp_pair(p: &V, i: usize) -> [f64; 2] {
+    [
+        p[i][0].as_f64().unwrap_or(0.).clamp(-60., 60.),
+        p[i][1].as_f64().unwrap_or(0.).clamp(-1., 1.),
+    ]
+}
 const WHEELS: [(&str, &str); 4] = [
     ("lift", "リフト"),
     ("gamma", "ガンマ"),
@@ -158,6 +185,11 @@ impl Lumen {
         if param == "@mix" {
             return self.node_mix();
         }
+        if param == "warp" {
+            let (i, axis) = warp_sub(sub);
+            let v = warp_pair(&self.grade_param("warp"), i)[axis];
+            return (if axis == 1 { v * 100. } else { v }) as f32;
+        }
         let p = self.grade_param(param);
         let stored = if let Some(base) = array_base(param) {
             let i: usize = sub.and_then(|s| s.parse().ok()).unwrap_or(0);
@@ -180,6 +212,19 @@ impl Lumen {
         };
         if param == "@mix" {
             self.set_node_mix(shown);
+            return;
+        }
+        if param == "warp" {
+            let (i, axis) = warp_sub(sub);
+            let p = self.grade_param("warp");
+            let mut pairs: Vec<[f64; 2]> = (0..12).map(|k| warp_pair(&p, k)).collect();
+            pairs[i][axis] = if axis == 1 {
+                ((shown / 100.).clamp(-1., 1.) * 1e5).round() / 1e5
+            } else {
+                (shown.clamp(-60., 60.) * 1e3).round() / 1e3
+            };
+            let blank = pairs.iter().all(|q| *q == [0., 0.]);
+            self.grade_param_set("warp", (!blank).then(|| json!(pairs)));
             return;
         }
         let (mul, offset) = scale(param, sub);
@@ -414,7 +459,8 @@ impl Lumen {
             2 => self.hue_curves(&mut rows, cx),
             3 => self.rgb_mixer(&mut rows, cx),
             4 => self.qualifier(&mut rows, cx),
-            _ => self.window_tab(&mut rows, cx),
+            5 => self.window_tab(&mut rows, cx),
+            _ => self.warper(&mut rows, cx),
         }
         rows.extend(self.grade_library_rows(cx));
         rows
@@ -497,6 +543,52 @@ impl Lumen {
         }
         const KEYS: [&[&str]; 3] = [&["hueHue"], &["hueSat"], &["hueLum"]];
         rows.push(self.reset_keys(KEYS[self.grade_hue.min(2)], "色相カーブ", "hue", cx));
+    }
+
+    /// Hue and saturation shifts at twelve points of the colour wheel, as the
+    /// browser's warper sets them with its number fields.
+    fn warper(&mut self, rows: &mut Vec<AnyElement>, cx: &mut Context<Self>) {
+        let p = self.grade_param("warp");
+        let mut points = div().flex().flex_row().flex_wrap().gap_1();
+        for i in 0..12 {
+            let moved = warp_pair(&p, i) != [0., 0.];
+            let name = format!(
+                "{} {}%{}",
+                WARP_HUES[i % 6],
+                if i < 6 { 50 } else { 100 },
+                if moved { " ●" } else { "" }
+            );
+            points = points.child(
+                button(format!("warp-{i}"), name, self.warp_point == i)
+                    .text_xs()
+                    .py(px(2.))
+                    .px_2()
+                    .on_click(cx.listener(move |v, _, window, cx| {
+                        v.warp_point = i;
+                        v.sync_sliders(window, cx);
+                        cx.notify();
+                    })),
+            );
+        }
+        rows.push(self.heading("調整する色と彩度"));
+        rows.push(points.into_any_element());
+        let i = self.warp_point;
+        rows.push(self.slider(
+            spec(format!("grade.warp.{i}.0"), "色相差 °", -60., 60., 0.1, 0.),
+            cx,
+        ));
+        rows.push(self.slider(
+            spec(
+                format!("grade.warp.{i}.1"),
+                "彩度差 %",
+                -100.,
+                100.,
+                0.1,
+                0.,
+            ),
+            cx,
+        ));
+        rows.push(self.reset_keys(&["warp"], "カラーワーパー", "warp", cx));
     }
 
     fn rgb_mixer(&mut self, rows: &mut Vec<AnyElement>, cx: &mut Context<Self>) {

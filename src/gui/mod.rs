@@ -205,6 +205,8 @@ pub(crate) struct Lumen {
     /// Colour page preview: all nodes off, or the selected node's key.
     grade_bypass: bool,
     grade_matte: bool,
+    /// The warper point being adjusted.
+    warp_point: usize,
     stills: Vec<grade_extra::Still>,
     picker: bool,
     zoom: bool,
@@ -535,6 +537,7 @@ impl Lumen {
             scope_mode: 0,
             grade_bypass: false,
             grade_matte: false,
+            warp_point: 0,
             stills: Vec::new(),
             picker: false,
             zoom: false,
