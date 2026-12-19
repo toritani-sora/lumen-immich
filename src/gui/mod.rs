@@ -12,6 +12,7 @@ mod dialogs;
 mod grade;
 mod library;
 mod masks;
+mod prefs;
 mod render;
 mod tools;
 
@@ -56,7 +57,6 @@ const LIVE_STEPS: [f32; 9] = [400., 560., 720., 960., 1280., 1600., 2048., 2560.
 const MAC: bool = cfg!(target_os = "macos");
 const THUMB_RETRY: Duration = Duration::from_secs(15);
 const CELL: f32 = 168.;
-const STRIP: f32 = 92.;
 const LIBRARY_W: f32 = 200.;
 const EDITOR_W: f32 = 320.;
 
@@ -164,6 +164,8 @@ pub(crate) struct Lumen {
     curve_bounds: Rc<std::cell::Cell<Bounds<gpui::Pixels>>>,
     curve_drag: Option<usize>,
     grade_range: usize,
+    prefs: prefs::Prefs,
+    show_library: bool,
     clipboard: Option<V>,
     batch_undo: Option<(String, usize)>,
     menu_open: bool,
@@ -361,6 +363,7 @@ impl Lumen {
         if source.is_empty() {
             source = "sample".into();
         }
+        let prefs = prefs::Prefs::load(&s.home);
         let album = last.as_ref().map(|l| text(l, "album")).unwrap_or_default();
         let query_input = cx.new(|cx| {
             gpui_component::input::InputState::new(window, cx).placeholder("検索（Enter）")
@@ -436,6 +439,8 @@ impl Lumen {
             curve_bounds: Rc::default(),
             curve_drag: None,
             grade_range: 0,
+            prefs,
+            show_library: true,
             clipboard: None,
             batch_undo: None,
             menu_open: false,
@@ -1027,6 +1032,18 @@ impl Lumen {
             .on_click(cx.listener(|v, _, window, cx| v.open_connect(window, cx))),
         )
         .child(
+            button("prefs-open", "設定", false).on_click(cx.listener(|v, _, _, cx| {
+                v.open_prefs();
+                cx.notify();
+            })),
+        )
+        .child(
+            button("help-open", "?", false).on_click(cx.listener(|v, _, _, cx| {
+                v.dialog = Some(dialogs::Dialog::Help);
+                cx.notify();
+            })),
+        )
+        .child(
             button("ops-open", "その他 ▾", self.menu_open).on_click(cx.listener(|v, _, _, cx| {
                 v.menu_open = !v.menu_open;
                 cx.notify();
@@ -1060,14 +1077,18 @@ impl Lumen {
                 })
                 .into_any_element(),
         };
-        let sizes = Rc::new(vec![Size::new(px(STRIP), px(STRIP)); self.shown.len()]);
+        let strip_edge = self.prefs.film_size();
+        let sizes = Rc::new(vec![
+            Size::new(px(strip_edge), px(strip_edge));
+            self.shown.len()
+        ]);
         let strip = h_virtual_list(
             cx.entity(),
             "strip",
             sizes,
             move |view: &mut Lumen, range, _, cx| {
                 range
-                    .map(|ix| view.thumb_cell(ix, STRIP, cx))
+                    .map(|ix| view.thumb_cell(ix, strip_edge, cx))
                     .collect::<Vec<_>>()
             },
         )
@@ -1083,6 +1104,7 @@ impl Lumen {
                     .id("stage")
                     .flex_1()
                     .min_h_0()
+                    .bg(rgb(self.prefs.stage_color()))
                     .relative()
                     .overflow_hidden()
                     .on_mouse_down(
@@ -1119,7 +1141,7 @@ impl Lumen {
             .child(self.bottom_bar(cx))
             .child(
                 div()
-                    .h(px(STRIP + 8.))
+                    .h(px(strip_edge + 8.))
                     .w_full()
                     .bg(rgb(PANEL))
                     .border_t_1()
@@ -1133,8 +1155,9 @@ impl Lumen {
 impl Render for Lumen {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let viewport = window.viewport_size();
-        let center =
-            f32::from(viewport.width) - LIBRARY_W - if self.grid { 0. } else { EDITOR_W + 44. };
+        let center = f32::from(viewport.width)
+            - if self.show_library { LIBRARY_W } else { 0. }
+            - if self.grid { 0. } else { EDITOR_W + 44. };
         self.stage_px = center.max(f32::from(viewport.height) - 160.);
         let body: AnyElement = if self.grid {
             div()
@@ -1171,8 +1194,7 @@ impl Render for Lumen {
                 self.note = None;
             }
         }
-        let typing = self.dialog.is_some()
-            || gpui::Focusable::focus_handle(self.query_input.read(cx), cx).is_focused(window);
+        let typing = self.typing(window, cx);
         div()
             // While a name is typed, letters and Enter go to the field.
             .key_context(if self.naming.is_some() || typing {
@@ -1224,6 +1246,9 @@ impl Render for Lumen {
                 v.follow = true;
                 cx.notify();
             }))
+            .on_key_down(
+                cx.listener(|v, ev: &gpui::KeyDownEvent, window, cx| v.on_key(ev, window, cx)),
+            )
             .on_action(cx.listener(|v, _: &CopySettings, _, cx| {
                 v.copy_settings();
                 cx.notify();
@@ -1254,7 +1279,7 @@ impl Render for Lumen {
                     .flex()
                     .flex_row()
                     .overflow_hidden()
-                    .child(self.library(cx))
+                    .when(self.show_library, |d| d.child(self.library(cx)))
                     .child(body),
             )
             .children(self.ops_menu(cx))

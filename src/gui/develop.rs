@@ -617,6 +617,10 @@ impl Lumen {
                     .child(format!("{}  {title}", if open { "▾" } else { "▸" }))
                     .on_click(cx.listener(move |v, _, _, cx| {
                         if !v.sections.remove(id) {
+                            // One panel at a time, when the preference asks for it.
+                            if v.prefs.solo {
+                                v.sections.clear();
+                            }
                             v.sections.insert(id);
                         }
                         cx.notify();
@@ -706,7 +710,7 @@ impl Lumen {
             .border_l_1()
             .border_color(rgb(LINE))
             .overflow_y_scroll()
-            .child(self.histogram_view());
+            .when(self.prefs.hist, |d| d.child(self.histogram_view()));
         let Some(p) = &self.photo else {
             return col;
         };

@@ -81,6 +81,10 @@ pub(super) enum Dialog {
         deghost: usize,
         projection: usize,
     },
+    Prefs {
+        cache: String,
+    },
+    Help,
 }
 
 fn option_row(
@@ -662,6 +666,8 @@ impl Lumen {
             Dialog::Offset => ("露光量をまとめて加減", self.offset_body(cx)),
             Dialog::UndoBatch => ("一括編集を取り消す", self.undo_batch_body(cx)),
             Dialog::Merge { .. } => ("写真を結合", self.merge_body(cx)),
+            Dialog::Prefs { .. } => ("環境設定", self.prefs_body(cx)),
+            Dialog::Help => ("Lumen の使い方", self.help_body(cx)),
         };
         Some(
             div()

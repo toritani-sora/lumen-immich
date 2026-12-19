@@ -1,0 +1,339 @@
+//! Preferences, the usage dialog and single-key shortcuts of the GPUI
+//! editor. Preferences use the same file as the egui editor.
+use super::dialogs::Dialog;
+use super::tools::Tool;
+use super::{DIM, Lumen, TEXT, button};
+use gpui::{AnyElement, Context, KeyDownEvent, SharedString, Window, div, prelude::*, px, rgb};
+use serde_json::json;
+
+pub(super) const BACKGROUNDS: [(&str, u32); 4] = [
+    ("ダークグレー", 0x181818),
+    ("ブラック", 0x101010),
+    ("チャコール", 0x303030),
+    ("グレー", 0x555555),
+];
+const FILMS: [(f32, &str); 4] = [(0., "自動"), (56., "小"), (80., "中"), (105., "大")];
+
+const KEYS: [(&str, &str); 19] = [
+    ("グリッド / 詳細", "G / D"),
+    ("編集 / 切り抜き", "E / C"),
+    ("削除 / マスク", "H / M"),
+    ("前後の写真へ", "← / →"),
+    ("編集前を表示", "\\ / Y"),
+    ("評価", "0 – 5"),
+    ("採用 / 除外 / 解除", "Z / X / U"),
+    ("ラベル（赤・黄・緑・青・紫）", "6 – 9 / 0 は評価"),
+    ("設定をコピー / 貼り付け", "⌘ / Ctrl + Shift + C / V"),
+    ("元に戻す / やり直す", "⌘ / Ctrl + Z / Shift + Z"),
+    ("複数選択", "⌘ / Ctrl / Shift + クリック"),
+    ("書き出し", "⌘ / Ctrl + Shift + E"),
+    ("ライブラリの表示", "P"),
+    ("白黒", "V"),
+    ("情報", "I"),
+    ("プリセット", "R"),
+    ("バージョンと履歴", "B"),
+    ("切り抜きの確定", "Enter"),
+    ("ダイアログを閉じる", "Esc"),
+];
+
+#[derive(Clone, Copy, PartialEq)]
+pub(super) struct Prefs {
+    pub background: usize,
+    /// Filmstrip thumbnail edge; 0 is automatic.
+    pub film: f32,
+    pub hist: bool,
+    pub solo: bool,
+}
+
+impl Default for Prefs {
+    fn default() -> Self {
+        Self {
+            background: 0,
+            film: 0.,
+            hist: true,
+            solo: false,
+        }
+    }
+}
+
+impl Prefs {
+    pub fn load(home: &std::path::Path) -> Self {
+        let v: serde_json::Value = std::fs::read_to_string(home.join("native-prefs.json"))
+            .ok()
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .unwrap_or_default();
+        let d = Self::default();
+        Self {
+            background: (v["background"].as_u64().unwrap_or(0) as usize).min(BACKGROUNDS.len() - 1),
+            film: v["film"].as_f64().map(|f| f as f32).unwrap_or(d.film),
+            hist: v["hist"].as_bool().unwrap_or(d.hist),
+            solo: v["solo"].as_bool().unwrap_or(d.solo),
+        }
+    }
+
+    pub fn save(&self, home: &std::path::Path) {
+        let _ = std::fs::write(
+            home.join("native-prefs.json"),
+            json!({"background": self.background, "film": self.film,
+                "hist": self.hist, "solo": self.solo})
+            .to_string(),
+        );
+    }
+
+    pub fn stage_color(&self) -> u32 {
+        BACKGROUNDS[self.background].1
+    }
+
+    pub fn film_size(&self) -> f32 {
+        if self.film > 0. { self.film } else { 84. }
+    }
+}
+
+fn size_text(v: &serde_json::Value) -> String {
+    let bytes = v["size"].as_f64().or_else(|| v.as_f64()).unwrap_or(0.);
+    format!("{:.1} MB", bytes / 1_048_576.)
+}
+
+fn chip(id: impl Into<SharedString>, name: &'static str, on: bool) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id.into())
+        .px_2()
+        .py(px(3.))
+        .rounded_md()
+        .text_xs()
+        .cursor_pointer()
+        .bg(rgb(if on { super::ACCENT } else { 0x2a2a2e }))
+        .hover(|s| s.bg(rgb(if on { super::ACCENT } else { 0x36363b })))
+        .child(name)
+}
+
+impl Lumen {
+    pub(super) fn open_prefs(&mut self) {
+        let cache = self
+            .s
+            .cached_bytes(false)
+            .map(|v| size_text(&v))
+            .unwrap_or_default();
+        self.dialog = Some(Dialog::Prefs { cache });
+    }
+
+    fn set_prefs(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut Prefs)) {
+        let mut p = self.prefs;
+        f(&mut p);
+        if p.solo && !self.prefs.solo {
+            self.sections = ["light"].into_iter().collect();
+        }
+        self.prefs = p;
+        p.save(&self.s.home);
+        cx.notify();
+    }
+
+    pub(super) fn prefs_body(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let Some(Dialog::Prefs { cache }) = &self.dialog else {
+            return Vec::new();
+        };
+        let cache = cache.clone();
+        let p = self.prefs;
+        let label = |t: &'static str| div().text_xs().text_color(rgb(DIM)).mt_2().child(t);
+        let mut bg = div().flex().flex_row().flex_wrap().gap_1();
+        for (i, (name, _)) in BACKGROUNDS.iter().enumerate() {
+            bg =
+                bg.child(chip(format!("bg-{i}"), name, p.background == i).on_click(
+                    cx.listener(move |v, _, _, cx| v.set_prefs(cx, |p| p.background = i)),
+                ));
+        }
+        let mut film = div().flex().flex_row().flex_wrap().gap_1();
+        for (f, name) in FILMS {
+            film = film.child(
+                chip(format!("film-{name}"), name, p.film == f)
+                    .on_click(cx.listener(move |v, _, _, cx| v.set_prefs(cx, |p| p.film = f))),
+            );
+        }
+        vec![
+            label("背景色").into_any_element(),
+            bg.into_any_element(),
+            label("フィルムストリップの大きさ").into_any_element(),
+            film.into_any_element(),
+            label("編集パネル").into_any_element(),
+            div()
+                .flex()
+                .flex_row()
+                .gap_1()
+                .child(chip("pref-hist", "ヒストグラムを表示", p.hist).on_click(
+                    cx.listener(|v, _, _, cx| v.set_prefs(cx, |p| p.hist = !p.hist)),
+                ))
+                .child(
+                    chip("pref-solo", "一度に 1 つのパネルを開く", p.solo).on_click(
+                        cx.listener(|v, _, _, cx| v.set_prefs(cx, |p| p.solo = !p.solo)),
+                    ),
+                )
+                .into_any_element(),
+            label("キャッシュ").into_any_element(),
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .child(div().flex_1().text_sm().child(cache))
+                .child(button("cache-clear", "消去", false).on_click(cx.listener(
+                    |v, _, _, cx| {
+                        match v.s.cached_bytes(true) {
+                            Ok(r) => {
+                                if let Some(Dialog::Prefs { cache }) = &mut v.dialog {
+                                    *cache = size_text(&r);
+                                }
+                            }
+                            Err(e) => v.toast(e.to_string()),
+                        }
+                        cx.notify();
+                    },
+                )))
+                .into_any_element(),
+            div()
+                .text_xs()
+                .text_color(rgb(DIM))
+                .child("Immich から取得した原本と AI の結果を消去します。編集設定と追加した写真は残ります。")
+                .into_any_element(),
+            div()
+                .text_xs()
+                .text_color(rgb(DIM))
+                .mt_2()
+                .child(format!("Lumen {}", env!("CARGO_PKG_VERSION")))
+                .into_any_element(),
+            self.close_row(cx),
+        ]
+    }
+
+    fn close_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        div()
+            .flex()
+            .flex_row()
+            .mt_3()
+            .child(div().flex_1())
+            .child(
+                button("dialog-close", "閉じる", true).on_click(cx.listener(|v, _, _, cx| {
+                    v.dialog = None;
+                    cx.notify();
+                })),
+            )
+            .into_any_element()
+    }
+
+    pub(super) fn help_body(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let mut rows: Vec<AnyElement> = [
+            "上部の「Immich に接続」からサーバーに接続します。「写真を追加」またはドラッグ＆ドロップで、この PC の写真も編集できます。",
+            "スライダー名をダブルクリックすると、その項目だけが初期値に戻ります。",
+            "調整はこの PC に自動保存され、バージョンと履歴で Immich に設定を保存できます。編集後の写真は「書き出し」から別画像として保存します。",
+        ]
+        .into_iter()
+        .map(|t| div().text_sm().py_1().child(t).into_any_element())
+        .collect();
+        for (name, key) in KEYS {
+            rows.push(
+                div()
+                    .flex()
+                    .flex_row()
+                    .text_sm()
+                    .py(px(2.))
+                    .child(div().flex_1().child(name))
+                    .child(
+                        div()
+                            .text_color(rgb(TEXT))
+                            .font_family("monospace")
+                            .child(key),
+                    )
+                    .into_any_element(),
+            );
+        }
+        rows.push(self.close_row(cx));
+        rows
+    }
+
+    /// Single keys of the egui editor and the browser. Nothing fires while a
+    /// field has the keyboard or a dialog is open.
+    pub(super) fn on_key(
+        &mut self,
+        ev: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.typing(window, cx) {
+            return;
+        }
+        let k = &ev.keystroke;
+        let m = k.modifiers;
+        if m.secondary(cx) && m.shift && k.key == "e" {
+            self.open_export(cx);
+            return;
+        }
+        if m.control || m.platform || m.alt || m.function {
+            return;
+        }
+        let key = k.key.as_str();
+        let has = self.photo.is_some();
+        match key {
+            "d" if has => {
+                self.grid = false;
+                self.follow = true;
+            }
+            "e" => self.show_tool(Tool::Edit),
+            "c" => self.show_tool(Tool::Crop),
+            "h" => self.show_tool(Tool::Heal),
+            "m" => self.show_tool(Tool::Mask),
+            "i" => self.show_tool(Tool::Info),
+            "r" => self.show_tool(Tool::Presets),
+            "b" => self.show_tool(Tool::History),
+            "p" => self.show_library = !self.show_library,
+            "\\" | "y" => self.toggle_before(),
+            "z" | "x" | "u" if has => {
+                let flag = match key {
+                    "z" => Some(json!(1)),
+                    "x" => Some(json!(-1)),
+                    _ => None,
+                };
+                self.mark("flag", flag);
+                self.refresh_shown();
+            }
+            "0" | "1" | "2" | "3" | "4" | "5" if has => {
+                let n: i64 = key.parse().unwrap_or(0);
+                self.mark("rating", (n > 0).then(|| json!(n)));
+                self.refresh_shown();
+            }
+            "6" | "7" | "8" | "9" if has => {
+                let l: i64 = key.parse::<i64>().unwrap_or(6) - 6;
+                let same = self
+                    .photo
+                    .as_ref()
+                    .is_some_and(|p| p.v["marks"]["label"].as_i64() == Some(l));
+                self.mark("label", (!same).then(|| json!(l)));
+            }
+            "v" if has => {
+                let bw = self.photo.as_ref().is_some_and(|p| p.edits["bw"] == true);
+                self.patch("白黒", window, cx, |e| {
+                    if bw {
+                        e.remove("bw");
+                    } else {
+                        e.insert("bw".into(), json!(true));
+                    }
+                });
+            }
+            _ => return,
+        }
+        cx.notify();
+    }
+
+    fn show_tool(&mut self, tool: Tool) {
+        if self.photo.is_none() {
+            return;
+        }
+        self.grid = false;
+        self.set_tool(tool);
+    }
+
+    /// True while a text field or a dialog has the keyboard.
+    pub(super) fn typing(&self, window: &Window, cx: &Context<Self>) -> bool {
+        self.dialog.is_some()
+            || self.naming.is_some()
+            || gpui::Focusable::focus_handle(self.query_input.read(cx), cx).is_focused(window)
+    }
+}
