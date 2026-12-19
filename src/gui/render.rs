@@ -50,6 +50,8 @@ pub(crate) struct Renderer {
     pub exact: Mutex<Option<(Job, Instant)>>,
     pub exact_wake: Condvar,
     pub last_live: Mutex<Option<Instant>>,
+    /// Set when the control is let go, cleared by the next moving frame.
+    pub released: std::sync::atomic::AtomicBool,
 }
 
 pub(crate) type Deliver = Arc<dyn Fn(Rendered) + Send + Sync>;
@@ -82,8 +84,16 @@ pub(crate) fn start(s: &App, deliver: Deliver) -> Arc<Renderer> {
 
 impl Renderer {
     pub fn live(&self, job: Job) {
+        if job.data["sharp"] != true {
+            self.released.store(false, std::sync::atomic::Ordering::SeqCst);
+        }
         *self.live.lock().unwrap() = Some(job);
         self.live_wake.notify_one();
+    }
+    /// The control was let go: the exact render need not wait for quiet.
+    pub fn released(&self) {
+        self.released.store(true, std::sync::atomic::Ordering::SeqCst);
+        self.exact_wake.notify_one();
     }
     pub fn exact(&self, job: Job, delay: Duration) {
         *self.exact.lock().unwrap() = Some((job, Instant::now() + delay));
@@ -206,12 +216,13 @@ fn exact_loop(r: &Renderer, s: &App, deliver: &Deliver) {
         let now = Instant::now();
         // Wait while a control still moves: the exact render would take the
         // cores from the live frames and be out of date at once.
-        let moving = r
-            .last_live
-            .lock()
-            .unwrap()
-            .is_some_and(|t| t.elapsed() < Duration::from_millis(250))
-            || r.live.lock().unwrap().is_some();
+        let moving = !r.released.load(std::sync::atomic::Ordering::SeqCst)
+            && (r
+                .last_live
+                .lock()
+                .unwrap()
+                .is_some_and(|t| t.elapsed() < Duration::from_millis(250))
+                || r.live.lock().unwrap().is_some());
         if now < *at || moving {
             let wait = at
                 .saturating_duration_since(now)

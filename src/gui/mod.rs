@@ -908,7 +908,9 @@ impl Lumen {
             });
             // On release the exact render starts at once: the control has
             // stopped, so it no longer competes with live frames.
-            let _ = want;
+            if want == Want::Sharp {
+                self.renderer.released();
+            }
         }
         self.renderer.exact(job, delay);
     }
@@ -929,17 +931,18 @@ impl Lumen {
             );
         }
         if r.live && r.took > Duration::ZERO {
-            // As large as the machine allows at 12–20 ms a frame (develop and
-            // conversion), so each frame reaches the screen within one or two
-            // refreshes of the control moving.
-            let ms = r.took.as_millis();
+            // As large as the machine allows while a frame still reaches the
+            // screen within about one refresh of the control moving (8–14 ms
+            // from the change, hand-off to the UI thread included). The sharp
+            // full-size frame follows as soon as the control is let go.
+            let ms = r.sent.elapsed().as_millis();
             let i = LIVE_STEPS
                 .iter()
                 .position(|&v| v >= self.live_size)
                 .unwrap_or(LIVE_STEPS.len() - 1);
-            if ms > 20 {
+            if ms > 14 {
                 self.live_vote = self.live_vote.min(0) - 1;
-            } else if ms < 12 {
+            } else if ms < 8 {
                 self.live_vote = self.live_vote.max(0) + 1;
             } else {
                 self.live_vote = 0;
