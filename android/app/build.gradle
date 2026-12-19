@@ -8,7 +8,7 @@ def bundledUI = layout.buildDirectory.dir('lumen-assets')
 def syncUI = tasks.register('syncLumenAssets', Sync) {
     from(rootProject.file('../static')) {
         into 'static'
-        include '*.html', '*.js', '*.css', '*.svg', '*.wasm', '*.ttf', '*.txt'
+        include '*.html', '*.js', '*.css', '*.svg', '*.wasm', '*.ttf', '*.txt', '*.json'
     }
     from(rootProject.file('licenses')) { into 'licenses' }
     // The in-app engine: lens profiles and the notices of the bundled programs.

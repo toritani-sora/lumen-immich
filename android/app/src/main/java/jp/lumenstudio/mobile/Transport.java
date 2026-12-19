@@ -150,6 +150,7 @@ final class Transport extends WebViewClient {
             case "wasm": type="application/wasm";break;
             case "ttf": type="font/ttf";break;
             case "txt": type="text/plain";break;
+            case "json": type="application/json";break;
             default: throw new IOException();
         }
         return response(200,type,app.getAssets().open("static/"+name));
