@@ -1,6 +1,6 @@
 # macOS でのビルド
 
-macOS 13.4 以降向けです。Rust stable、Xcode Command Line Tools、macOS SDK をインストールします。専用ウィンドウは GPUI（Metal）で描画し、LightCraft は Metal で GPU 現像します。1.7 からは、この画面でもマスク、削除、カラーのノードなどブラウザ版の主な編集機能を使えます。
+macOS 13.4 以降向けです。Rust stable、Xcode Command Line Tools、macOS SDK をインストールします。専用ウィンドウは GPUI（Metal）で描画し、LightCraft は Metal で GPU 現像します。1.8 からは、ブラウザ版のすべての機能をこの画面でも使えます。
 
 ## 開発用に実行する
 
