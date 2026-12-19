@@ -1,10 +1,11 @@
-//! The desktop editor drawn with GPUI (started with `--gpui`).
+//! The desktop editor drawn with GPUI (the default; `--egui` opens the old one).
 //!
 //! It shares the studio, the renderer settings and the saved edits with the
 //! egui editor and the browser, so a photo edited in one shows the same in the
 //! others. Screens move here from `crate::ui` one by one; once all of them
 //! have, the egui editor goes away.
 mod actions;
+mod check;
 mod compare;
 mod crop;
 mod curve;
@@ -126,6 +127,10 @@ enum Want {
 pub(crate) struct Lumen {
     s: App,
     tx: mpsc::UnboundedSender<Msg>,
+    /// Saves go through one thread so they reach the library in order.
+    saver: std::sync::mpsc::Sender<(String, V)>,
+    /// Set by `--desktop-check`.
+    check: Option<check::Check>,
     renderer: Arc<Renderer>,
     thumb_queue: Arc<(Mutex<Vec<String>>, Condvar)>,
     focus: FocusHandle,
@@ -229,7 +234,7 @@ pub(crate) struct Lumen {
 }
 
 /// Opens the GPUI editor and runs until its window closes.
-pub fn run(s: App, web: &str) -> Result<()> {
+pub fn run(s: App, web: &str, check: bool) -> Result<()> {
     let web = web.to_owned();
     gpui::Application::with_platform(platform())
         .with_assets(Assets)
@@ -272,7 +277,13 @@ pub fn run(s: App, web: &str) -> Result<()> {
             let s = s.clone();
             let web = web.clone();
             cx.open_window(options, move |window, cx| {
-                let view = cx.new(|cx| Lumen::new(s, web, window, cx));
+                let view = cx.new(|cx| {
+                    let mut view = Lumen::new(s, web, window, cx);
+                    if check {
+                        view.start_check(window, cx);
+                    }
+                    view
+                });
                 let focus = view.read(cx).focus.clone();
                 window.focus(&focus, cx);
                 cx.new(|cx| Root::new(view, window, cx))
@@ -340,6 +351,15 @@ impl Lumen {
             })
         };
         let renderer = render::start(&s, deliver);
+        let (saver, saves) = std::sync::mpsc::channel::<(String, V)>();
+        {
+            let (s, tx) = (s.clone(), tx.clone());
+            std::thread::spawn(move || {
+                for (id, body) in saves {
+                    let _ = tx.unbounded_send(Msg::Saved(s.save(&id, &body)));
+                }
+            });
+        }
         let thumb_queue = Arc::new((Mutex::new(Vec::<String>::new()), Condvar::new()));
         for _ in 0..3 {
             let (q, s, tx) = (thumb_queue.clone(), s.clone(), tx.clone());
@@ -420,6 +440,8 @@ impl Lumen {
         let mut view = Self {
             s,
             tx,
+            saver,
+            check: None,
             renderer,
             thumb_queue,
             focus: cx.focus_handle(),
@@ -549,6 +571,11 @@ impl Lumen {
         });
     }
 
+    /// Store part of a photo's record, after any save sent before it.
+    fn save(&self, id: String, body: V) {
+        let _ = self.saver.send((id, body));
+    }
+
     fn toast(&mut self, text: impl Into<String>) {
         self.note = Some((text.into(), Instant::now()));
     }
@@ -633,11 +660,11 @@ impl Lumen {
             return;
         }
         p.saved = p.edits.clone();
-        let (s, id, edits) = (self.s.clone(), p.id.clone(), p.edits.clone());
+        let (id, edits) = (p.id.clone(), p.edits.clone());
         if let Some(item) = self.items.iter_mut().find(|v| v["id"] == json!(id)) {
             item["edited"] = json!(edits != json!({}));
         }
-        self.job(move || Msg::Saved(s.save(&id, &json!({ "edits": edits }))));
+        self.save(id, json!({ "edits": edits }));
     }
 
     fn undo(&mut self, redo: bool, window: &mut Window, cx: &mut Context<Self>) {

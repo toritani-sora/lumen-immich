@@ -45,7 +45,7 @@ windows-sys = {version="0.61",features=["Win32_UI_WindowsAndMessaging"]}
 eframe = {version="0.38",default-features=false,features=["glow","default_fonts"]}
 rfd = {version="0.18",default-features=false,features=["xdg-portal"]}
 
-# The GPUI editor, replacing the egui one screen by screen (run with --gpui).
+# The GPUI desktop editor (the default; the egui one stays behind --egui for now).
 # The platform crates are named directly: gpui_platform also pulls in its web
 # backend, whose pinned dependencies conflict with egui's during the move.
 gpui = "=0.3.0"

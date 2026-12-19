@@ -95,15 +95,7 @@ impl Lumen {
             Tool::Mask => self.mask_tool(cx),
             Tool::Heal => self.heal_tool(cx),
             Tool::Grade => self.grade_tool(cx),
-            _ => vec![
-                div()
-                    .text_sm()
-                    .text_color(rgb(DIM))
-                    .child(
-                        "この画面は移行中です。今は従来の画面（--gpui を付けずに起動）で使えます。",
-                    )
-                    .into_any_element(),
-            ],
+            Tool::Edit => Vec::new(),
         };
         div()
             .id("tool-panel")
@@ -254,8 +246,7 @@ impl Lumen {
                 item["rating"] = json!(0)
             }
         }
-        let s = self.s.clone();
-        self.job(move || Msg::Saved(s.save(&id, &json!({ "marks": marks }))));
+        self.save(id, json!({ "marks": marks }));
     }
 
     fn info_tool(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -491,8 +482,8 @@ impl Lumen {
         let mut list = p.v["versions"].as_array().cloned().unwrap_or_default();
         f(&mut list);
         p.v["versions"] = json!(list);
-        let (s, id) = (self.s.clone(), p.id.clone());
-        self.job(move || Msg::Saved(s.save(&id, &json!({ "versions": list }))));
+        let id = p.id.clone();
+        self.save(id, json!({ "versions": list }));
     }
 
     fn sync_cloud(&mut self, push: bool) {

@@ -1,11 +1,11 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
+#[cfg(not(target_os = "android"))]
+mod gui;
 mod library;
 mod mobile;
 mod photo;
 #[cfg(not(target_os = "android"))]
 mod ui;
-#[cfg(not(target_os = "android"))]
-mod gui;
 use crate::library::{App, QueryMap, Studio};
 use crate::photo::{Download, Export};
 use anyhow::{Context, Result, bail, ensure};
@@ -554,12 +554,14 @@ fn launch() -> Result<()> {
                 })
                 .await
         });
-        let gpui = env::args().any(|a| a == "--gpui")
-            || env::var("LUMEN_GPUI").is_ok_and(|v| v == "1");
-        let result = if gpui {
-            gui::run(studio, &url)
-        } else {
+        // The GPUI editor is the default; --egui opens the previous one
+        // while it is still shipped.
+        let egui =
+            env::args().any(|a| a == "--egui") || env::var("LUMEN_EGUI").is_ok_and(|v| v == "1");
+        let result = if egui {
             ui::run(studio, &url, smoke)
+        } else {
+            gui::run(studio, &url, smoke)
         };
         let _ = shutdown.send(());
         runtime
