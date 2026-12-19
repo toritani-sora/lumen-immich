@@ -331,7 +331,7 @@ impl Lumen {
             div()
                 .mt_2()
                 .text_sm()
-                .text_color(rgb(DIM))
+                .text_color(rgb(DIM()))
                 .child("縦横比")
                 .into_any_element(),
         );
@@ -364,7 +364,7 @@ impl Lumen {
         rows.push(
             div()
                 .text_xs()
-                .text_color(rgb(DIM))
+                .text_color(rgb(DIM()))
                 .child("写真をドラッグして範囲を指定します。範囲の内側をドラッグすると移動、角をドラッグすると大きさを変えます。")
                 .into_any_element(),
         );
@@ -404,7 +404,7 @@ impl Lumen {
                         .gap_1()
                         .items_center()
                         .child(icon("check", 14.).text_color(rgb(0xffffff)))
-                        .bg(rgb(ACCENT))
+                        .bg(rgb(ACCENT()))
                         .on_click(cx.listener(|v, _, window, cx| v.apply_crop(window, cx))),
                 )
                 .into_any_element(),

@@ -296,7 +296,7 @@ impl Lumen {
             .mt_2()
             .text_sm()
             .font_weight(gpui::FontWeight::SEMIBOLD)
-            .text_color(rgb(TEXT))
+            .text_color(rgb(TEXT()))
             .child(text)
             .into_any_element()
     }
@@ -319,9 +319,9 @@ impl Lumen {
                     .rounded_md()
                     .text_xs()
                     .cursor_pointer()
-                    .text_color(rgb(if i == current { TEXT } else { DIM }))
+                    .text_color(rgb(if i == current { TEXT() } else { DIM() }))
                     .when(i == current, |d| d.bg(rgb(0x34343a)))
-                    .hover(|s| s.text_color(rgb(TEXT)))
+                    .hover(|s| s.text_color(rgb(TEXT())))
                     .child(*n)
                     .on_click(cx.listener(move |v, _, window, cx| {
                         set(v, i);
@@ -355,8 +355,8 @@ impl Lumen {
                     .size(px(14.))
                     .rounded_sm()
                     .border_1()
-                    .border_color(rgb(if on { ACCENT } else { DIM }))
-                    .when(on, |d| d.bg(rgb(ACCENT)))
+                    .border_color(rgb(if on { ACCENT() } else { DIM() }))
+                    .when(on, |d| d.bg(rgb(ACCENT())))
                     .flex()
                     .items_center()
                     .justify_center()
@@ -420,7 +420,8 @@ impl Lumen {
                             .px_1()
                             .cursor_pointer()
                             .child(
-                                icon(if on { "eye" } else { "eye-off" }, 15.).text_color(rgb(DIM)),
+                                icon(if on { "eye" } else { "eye-off" }, 15.)
+                                    .text_color(rgb(DIM())),
                             )
                             .on_click(cx.listener(move |v, _, window, cx| {
                                 v.grade_change("ノードの有効化", window, cx, |v| {
@@ -437,14 +438,14 @@ impl Lumen {
             div()
                 .h(px(1.))
                 .my_2()
-                .bg(rgb(super::LINE))
+                .bg(rgb(super::LINE()))
                 .into_any_element(),
         );
         if nodes[sel]["type"] != "corrector" {
             rows.push(
                 div()
                     .text_sm()
-                    .text_color(rgb(DIM))
+                    .text_color(rgb(DIM()))
                     .child("ミキサーノードに補正はありません。")
                     .into_any_element(),
             );
@@ -495,8 +496,8 @@ impl Lumen {
                             .mt_2()
                             .px_1()
                             .cursor_pointer()
-                            .text_color(rgb(DIM))
-                            .hover(|s| s.text_color(rgb(TEXT)))
+                            .text_color(rgb(DIM()))
+                            .hover(|s| s.text_color(rgb(TEXT())))
                             .child("↺")
                             .on_click(cx.listener(move |v, _, window, cx| {
                                 v.grade_change(name, window, cx, |v| v.grade_param_set(k, None));

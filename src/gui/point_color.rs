@@ -188,7 +188,7 @@ impl Lumen {
                 pick.into_any_element(),
                 div()
                     .text_xs()
-                    .text_color(rgb(DIM))
+                    .text_color(rgb(DIM()))
                     .child("写真の中の色をクリックすると、その色だけの色相・彩度・輝度を調整できます。")
                     .into_any_element(),
             ];
@@ -231,8 +231,8 @@ impl Lumen {
                     .justify_center()
                     .rounded_md()
                     .cursor_pointer()
-                    .when(self.point_add, |d| d.bg(rgb(super::ACCENT)))
-                    .child(icon("plus", 14.).text_color(rgb(super::TEXT)))
+                    .when(self.point_add, |d| d.bg(rgb(super::ACCENT())))
+                    .child(icon("plus", 14.).text_color(rgb(super::TEXT())))
                     .on_click(cx.listener(|v, _, _, cx| {
                         v.point_add = !v.point_add;
                         v.point_pick = v.point_add;
@@ -261,8 +261,8 @@ impl Lumen {
                     .p_1()
                     .rounded_md()
                     .cursor_pointer()
-                    .hover(|s| s.bg(rgb(0x36363b)))
-                    .child(icon("trash-2", 14.).text_color(rgb(super::TEXT)))
+                    .hover(|s| s.bg(rgb(super::BTN_HOVER())))
+                    .child(icon("trash-2", 14.).text_color(rgb(super::TEXT())))
                     .on_click(cx.listener(move |v, _, window, cx| {
                         let mut list = v.point_list();
                         if n < list.len() {
@@ -292,7 +292,7 @@ impl Lumen {
         rows.push(
             div()
                 .text_xs()
-                .text_color(rgb(DIM))
+                .text_color(rgb(DIM()))
                 .pt_1()
                 .child("範囲")
                 .into_any_element(),

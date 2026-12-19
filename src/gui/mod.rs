@@ -28,6 +28,7 @@ mod recover;
 mod render;
 mod scopes;
 mod stack;
+mod theme;
 mod tools;
 mod workspaces;
 
@@ -477,6 +478,7 @@ impl Lumen {
             source = "sample".into();
         }
         let prefs = prefs::Prefs::load(&s.home);
+        theme::apply(prefs.theme, &prefs.colors);
         let album = last.as_ref().map(|l| text(l, "album")).unwrap_or_default();
         let query_input = cx.new(|cx| {
             gpui_component::input::InputState::new(window, cx).placeholder("検索（Enter）")
@@ -1143,12 +1145,7 @@ impl Lumen {
 
 // ----- drawing -----------------------------------------------------------
 
-const BG: u32 = 0x161618;
-const PANEL: u32 = 0x1f1f22;
-const LINE: u32 = 0x2c2c30;
-const TEXT: u32 = 0xe8e8ea;
-const DIM: u32 = 0x9a9aa0;
-const ACCENT: u32 = 0x4f8cff;
+use theme::{ACCENT, BG, BTN, BTN_HOVER, DIM, LINE, PANEL, TEXT};
 
 fn button(
     id: impl Into<SharedString>,
@@ -1164,9 +1161,9 @@ fn button(
         .rounded_md()
         .text_sm()
         .cursor_pointer()
-        .bg(rgb(if on { ACCENT } else { 0x2a2a2e }))
-        .text_color(rgb(TEXT))
-        .hover(|s| s.bg(rgb(if on { ACCENT } else { 0x36363b })))
+        .bg(rgb(if on { ACCENT() } else { BTN() }))
+        .text_color(rgb(TEXT()))
+        .hover(|s| s.bg(rgb(if on { ACCENT() } else { BTN_HOVER() })))
         .child(label.into())
 }
 
@@ -1179,12 +1176,12 @@ impl Lumen {
             .items_center()
             .gap_2()
             .px_3()
-            .bg(rgb(PANEL))
+            .bg(rgb(PANEL()))
             .border_b_1()
-            .border_color(rgb(LINE))
+            .border_color(rgb(LINE()))
             .child(
                 div()
-                    .text_color(rgb(TEXT))
+                    .text_color(rgb(TEXT()))
                     .font_weight(gpui::FontWeight::BOLD)
                     .mr_4()
                     .child("Lumen"),
@@ -1238,7 +1235,7 @@ impl Lumen {
                         .min_w_0()
                         .truncate()
                         .text_sm()
-                        .text_color(rgb(DIM))
+                        .text_color(rgb(DIM()))
                         .mx_2()
                         .child(t)
                 })),
@@ -1280,8 +1277,8 @@ impl Lumen {
             .on_click(cx.listener(|v, _, window, cx| v.open_connect(window, cx))),
         )
         .child(
-            button("prefs-open", "設定", false).on_click(cx.listener(|v, _, _, cx| {
-                v.open_prefs();
+            button("prefs-open", "設定", false).on_click(cx.listener(|v, _, window, cx| {
+                v.open_prefs(window, cx);
                 cx.notify();
             })),
         )
@@ -1331,7 +1328,7 @@ impl Lumen {
                 .into_any_element(),
             None if self.issue.is_some() => div().into_any_element(),
             None => div()
-                .text_color(rgb(DIM))
+                .text_color(rgb(DIM()))
                 .child(if self.listing {
                     "読み込み中…"
                 } else {
@@ -1419,9 +1416,9 @@ impl Lumen {
                     div()
                         .h(px(strip_edge + 8.))
                         .w_full()
-                        .bg(rgb(PANEL))
+                        .bg(rgb(PANEL()))
                         .border_t_1()
-                        .border_color(rgb(LINE))
+                        .border_color(rgb(LINE()))
                         .py(px(4.))
                         .child(strip),
                 )
@@ -1579,8 +1576,8 @@ impl Render for Lumen {
             .relative()
             .flex()
             .flex_col()
-            .bg(rgb(BG))
-            .text_color(rgb(TEXT))
+            .bg(rgb(BG()))
+            .text_color(rgb(TEXT()))
             .child(self.top_bar(cx))
             .child(
                 div()

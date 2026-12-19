@@ -110,7 +110,7 @@ impl Lumen {
                 .object_fit(ObjectFit::Contain)
                 .into_any_element(),
             _ => div()
-                .text_color(rgb(DIM))
+                .text_color(rgb(DIM()))
                 .child("読み込み中…")
                 .into_any_element(),
         };

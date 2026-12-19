@@ -47,12 +47,12 @@ impl Lumen {
             .items_center()
             .gap_1()
             .py_2()
-            .bg(rgb(PANEL))
+            .bg(rgb(PANEL()))
             .border_l_1()
-            .border_color(rgb(LINE));
+            .border_color(rgb(LINE()));
         for (i, (tool, glyph, _)) in RAIL.into_iter().enumerate() {
             if i == 6 {
-                col = col.child(div().h(px(1.)).w(px(28.)).my_2().bg(rgb(LINE)));
+                col = col.child(div().h(px(1.)).w(px(28.)).my_2().bg(rgb(LINE())));
             }
             let on = self.tool == tool;
             col = col.child(
@@ -66,7 +66,7 @@ impl Lumen {
                     .cursor_pointer()
                     .when(on, |d| d.bg(rgb(0x233250)))
                     .hover(|s| s.bg(rgb(0x2e2e32)))
-                    .child(icon(glyph, 18.).text_color(rgb(if on { ACCENT } else { 0xc8c8c8 })))
+                    .child(icon(glyph, 18.).text_color(rgb(if on { ACCENT() } else { 0xc8c8c8 })))
                     .on_click(cx.listener(move |v, _, _, cx| {
                         v.set_tool(tool);
                         cx.notify();
@@ -105,13 +105,13 @@ impl Lumen {
             .flex_col()
             .gap_1()
             .p_3()
-            .bg(rgb(PANEL))
+            .bg(rgb(PANEL()))
             .border_l_1()
-            .border_color(rgb(LINE))
+            .border_color(rgb(LINE()))
             .overflow_y_scroll()
             .child(
                 div()
-                    .text_color(rgb(TEXT))
+                    .text_color(rgb(TEXT()))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .pb_2()
                     .child(title),
@@ -143,7 +143,7 @@ impl Lumen {
             rows.push(
                 div()
                     .text_xs()
-                    .text_color(rgb(DIM))
+                    .text_color(rgb(DIM()))
                     .child("「作成」で現在の編集設定を保存できます。")
                     .into_any_element(),
             );
@@ -178,7 +178,7 @@ impl Lumen {
                             .flex()
                             .items_center()
                             .cursor_pointer()
-                            .child(icon("trash-2", 15.).text_color(rgb(DIM)))
+                            .child(icon("trash-2", 15.).text_color(rgb(DIM())))
                             .on_click(cx.listener(move |v, _, _, _| {
                                 let (s, name) = (v.s.clone(), delete.clone());
                                 v.job(move || {
@@ -305,7 +305,7 @@ impl Lumen {
                     .gap_3()
                     .py(px(3.))
                     .text_sm()
-                    .child(div().w(px(92.)).flex_none().text_color(rgb(DIM)).child(k))
+                    .child(div().w(px(92.)).flex_none().text_color(rgb(DIM())).child(k))
                     .child(div().flex_1().child(val))
                     .into_any_element(),
             );
@@ -369,7 +369,7 @@ impl Lumen {
             div()
                 .mt_2()
                 .text_xs()
-                .text_color(rgb(DIM))
+                .text_color(rgb(DIM()))
                 .child("評価、フラグ、ラベル、説明はこの PC に保存します。")
                 .into_any_element(),
         );
@@ -575,7 +575,7 @@ impl Lumen {
                             .flex()
                             .items_center()
                             .cursor_pointer()
-                            .child(icon("trash-2", 15.).text_color(rgb(DIM)))
+                            .child(icon("trash-2", 15.).text_color(rgb(DIM())))
                             .on_click(cx.listener(move |v, _, _, cx| {
                                 v.set_versions(|list| {
                                     list.remove(i);
@@ -621,7 +621,7 @@ impl Lumen {
         rows.push(
             div()
                 .text_xs()
-                .text_color(rgb(DIM))
+                .text_color(rgb(DIM()))
                 .child("この写真を開いてからの変更")
                 .into_any_element(),
         );

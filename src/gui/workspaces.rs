@@ -150,7 +150,7 @@ impl Lumen {
             rows.push(
                 div()
                     .text_sm()
-                    .text_color(rgb(DIM))
+                    .text_color(rgb(DIM()))
                     .child("読み込んでいます")
                     .into_any_element(),
             );
@@ -161,7 +161,7 @@ impl Lumen {
                 .flex()
                 .flex_col()
                 .gap_1()
-                .child(div().text_xs().text_color(rgb(DIM)).child("現在の配置を保存"))
+                .child(div().text_xs().text_color(rgb(DIM())).child("現在の配置を保存"))
                 .child(
                     div()
                         .flex()
@@ -185,7 +185,7 @@ impl Lumen {
                             },
                         ))),
                 )
-                .child(div().text_xs().text_color(rgb(DIM)).child(
+                .child(div().text_xs().text_color(rgb(DIM())).child(
                     "ライブラリとフィルムストリップの表示、グリッド、開いているツールとパネル、パネル幅を保存します。アプリとブラウザ版で共有されます。",
                 ))
                 .into_any_element(),

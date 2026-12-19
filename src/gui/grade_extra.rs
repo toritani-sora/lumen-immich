@@ -201,7 +201,7 @@ impl Lumen {
                         }),
                     ),
                 )
-                .child(div().text_xs().text_color(rgb(DIM)).child(mode))
+                .child(div().text_xs().text_color(rgb(DIM())).child(mode))
                 .into_any_element(),
             self.slider(spec("grade.@mix", "キー出力", 0., 100., 1., 100.), cx),
         ]
@@ -366,7 +366,7 @@ impl Lumen {
             rows.push(
                 div()
                     .text_xs()
-                    .text_color(rgb(DIM))
+                    .text_color(rgb(DIM()))
                     .child("選択したノードに .cube ファイルを適用します。標準の 0 ～ 1 範囲、2 ～ 65 格子に対応し、18 格子以上は 17 格子に補間します。強さはキー出力で調整できます。")
                     .into_any_element(),
             );
@@ -391,7 +391,7 @@ impl Lumen {
             rows.push(
                 div()
                     .text_xs()
-                    .text_color(rgb(DIM))
+                    .text_color(rgb(DIM()))
                     .child("スチルは現在のノードを保存し、ほかの写真に適用できます。アプリを閉じると消えます。")
                     .into_any_element(),
             );
@@ -432,14 +432,14 @@ impl Lumen {
                                     .min_w_0()
                                     .truncate()
                                     .text_xs()
-                                    .text_color(rgb(TEXT))
+                                    .text_color(rgb(TEXT()))
                                     .child(s.name.clone()),
                             )
                             .child(
                                 div()
                                     .id(SharedString::from(format!("still-del-{i}")))
                                     .cursor_pointer()
-                                    .child(icon("x", 13.).text_color(rgb(DIM)))
+                                    .child(icon("x", 13.).text_color(rgb(DIM())))
                                     .on_click(cx.listener(move |v, _, _, cx| {
                                         if i < v.stills.len() {
                                             let s = v.stills.remove(i);

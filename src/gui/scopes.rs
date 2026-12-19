@@ -116,8 +116,8 @@ fn toggle_owned(
         .rounded_md()
         .text_xs()
         .cursor_pointer()
-        .bg(rgb(if on { ACCENT } else { 0x2a2a2e }))
-        .hover(|s| s.bg(rgb(if on { ACCENT } else { 0x36363b })))
+        .bg(rgb(if on { ACCENT() } else { super::BTN() }))
+        .hover(|s| s.bg(rgb(if on { ACCENT() } else { super::BTN_HOVER() })))
         .child(name)
 }
 

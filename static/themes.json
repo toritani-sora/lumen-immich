@@ -1,0 +1,16 @@
+{
+ "note": "美術館の公開資料にある色をもとにした配色です。各館の公式配色ではありません。",
+ "fields": [["panel","パネル"],["strip","背景（フィルムストリップ）"],["edge","境界（濃）"],["line","区切り線"],["ink","文字"],["dim","補助の文字"],["accent","強調"],["primary","ボタン"]],
+ "themes": [
+  {"id":"lumen","name":"Lumen（標準）","basis":"Lumen の標準配色。",
+   "colors":{"panel":"#282828","strip":"#222222","edge":"#121212","line":"#414141","ink":"#eeeeee","dim":"#adadad","accent":"#75bdff","primary":"#1678df"}},
+  {"id":"nact","name":"国立新美術館","basis":"シンボルマークの基本色「緋色と消し炭色」（黒川紀章の建築に使われた日本の伝統色）から。",
+   "colors":{"panel":"#2b2526","strip":"#231e1f","edge":"#151213","line":"#524748","ink":"#f1ebe9","dim":"#b3a6a3","accent":"#ff7a5c","primary":"#c2331a"}},
+  {"id":"tobikan","name":"東京都美術館","basis":"シンボルマークの 2 つの赤（建物外壁の赤茶と、和を感じさせる赤）から。",
+   "colors":{"panel":"#2c2220","strip":"#241c1a","edge":"#150f0e","line":"#5a3f37","ink":"#f3ebe7","dim":"#b6a49d","accent":"#e8644f","primary":"#b8322a"}},
+  {"id":"pompidou","name":"ポンピドゥー・センター","basis":"外観の配管の色（青は空調、黄は電気、緑は水、赤はエレベーター）から。",
+   "colors":{"panel":"#1f2630","strip":"#19202a","edge":"#0e1218","line":"#2f4a6b","ink":"#f2f4f7","dim":"#a6b0bf","accent":"#f2c230","primary":"#2c6fb7"}},
+  {"id":"vangogh","name":"ファン・ゴッホ美術館","basis":"ビジュアル・アイデンティティの中心色、クロムイエローとコバルトブルーから。",
+   "colors":{"panel":"#18223a","strip":"#131c31","edge":"#0a1020","line":"#2c3f6b","ink":"#f6f1e1","dim":"#aab3c8","accent":"#f2b705","primary":"#1f4fb0"}}
+ ]
+}

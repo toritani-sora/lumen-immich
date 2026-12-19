@@ -53,13 +53,13 @@ function preferences(){
  modal('環境設定',field('背景色',panelSelect('bg',[['#181818','ダークグレー'],['#101010','ブラック'],['#303030','チャコール'],['#555555','グレー']],prefs.background,'背景色'))+
  field('編集パネルの密度',panelSelect('density',[[0,'自動'],[33,'コンパクト'],[39,'標準'],[46,'広め']],prefs.density,'密度'))+
  field('編集パネルの幅',panelSelect('width',[[0,'自動'],[270,'狭い'],[305,'標準'],[355,'広い']],prefs.width,'パネル幅'))+
- field('フィルムストリップの高さ',panelSelect('filmSize',[[0,'自動'],[56,'小'],[80,'中'],[105,'大']],prefs.filmSize,'高さ'))+
+ field('フィルムストリップの高さ',panelSelect('filmSize',[[0,'自動'],[56,'小'],[80,'中'],[105,'大']],prefs.filmSize,'高さ'))+themeFields()+
  `<p><label><input type="checkbox" id="histOn" ${prefs.hist===false?'':'checked'}>ヒストグラムを表示</label></p><p><label><input type="checkbox" id="solo" ${prefs.solo?'checked':''}>一度に 1 つの編集パネルを開く</label></p><hr>
  <div class="between">Android 版 ${btn('mobileSettings','smartphone','Android 版と接続',false,'接続設定','','outline')}</div><hr>
  <div class="between">キャッシュ <span id="cacheSize"></span>${btn('cacheClear','trash-2','キャッシュを削除',false,'消去')}</div>
  <div class="note">Immich から取得した原本と AI の結果を消去します。編集設定と追加した写真は残ります。</div>
  <p class="small">Lumen 1.2.0　·　LightCraft 0.22.0　·　${esc(S.server.ai.device)}　·　${esc(S.server.ai.model)}</p>`,
- '適用',()=>{Object.assign(prefs,{background:$('#bg').value,density:+$('#density').value,width:+$('#width').value,filmSize:+$('#filmSize').value,hist:$('#histOn').checked,solo:$('#solo').checked});if(prefs.solo)S.sections=new Set(['light']);setOpts();drawPanel()});
+ '適用',()=>{readThemeFields();Object.assign(prefs,{background:$('#bg').value,density:+$('#density').value,width:+$('#width').value,filmSize:+$('#filmSize').value,hist:$('#histOn').checked,solo:$('#solo').checked});if(prefs.solo)S.sections=new Set(['light']);setOpts();drawPanel()});
  api('cache').then(x=>{if($('#cacheSize'))$('#cacheSize').textContent=(x.size/1048576).toFixed(1)+' MB'}).catch(failed)
 }
 function help(){
@@ -183,6 +183,7 @@ async function action(id,v='',el){
  case 'order':S.sort=v;drawPhotos();break;
  case 'help':help();break;
  case 'workspace':workspaceDialog();break;
+ case 'themeReset':{const t=themeBase($('#theme').value);for(const x of $$('[data-theme]'))x.value=t.colors[x.dataset.theme];break}
  case 'settings':preferences();break;
  case 'cacheClear':await api('cache/clear',{});$('#cacheSize').textContent='0 MB';break;
  case 'import':if(android)android.pick();else $('#file').click();break;

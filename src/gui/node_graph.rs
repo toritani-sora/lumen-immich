@@ -373,10 +373,12 @@ impl Lumen {
                 .py(px(3.))
                 .rounded_md()
                 .text_xs()
-                .bg(rgb(0x2a2a2e))
-                .text_color(rgb(if on { TEXT } else { 0x5a5a5e }))
-                .when(on, |d| d.cursor_pointer().hover(|s| s.bg(rgb(0x36363b))))
-                .child(icon(glyph, 13.).text_color(rgb(if on { TEXT } else { 0x5a5a5e })))
+                .bg(rgb(super::BTN()))
+                .text_color(rgb(if on { TEXT() } else { 0x5a5a5e }))
+                .when(on, |d| {
+                    d.cursor_pointer().hover(|s| s.bg(rgb(super::BTN_HOVER())))
+                })
+                .child(icon(glyph, 13.).text_color(rgb(if on { TEXT() } else { 0x5a5a5e })))
                 .child(label)
         };
         let room = n < MAX_NODES;
@@ -422,7 +424,7 @@ impl Lumen {
         let node = list[i].clone();
         let sel = id_of(&node);
         let is_output = g["output"].as_u64() == Some(sel);
-        let small = |t: String| div().text_xs().text_color(rgb(DIM)).child(t);
+        let small = |t: String| div().text_xs().text_color(rgb(DIM())).child(t);
         let chip = |id: String, name: String, on: bool| {
             div()
                 .id(SharedString::from(id))
@@ -431,8 +433,8 @@ impl Lumen {
                 .rounded_md()
                 .text_xs()
                 .cursor_pointer()
-                .bg(rgb(if on { ACCENT } else { 0x2a2a2e }))
-                .hover(|s| s.bg(rgb(if on { ACCENT } else { 0x36363b })))
+                .bg(rgb(if on { ACCENT() } else { super::BTN() }))
+                .hover(|s| s.bg(rgb(if on { ACCENT() } else { super::BTN_HOVER() })))
                 .child(name)
         };
         let mut rows =

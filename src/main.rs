@@ -146,6 +146,7 @@ async fn asset(State(app): State<App>, Route(name): Route<String>) -> Response {
         "ttf" => "font/ttf",
         "txt" => "text/plain; charset=utf-8",
         "wasm" => "application/wasm",
+        "json" => "application/json",
         _ => return StatusCode::NOT_FOUND.into_response(),
     };
     match tokio::fs::read(app.root.join("static").join(name)).await {

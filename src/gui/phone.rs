@@ -309,12 +309,12 @@ impl Lumen {
                                         .text_xs()
                                         .px_2()
                                         .rounded_md()
-                                        .bg(rgb(if enabled { 0x1f6f43 } else { 0x2a2a2e }))
+                                        .bg(rgb(if enabled { 0x1f6f43 } else { super::BTN() }))
                                         .child(if enabled { "稼働中" } else { "停止中" }),
                                 ),
                         )
                         .child(
-                            div().text_xs().text_color(rgb(DIM)).child(format!(
+                            div().text_xs().text_color(rgb(DIM())).child(format!(
                                 "この PC で RAW 現像　·　AI ノイズ除去　{provider}"
                             )),
                         ),
@@ -347,7 +347,7 @@ impl Lumen {
                     .child(
                         div()
                             .text_xs()
-                            .text_color(rgb(DIM))
+                            .text_color(rgb(DIM()))
                             .child(format!("証明書 SHA-256　{}", text(&m, "fingerprint"))),
                     )
                     .into_any_element(),
@@ -417,8 +417,8 @@ impl Lumen {
                     .rounded_md()
                     .text_xs()
                     .cursor_pointer()
-                    .bg(rgb(if on { ACCENT } else { 0x2a2a2e }))
-                    .hover(|s| s.bg(rgb(if on { ACCENT } else { 0x36363b })))
+                    .bg(rgb(if on { ACCENT() } else { super::BTN() }))
+                    .hover(|s| s.bg(rgb(if on { ACCENT() } else { super::BTN_HOVER() })))
                     .child(format!("{}　{h}", network(m, h)))
                     .on_click(cx.listener(move |v, _, _, cx| {
                         if let Some(Dialog::Phone(d)) = &mut v.dialog {
@@ -438,7 +438,7 @@ impl Lumen {
             .flex()
             .flex_col()
             .gap_2()
-            .child(div().text_xs().text_color(rgb(DIM)).child("この PC の IP アドレス"))
+            .child(div().text_xs().text_color(rgb(DIM())).child("この PC の IP アドレス"))
             .child(chips)
             .child(
                 div()
@@ -451,7 +451,7 @@ impl Lumen {
                             .flex()
                             .flex_col()
                             .gap_1()
-                            .child(div().text_xs().text_color(rgb(DIM)).child("ポート"))
+                            .child(div().text_xs().text_color(rgb(DIM())).child("ポート"))
                             .child(div().w(px(120.)).child(Input::new(&port).small())),
                     )
                     .child(
@@ -513,7 +513,7 @@ impl Lumen {
                     div()
                         .flex_1()
                         .text_xs()
-                        .text_color(rgb(DIM))
+                        .text_color(rgb(DIM()))
                         .child("外出先からは Tailscale で接続できます。"),
                 )
                 .child(
@@ -534,7 +534,7 @@ impl Lumen {
             .p_2()
             .rounded_md()
             .border_1()
-            .border_color(rgb(LINE))
+            .border_color(rgb(LINE()))
             .flex()
             .flex_col()
             .gap_1()
@@ -642,12 +642,12 @@ impl Lumen {
                             .child(div().flex_1().text_sm().font_weight(gpui::FontWeight::BOLD).child("スマートフォンを登録"))
                             .child(
                                 div()
-                                    .text_color(rgb(if left < 60 { 0xffb74d } else { DIM }))
+                                    .text_color(rgb(if left < 60 { 0xffb74d } else { DIM() }))
                                     .child(format!("残り {}分 {:02}秒", left / 60, left % 60)),
                             ),
                     )
-                    .child(div().text_color(rgb(TEXT)).child(place))
-                    .child(div().text_color(rgb(TEXT)).child(
+                    .child(div().text_color(rgb(TEXT())).child(place))
+                    .child(div().text_color(rgb(TEXT())).child(
                         "Android 版 Lumen の「QR コードを読み取る」を使うか、「招待リンク」にリンクを貼り付けて「接続」を押します。",
                     ))
                     .child(
@@ -669,7 +669,7 @@ impl Lumen {
                                 },
                             ))),
                     )
-                    .child(div().text_color(rgb(DIM)).child(
+                    .child(div().text_color(rgb(DIM())).child(
                         "招待は 1 回限りです。コードやリンクを他の人に見せないでください。",
                     )),
             )
@@ -702,7 +702,7 @@ impl Lumen {
                 .gap_2()
                 .py_1()
                 .border_t_1()
-                .border_color(rgb(LINE))
+                .border_color(rgb(LINE()))
                 .child(
                     div()
                         .flex_1()
@@ -710,7 +710,7 @@ impl Lumen {
                         .flex()
                         .flex_col()
                         .child(div().truncate().text_sm().child(text(dev, "name")))
-                        .child(div().text_xs().text_color(rgb(DIM)).child(format!(
+                        .child(div().text_xs().text_color(rgb(DIM())).child(format!(
                             "{} に登録",
                             device_time(dev["createdAt"].as_i64().unwrap_or(0))
                         ))),
@@ -767,7 +767,7 @@ fn strings_ids(m: &V) -> Vec<String> {
 fn note(t: &str) -> AnyElement {
     div()
         .text_xs()
-        .text_color(rgb(DIM))
+        .text_color(rgb(DIM()))
         .child(t.to_owned())
         .into_any_element()
 }

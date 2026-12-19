@@ -2,8 +2,11 @@
 //! editor. Preferences are kept in `native-prefs.json`.
 use super::dialogs::Dialog;
 use super::tools::Tool;
-use super::{DIM, Lumen, TEXT, button};
+use super::{DIM, Lumen, TEXT, button, text, theme};
+use gpui::Entity;
 use gpui::{AnyElement, Context, KeyDownEvent, SharedString, Window, div, prelude::*, px, rgb};
+use gpui_component::Sizable as _;
+use gpui_component::input::{Input, InputState};
 use serde_json::json;
 
 pub(super) const BACKGROUNDS: [(&str, u32); 4] = [
@@ -65,6 +68,9 @@ pub(super) struct Prefs {
     pub advance: bool,
     pub width: f32,
     pub density: u8,
+    /// UI colours: a theme of themes.json and any colour changed by hand.
+    pub theme: usize,
+    pub colors: [Option<u32>; 8],
 }
 
 impl Default for Prefs {
@@ -77,6 +83,8 @@ impl Default for Prefs {
             advance: true,
             width: 0.,
             density: 0,
+            theme: 0,
+            colors: [None; 8],
         }
     }
 }
@@ -100,6 +108,11 @@ impl Prefs {
                 .filter(|w| WIDTHS.iter().any(|x| x.0 == *w))
                 .unwrap_or(d.width),
             density: (v["density"].as_u64().unwrap_or(0) as u8).min(3),
+            theme: theme::themes()
+                .iter()
+                .position(|t| t["id"] == v["theme"])
+                .unwrap_or(0),
+            colors: theme::FIELDS.map(|f| v["colors"][f].as_str().and_then(theme::parse_hex)),
         }
     }
 
@@ -108,7 +121,9 @@ impl Prefs {
             home.join("native-prefs.json"),
             json!({"background": self.background, "film": self.film,
                 "hist": self.hist, "solo": self.solo, "advance": self.advance,
-                "width": self.width, "density": self.density})
+                "width": self.width, "density": self.density,
+                "theme": theme::themes().get(self.theme).map(|t| t["id"].clone()),
+                "colors": theme::FIELDS.iter().zip(self.colors).filter_map(|(f, c)| Some((f.to_string(), json!(theme::hex(c?))))).collect::<serde_json::Map<_, _>>()})
             .to_string(),
         );
     }
@@ -149,19 +164,76 @@ fn chip(id: impl Into<SharedString>, name: &'static str, on: bool) -> gpui::Stat
         .rounded_md()
         .text_xs()
         .cursor_pointer()
-        .bg(rgb(if on { super::ACCENT } else { 0x2a2a2e }))
-        .hover(|s| s.bg(rgb(if on { super::ACCENT } else { 0x36363b })))
+        .bg(rgb(if on { super::ACCENT() } else { super::BTN() }))
+        .hover(|s| {
+            s.bg(rgb(if on {
+                super::ACCENT()
+            } else {
+                super::BTN_HOVER()
+            }))
+        })
         .child(name)
 }
 
 impl Lumen {
-    pub(super) fn open_prefs(&mut self) {
+    pub(super) fn open_prefs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let cache = self
             .s
             .cached_bytes(false)
             .map(|v| size_text(&v))
             .unwrap_or_default();
-        self.dialog = Some(Dialog::Prefs { cache });
+        let colors = self.color_inputs(window, cx);
+        self.dialog = Some(Dialog::Prefs { cache, colors });
+    }
+
+    /// Hex fields showing the colours in use.
+    fn color_inputs(&self, window: &mut Window, cx: &mut Context<Self>) -> Vec<Entity<InputState>> {
+        let base = theme::base(self.prefs.theme);
+        (0..8)
+            .map(|i| {
+                let c = self.prefs.colors[i].unwrap_or(base[i]);
+                cx.new(|cx| {
+                    let mut s = InputState::new(window, cx);
+                    s.set_value(theme::hex(c), window, cx);
+                    s
+                })
+            })
+            .collect()
+    }
+
+    fn set_theme(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_prefs(cx, |p| {
+            p.theme = i;
+            p.colors = [None; 8];
+        });
+        let fresh = self.color_inputs(window, cx);
+        if let Some(Dialog::Prefs { colors, .. }) = &mut self.dialog {
+            *colors = fresh;
+        }
+    }
+
+    /// Reads the hex fields; a colour equal to the theme's is not kept.
+    fn apply_colors(&mut self, cx: &mut Context<Self>) {
+        let Some(Dialog::Prefs { colors, .. }) = &self.dialog else {
+            return;
+        };
+        let typed: Vec<String> = colors
+            .iter()
+            .map(|c| c.read(cx).value().trim().to_lowercase())
+            .collect();
+        let base = theme::base(self.prefs.theme);
+        let mut out = [None; 8];
+        for (i, t) in typed.iter().enumerate() {
+            match theme::parse_hex(t) {
+                Some(c) if c != base[i] => out[i] = Some(c),
+                Some(_) => {}
+                None => {
+                    self.toast(format!("色は #1a2b3c の形で入力してください（{t}）"));
+                    return;
+                }
+            }
+        }
+        self.set_prefs(cx, |p| p.colors = out);
     }
 
     fn set_prefs(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut Prefs)) {
@@ -172,16 +244,17 @@ impl Lumen {
         }
         self.prefs = p;
         p.save(&self.s.home);
+        theme::apply(p.theme, &p.colors);
         cx.notify();
     }
 
     pub(super) fn prefs_body(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let Some(Dialog::Prefs { cache }) = &self.dialog else {
+        let Some(Dialog::Prefs { cache, colors }) = &self.dialog else {
             return Vec::new();
         };
-        let cache = cache.clone();
+        let (cache, inputs) = (cache.clone(), colors.clone());
         let p = self.prefs;
-        let label = |t: &'static str| div().text_xs().text_color(rgb(DIM)).mt_2().child(t);
+        let label = |t: &'static str| div().text_xs().text_color(rgb(DIM())).mt_2().child(t);
         let mut bg = div().flex().flex_row().flex_wrap().gap_1();
         for (i, (name, _)) in BACKGROUNDS.iter().enumerate() {
             bg =
@@ -211,7 +284,69 @@ impl Lumen {
                     .on_click(cx.listener(move |v, _, _, cx| v.set_prefs(cx, |p| p.density = d))),
             );
         }
+        let list = theme::themes();
+        let mut themes = div().flex().flex_row().flex_wrap().gap_1();
+        for (i, t) in list.iter().enumerate() {
+            let name: SharedString = text(t, "name").into();
+            themes = themes.child(
+                chip(format!("theme-{i}"), "", p.theme == i)
+                    .child(name)
+                    .on_click(cx.listener(move |v, _, window, cx| v.set_theme(i, window, cx))),
+            );
+        }
+        let basis = list
+            .get(p.theme)
+            .map(|t| format!("{} {}", text(t, "basis"), text(theme::data(), "note")))
+            .unwrap_or_default();
+        let names = theme::data()["fields"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        let mut grid = div().flex().flex_col().gap_1();
+        for (i, input) in inputs.iter().enumerate() {
+            let name = names
+                .get(i)
+                .and_then(|f| f[1].as_str())
+                .unwrap_or_default()
+                .to_owned();
+            let current = p.colors[i].unwrap_or(theme::base(p.theme)[i]);
+            grid = grid.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .size(px(14.))
+                            .rounded_sm()
+                            .border_1()
+                            .border_color(rgb(super::LINE()))
+                            .bg(rgb(current)),
+                    )
+                    .child(div().flex_1().text_xs().child(name))
+                    .child(div().w(px(110.)).child(Input::new(input).small())),
+            );
+        }
         vec![
+            label("UI の色").into_any_element(),
+            themes.into_any_element(),
+            div().text_xs().text_color(rgb(DIM())).child(basis).into_any_element(),
+            grid.into_any_element(),
+            div()
+                .flex()
+                .flex_row()
+                .gap_2()
+                .child(button("theme-apply", "色を適用", false).on_click(cx.listener(
+                    |v, _, _, cx| v.apply_colors(cx),
+                )))
+                .child(button("theme-reset", "テーマの色に戻す", false).on_click(cx.listener(
+                    |v, _, window, cx| {
+                        let i = v.prefs.theme;
+                        v.set_theme(i, window, cx);
+                    },
+                )))
+                .into_any_element(),
             label("背景色").into_any_element(),
             bg.into_any_element(),
             label("フィルムストリップの大きさ").into_any_element(),
@@ -253,7 +388,7 @@ impl Lumen {
                     |v, _, _, cx| {
                         match v.s.cached_bytes(true) {
                             Ok(r) => {
-                                if let Some(Dialog::Prefs { cache }) = &mut v.dialog {
+                                if let Some(Dialog::Prefs { cache, .. }) = &mut v.dialog {
                                     *cache = size_text(&r);
                                 }
                             }
@@ -265,12 +400,12 @@ impl Lumen {
                 .into_any_element(),
             div()
                 .text_xs()
-                .text_color(rgb(DIM))
+                .text_color(rgb(DIM()))
                 .child("Immich から取得した原本と AI の結果を消去します。編集設定と追加した写真は残ります。")
                 .into_any_element(),
             div()
                 .text_xs()
-                .text_color(rgb(DIM))
+                .text_color(rgb(DIM()))
                 .mt_2()
                 .child(format!("Lumen {}", env!("CARGO_PKG_VERSION")))
                 .into_any_element(),
@@ -312,7 +447,7 @@ impl Lumen {
                     .child(div().flex_1().child(name))
                     .child(
                         div()
-                            .text_color(rgb(TEXT))
+                            .text_color(rgb(TEXT()))
                             .font_family("monospace")
                             .child(key),
                     )

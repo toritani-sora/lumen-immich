@@ -177,13 +177,13 @@ impl Lumen {
     }
 
     pub(super) fn curve_view(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let mut tabs = div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap_1()
-            .py_1()
-            .child(div().text_sm().text_color(rgb(DIM)).mr_2().child("カーブ"));
+        let mut tabs = div().flex().flex_row().items_center().gap_1().py_1().child(
+            div()
+                .text_sm()
+                .text_color(rgb(DIM()))
+                .mr_2()
+                .child("カーブ"),
+        );
         for (key, name, color) in CHANNELS {
             let on = self.curve_channel == key;
             tabs = tabs.child(
@@ -208,8 +208,8 @@ impl Lumen {
                 .id("curve-reset")
                 .px_1()
                 .cursor_pointer()
-                .text_color(rgb(DIM))
-                .hover(|s| s.text_color(rgb(super::TEXT)))
+                .text_color(rgb(DIM()))
+                .hover(|s| s.text_color(rgb(super::TEXT())))
                 .child("↺")
                 .on_click(cx.listener(|v, _, window: &mut Window, cx| {
                     let key = v.curve_channel;
@@ -305,7 +305,7 @@ impl Lumen {
             area.into_any_element(),
             div()
                 .text_xs()
-                .text_color(rgb(DIM))
+                .text_color(rgb(DIM()))
                 .py_1()
                 .child("クリックで追加・右クリックで削除・ドラッグで移動")
                 .into_any_element(),

@@ -39,8 +39,8 @@ fn chip(
         .rounded_md()
         .text_xs()
         .cursor_pointer()
-        .bg(rgb(if on { ACCENT } else { 0x2a2a2e }))
-        .hover(|s| s.bg(rgb(if on { ACCENT } else { 0x36363b })))
+        .bg(rgb(if on { ACCENT() } else { super::BTN() }))
+        .hover(|s| s.bg(rgb(if on { ACCENT() } else { super::BTN_HOVER() })))
         .child(name.into())
 }
 
@@ -317,8 +317,8 @@ impl Lumen {
             .py(px(5.))
             .rounded_md()
             .text_sm()
-            .text_color(rgb(if enabled { TEXT } else { 0x6e6e72 }))
-            .child(icon(glyph, 15.).text_color(rgb(if enabled { TEXT } else { 0x6e6e72 })))
+            .text_color(rgb(if enabled { TEXT() } else { 0x6e6e72 }))
+            .child(icon(glyph, 15.).text_color(rgb(if enabled { TEXT() } else { 0x6e6e72 })))
             .child(name)
             .when(enabled, |d| {
                 d.cursor_pointer()
@@ -340,7 +340,7 @@ impl Lumen {
         let has = self.photo.is_some();
         let clip = self.clipboard.is_some();
         let many = self.selected.len() > 1;
-        let line = || div().h(px(1.)).my_1().bg(rgb(LINE)).into_any_element();
+        let line = || div().h(px(1.)).my_1().bg(rgb(LINE())).into_any_element();
         let mut items = vec![
             self.menu_item(
                 "op-cull",
@@ -484,9 +484,9 @@ impl Lumen {
                 .w(px(260.))
                 .p_1()
                 .rounded_lg()
-                .bg(rgb(PANEL))
+                .bg(rgb(PANEL()))
                 .border_1()
-                .border_color(rgb(LINE))
+                .border_color(rgb(LINE()))
                 .shadow_lg()
                 .occlude()
                 .flex()
@@ -556,7 +556,7 @@ impl Lumen {
         let mut rows = vec![
             div()
                 .text_xs()
-                .text_color(rgb(DIM))
+                .text_color(rgb(DIM()))
                 .child(format!("{} 枚に適用", ids.len()))
                 .into_any_element(),
             div()
@@ -602,7 +602,7 @@ impl Lumen {
         rows.push(
             div()
                 .text_xs()
-                .text_color(rgb(DIM))
+                .text_color(rgb(DIM()))
                 .child("● はコピー元で設定された項目です。選んだ項目の値を初期値も含めて置き換えます。選択外の項目はそのまま残します。")
                 .into_any_element(),
         );
@@ -664,7 +664,7 @@ impl Lumen {
             quick.into_any_element(),
             div()
                 .text_xs()
-                .text_color(rgb(DIM))
+                .text_color(rgb(DIM()))
                 .mt_1()
                 .child(format!(
                     "現在の写真　{was:.2} → {:.2} EV　各写真の結果は ±5 EV までです。",
@@ -741,7 +741,7 @@ impl Lumen {
                 .flex_col()
                 .gap_1()
                 .py_1()
-                .child(div().text_xs().text_color(rgb(DIM)).child(name))
+                .child(div().text_xs().text_color(rgb(DIM())).child(name))
                 .child(r)
                 .into_any_element()
         };

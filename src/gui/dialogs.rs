@@ -91,6 +91,8 @@ pub(super) enum Dialog {
     },
     Prefs {
         cache: String,
+        /// Hex fields for the UI colours, in theme::FIELDS order.
+        colors: Vec<Entity<InputState>>,
     },
     Help,
     Filter,
@@ -110,8 +112,8 @@ fn option_row(
         .rounded_md()
         .text_xs()
         .cursor_pointer()
-        .bg(rgb(if on { ACCENT } else { 0x2a2a2e }))
-        .hover(|s| s.bg(rgb(if on { ACCENT } else { 0x36363b })))
+        .bg(rgb(if on { ACCENT() } else { super::BTN() }))
+        .hover(|s| s.bg(rgb(if on { ACCENT() } else { super::BTN_HOVER() })))
         .child(name.into())
 }
 
@@ -121,7 +123,7 @@ fn field(name: &'static str, body: impl IntoElement) -> AnyElement {
         .flex_col()
         .gap_1()
         .py_1()
-        .child(div().text_xs().text_color(rgb(DIM)).child(name))
+        .child(div().text_xs().text_color(rgb(DIM())).child(name))
         .child(body)
         .into_any_element()
 }
@@ -134,7 +136,7 @@ fn px_field(state: &Entity<InputState>, unit: &'static str) -> AnyElement {
         .items_center()
         .gap_2()
         .child(div().w(px(140.)).child(Input::new(state).small()))
-        .child(div().text_xs().text_color(rgb(DIM)).child(unit))
+        .child(div().text_xs().text_color(rgb(DIM())).child(unit))
         .into_any_element()
 }
 
@@ -432,7 +434,7 @@ impl Lumen {
             field("API キー", Input::new(&key)),
             div()
                 .text_xs()
-                .text_color(rgb(DIM))
+                .text_color(rgb(DIM()))
                 .child("Immich の「アカウント設定 → API キー」で作成したキーを入力します。")
                 .into_any_element(),
             option_row("connect-remember", "この PC に保存する", remember)
@@ -517,7 +519,7 @@ impl Lumen {
         let mut rows = vec![
             div()
                 .text_xs()
-                .text_color(rgb(DIM))
+                .text_color(rgb(DIM()))
                 .child(if n > 1 {
                     format!("{n} 枚を ZIP に保存します")
                 } else {
@@ -572,7 +574,7 @@ impl Lumen {
                     .child(
                         option_row(format!("ex-user-del-{i}"), "×", false)
                             .rounded_l_none()
-                            .text_color(rgb(DIM))
+                            .text_color(rgb(DIM()))
                             .on_click(
                                 cx.listener(move |v, _, _, cx| v.delete_export_preset(i, cx)),
                             ),
@@ -859,10 +861,10 @@ impl Lumen {
                         .overflow_y_scroll()
                         .p_4()
                         .rounded_lg()
-                        .bg(rgb(PANEL))
+                        .bg(rgb(PANEL()))
                         .border_1()
-                        .border_color(rgb(LINE))
-                        .text_color(rgb(TEXT))
+                        .border_color(rgb(LINE()))
+                        .text_color(rgb(TEXT()))
                         .flex()
                         .flex_col()
                         .gap_1()

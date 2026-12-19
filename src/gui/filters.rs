@@ -22,8 +22,8 @@ fn chip(
         .rounded_md()
         .text_xs()
         .cursor_pointer()
-        .bg(rgb(if on { ACCENT } else { 0x2a2a2e }))
-        .hover(|s| s.bg(rgb(if on { ACCENT } else { 0x36363b })))
+        .bg(rgb(if on { ACCENT() } else { super::BTN() }))
+        .hover(|s| s.bg(rgb(if on { ACCENT() } else { super::BTN_HOVER() })))
         .child(name.into())
 }
 
@@ -172,8 +172,8 @@ impl Lumen {
                             .id(SharedString::from(format!("adv-x-{k}")))
                             .px_1()
                             .cursor_pointer()
-                            .text_color(rgb(DIM))
-                            .hover(|s| s.text_color(rgb(TEXT)))
+                            .text_color(rgb(DIM()))
+                            .hover(|s| s.text_color(rgb(TEXT())))
                             .child("×")
                             .on_click(cx.listener(move |v, _, _, cx| {
                                 v.adv.remove_chip(&k);
@@ -197,7 +197,7 @@ impl Lumen {
                 );
             }
             col = col
-                .child(div().text_xs().text_color(rgb(DIM)).child("保存した条件"))
+                .child(div().text_xs().text_color(rgb(DIM())).child("保存した条件"))
                 .child(list);
         }
         col.into_any_element()

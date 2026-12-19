@@ -102,7 +102,7 @@ impl Lumen {
     }
 
     pub(super) fn meta_rows(&self) -> Vec<AnyElement> {
-        let label = |t: &'static str| div().mt_2().text_sm().text_color(rgb(DIM)).child(t);
+        let label = |t: &'static str| div().mt_2().text_sm().text_color(rgb(DIM())).child(t);
         vec![
             label("タイトル").into_any_element(),
             Input::new(&self.meta.title).into_any_element(),

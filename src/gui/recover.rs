@@ -208,29 +208,29 @@ impl Lumen {
             .w(px(420.))
             .p_4()
             .rounded_lg()
-            .bg(rgb(PANEL))
+            .bg(rgb(PANEL()))
             .border_1()
-            .border_color(rgb(LINE))
+            .border_color(rgb(LINE()))
             .flex()
             .flex_col()
             .gap_3()
             .child(
                 div()
-                    .text_color(rgb(TEXT))
+                    .text_color(rgb(TEXT()))
                     .font_weight(gpui::FontWeight::BOLD)
                     .child(title),
             )
             .child(
                 div()
                     .text_sm()
-                    .text_color(rgb(DIM))
+                    .text_color(rgb(DIM()))
                     .child(issue.message.clone()),
             );
         if !issue.candidates.is_empty() && !issue.retrying {
             let mut rows = div().flex().flex_col().gap_1().child(
                 div()
                     .text_xs()
-                    .text_color(rgb(DIM))
+                    .text_color(rgb(DIM()))
                     .child("撮影時刻と設定が一致する PC の RAW 候補"),
             );
             for (i, (cid, name)) in issue.candidates.iter().enumerate() {
@@ -243,8 +243,8 @@ impl Lumen {
                         .rounded_md()
                         .text_sm()
                         .cursor_pointer()
-                        .text_color(rgb(ACCENT))
-                        .hover(|s| s.bg(rgb(0x2a2a2e)))
+                        .text_color(rgb(super::theme::HIGHLIGHT()))
+                        .hover(|s| s.bg(rgb(super::BTN())))
                         .child(format!("{name} を別の写真として開く"))
                         .on_click(cx.listener(move |v, _, _, cx| {
                             v.selected = [cid.clone()].into();
@@ -256,7 +256,7 @@ impl Lumen {
             panel = panel.child(rows);
         }
         if can_recover {
-            panel = panel.child(div().text_xs().text_color(rgb(DIM)).child(
+            panel = panel.child(div().text_xs().text_color(rgb(DIM())).child(
                 "同じファイルを指定すると、Immich のチェックサムと一致した場合だけ復旧用のコピーをこの PC に保存します。Immich のデータは変更しません。",
             ));
         }

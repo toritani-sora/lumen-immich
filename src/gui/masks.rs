@@ -458,15 +458,15 @@ impl Lumen {
                     .w(px(92.))
                     .h(px(58.))
                     .rounded_md()
-                    .bg(rgb(0x2a2a2e))
-                    .hover(|s| s.bg(rgb(0x36363b)))
+                    .bg(rgb(super::BTN()))
+                    .hover(|s| s.bg(rgb(super::BTN_HOVER())))
                     .cursor_pointer()
                     .flex()
                     .flex_col()
                     .items_center()
                     .justify_center()
                     .gap_1()
-                    .child(icon(glyph, 18.).text_color(rgb(TEXT)))
+                    .child(icon(glyph, 18.).text_color(rgb(TEXT())))
                     .child(div().text_xs().text_center().child(name))
                     .on_click(cx.listener(move |v, _, window, cx| v.add_mask(kind, window, cx))),
             );
@@ -549,7 +549,7 @@ impl Lumen {
                             .cursor_pointer()
                             .child(
                                 icon(if hidden { "eye-off" } else { "eye" }, 15.)
-                                    .text_color(rgb(DIM)),
+                                    .text_color(rgb(DIM())),
                             )
                             .on_click(cx.listener(move |v, _, _, cx| {
                                 v.begin();
@@ -563,7 +563,7 @@ impl Lumen {
                             .id(SharedString::from(format!("mask-del-{i}")))
                             .px_1()
                             .cursor_pointer()
-                            .child(icon("trash-2", 15.).text_color(rgb(DIM)))
+                            .child(icon("trash-2", 15.).text_color(rgb(DIM())))
                             .on_click(cx.listener(move |v, _, window, cx| {
                                 v.mask_sel =
                                     v.mask_sel.saturating_sub(usize::from(i <= v.mask_sel));
@@ -643,7 +643,7 @@ impl Lumen {
             rows.push(
                 div()
                     .text_xs()
-                    .text_color(rgb(DIM))
+                    .text_color(rgb(DIM()))
                     .child("写真上でドラッグして位置と大きさを指定します。")
                     .into_any_element(),
             );
@@ -668,7 +668,7 @@ impl Lumen {
         rows.push(
             div()
                 .text_xs()
-                .text_color(rgb(DIM))
+                .text_color(rgb(DIM()))
                 .child("「マスク範囲を表示」をオフにすると調整結果を確認できます。")
                 .into_any_element(),
         );
@@ -716,7 +716,7 @@ impl Lumen {
                 .into_any_element(),
             div()
                 .text_xs()
-                .text_color(rgb(DIM))
+                .text_color(rgb(DIM()))
                 .child(if ai {
                     "不要なものの輪郭より少し広く塗ると、周囲に合わせて補完します。"
                 } else {
@@ -738,7 +738,7 @@ impl Lumen {
                 .child(div().flex_1())
                 .child(
                     button("heal-done", "完了", true)
-                        .bg(rgb(ACCENT))
+                        .bg(rgb(ACCENT()))
                         .on_click(cx.listener(|v, _, _, cx| {
                             v.set_tool(Tool::Edit);
                             cx.notify();

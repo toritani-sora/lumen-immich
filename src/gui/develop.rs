@@ -382,9 +382,9 @@ impl Lumen {
                     .flex()
                     .flex_row()
                     .text_sm()
-                    .text_color(rgb(TEXT))
+                    .text_color(rgb(TEXT()))
                     .child(div().flex_1().child(s.name))
-                    .child(div().text_color(rgb(DIM)).child(shown))
+                    .child(div().text_color(rgb(DIM())).child(shown))
                     // Double-click the name to reset, as in the browser.
                     .on_click(cx.listener(move |v, ev: &ClickEvent, window, cx| {
                         if ev.click_count() < 2 {
@@ -439,8 +439,8 @@ impl Lumen {
                     .size(px(14.))
                     .rounded_sm()
                     .border_1()
-                    .border_color(rgb(if on { ACCENT } else { DIM }))
-                    .when(on, |d| d.bg(rgb(ACCENT)))
+                    .border_color(rgb(if on { ACCENT() } else { DIM() }))
+                    .when(on, |d| d.bg(rgb(ACCENT())))
                     .flex()
                     .items_center()
                     .justify_center()
@@ -479,13 +479,13 @@ impl Lumen {
                 .flex_row()
                 .items_center()
                 .text_sm()
-                .child(div().flex_1().text_color(rgb(DIM)).child(label))
+                .child(div().flex_1().text_color(rgb(DIM())).child(label))
                 .child(
                     div()
                         .px_2()
                         .py(px(2.))
                         .rounded_md()
-                        .bg(rgb(0x2a2a2e))
+                        .bg(rgb(super::BTN()))
                         .cursor_pointer()
                         .child(format!("{shown}  {}", if open { "▴" } else { "▾" })),
                 )
@@ -647,8 +647,8 @@ impl Lumen {
                     .id(SharedString::from(format!("reset-{id}")))
                     .px_1()
                     .cursor_pointer()
-                    .text_color(rgb(DIM))
-                    .hover(|s| s.text_color(rgb(TEXT)))
+                    .text_color(rgb(DIM()))
+                    .hover(|s| s.text_color(rgb(TEXT())))
                     .child("↺")
                     .on_click(cx.listener(move |v, _, window, cx| {
                         let keys = group_keys(id);
@@ -664,7 +664,7 @@ impl Lumen {
             .flex()
             .flex_col()
             .border_b_1()
-            .border_color(rgb(LINE))
+            .border_color(rgb(LINE()))
             .child(header);
         if open {
             col = col.child(div().flex().flex_col().pb_2().children(body(self, cx)));
@@ -722,9 +722,9 @@ impl Lumen {
             .flex()
             .flex_col()
             .p_3()
-            .bg(rgb(PANEL))
+            .bg(rgb(PANEL()))
             .border_l_1()
-            .border_color(rgb(LINE))
+            .border_color(rgb(LINE()))
             .overflow_y_scroll()
             .when(self.prefs.hist, |d| {
                 d.child(match self.scope_view() {
@@ -826,7 +826,7 @@ impl Lumen {
                     let mut rows = vec![
                         div()
                             .text_xs()
-                            .text_color(rgb(DIM))
+                            .text_color(rgb(DIM()))
                             .child(note)
                             .into_any_element(),
                     ];
@@ -850,7 +850,7 @@ impl Lumen {
                         me.check("lensProfile", "レンズ補正を使用", cx),
                         div()
                             .text_xs()
-                            .text_color(rgb(DIM))
+                            .text_color(rgb(DIM()))
                             .child(if has {
                                 "対応プロファイルあり"
                             } else {
@@ -933,7 +933,7 @@ impl Lumen {
             .flex_col()
             .py_1()
             .text_xs()
-            .text_color(rgb(DIM))
+            .text_color(rgb(DIM()))
             .when(!parts.is_empty(), |d| d.child(parts.join("   ")))
             .child(engine)
             .into_any_element()

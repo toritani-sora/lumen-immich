@@ -254,12 +254,12 @@ impl Lumen {
             .rounded_md()
             .text_sm()
             .cursor_pointer()
-            .text_color(rgb(if on { TEXT } else { 0xb4b4b8 }))
+            .text_color(rgb(if on { TEXT() } else { 0xb4b4b8 }))
             .when(on, |d| d.bg(rgb(0x2f2f34)))
-            .hover(|s| s.bg(rgb(0x2a2a2e)))
-            .child(icon(glyph, 15.).text_color(rgb(if on { TEXT } else { 0xb4b4b8 })))
+            .hover(|s| s.bg(rgb(super::BTN())))
+            .child(icon(glyph, 15.).text_color(rgb(if on { TEXT() } else { 0xb4b4b8 })))
             .child(div().flex_1().min_w_0().overflow_hidden().child(name))
-            .child(div().text_xs().text_color(rgb(DIM)).child(count))
+            .child(div().text_xs().text_color(rgb(DIM())).child(count))
     }
 
     fn chips(
@@ -281,8 +281,8 @@ impl Lumen {
                     .rounded_md()
                     .text_xs()
                     .cursor_pointer()
-                    .bg(rgb(if on { ACCENT } else { 0x2a2a2e }))
-                    .hover(|s| s.bg(rgb(if on { ACCENT } else { 0x36363b })))
+                    .bg(rgb(if on { ACCENT() } else { super::BTN() }))
+                    .hover(|s| s.bg(rgb(if on { ACCENT() } else { super::BTN_HOVER() })))
                     .child(name)
                     .on_click(cx.listener(move |view, _, _, cx| {
                         set(view, v);
@@ -301,7 +301,7 @@ impl Lumen {
             .mb_1()
             .text_xs()
             .font_weight(gpui::FontWeight::SEMIBOLD)
-            .text_color(rgb(DIM))
+            .text_color(rgb(DIM()))
             .child(name)
     }
 
@@ -317,9 +317,9 @@ impl Lumen {
             .flex_col()
             .gap(px(2.))
             .p_2()
-            .bg(rgb(PANEL))
+            .bg(rgb(PANEL()))
             .border_r_1()
-            .border_color(rgb(LINE))
+            .border_color(rgb(LINE()))
             .overflow_y_scroll()
             .child(self.heading_row("ライブラリ").mt_0())
             .child(
@@ -417,7 +417,7 @@ impl Lumen {
             col = col.child(
                 div()
                     .text_xs()
-                    .text_color(rgb(DIM))
+                    .text_color(rgb(DIM()))
                     .child("サーバーに接続すると、写真とアルバムをここから開けます。"),
             );
         }
@@ -459,9 +459,9 @@ impl Lumen {
                     .rounded_md()
                     .text_xs()
                     .cursor_pointer()
-                    .text_color(rgb(if on { TEXT } else { 0xb4b4b8 }))
+                    .text_color(rgb(if on { TEXT() } else { 0xb4b4b8 }))
                     .when(on, |d| d.bg(rgb(0x2f2f34)))
-                    .hover(|s| s.bg(rgb(0x2a2a2e)))
+                    .hover(|s| s.bg(rgb(super::BTN())))
                     .child(*name)
                     .on_click(cx.listener(move |v, _, _, cx| {
                         v.sort = i;
@@ -493,7 +493,7 @@ impl Lumen {
                 .into_any_element(),
             Some(Thumb::Failed(_)) => div()
                 .text_xs()
-                .text_color(rgb(DIM))
+                .text_color(rgb(DIM()))
                 .child("表示できません")
                 .into_any_element(),
             _ => div().into_any_element(),
@@ -542,14 +542,14 @@ impl Lumen {
                 div()
                     .size_full()
                     .rounded_md()
-                    .bg(rgb(0x1e1e21))
+                    .bg(rgb(super::BG()))
                     .border_2()
                     .border_color(rgb(if current {
-                        ACCENT
+                        super::theme::HIGHLIGHT()
                     } else if selected {
-                        0x3f6fb5
+                        ACCENT()
                     } else {
-                        0x1e1e21
+                        super::BG()
                     }))
                     .p(px(4.))
                     .flex()
@@ -624,7 +624,7 @@ impl Lumen {
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_color(rgb(DIM))
+                .text_color(rgb(DIM()))
                 .child(if self.listing {
                     "読み込み中…"
                 } else if self.source == "local" {
@@ -699,9 +699,9 @@ impl Lumen {
             .items_center()
             .gap_1()
             .px_3()
-            .bg(rgb(PANEL))
+            .bg(rgb(PANEL()))
             .border_t_1()
-            .border_color(rgb(LINE))
+            .border_color(rgb(LINE()))
             .text_sm();
         for n in 1..=5i64 {
             let on = n <= rating;
@@ -744,7 +744,7 @@ impl Lumen {
                     .id("bar-fav")
                     .px_2()
                     .cursor_pointer()
-                    .child(icon("heart", 16.).text_color(rgb(if fav { 0xe66061 } else { DIM })))
+                    .child(icon("heart", 16.).text_color(rgb(if fav { 0xe66061 } else { DIM() })))
                     .on_click(cx.listener(|v, _, _, cx| {
                         v.toggle_favorite();
                         cx.notify();
@@ -763,7 +763,7 @@ impl Lumen {
                 .child(
                     div()
                         .text_xs()
-                        .text_color(rgb(DIM))
+                        .text_color(rgb(DIM()))
                         .mr_2()
                         .child(format!("{n}{more} 枚{sel}")),
                 )
