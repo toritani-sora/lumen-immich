@@ -710,7 +710,13 @@ impl Lumen {
             .border_l_1()
             .border_color(rgb(LINE))
             .overflow_y_scroll()
-            .when(self.prefs.hist, |d| d.child(self.histogram_view()));
+            .when(self.prefs.hist, |d| {
+                d.child(match self.scope_view() {
+                    Some(s) => s,
+                    None => self.histogram_view(),
+                })
+                .child(self.meter_controls(cx))
+            });
         let Some(p) = &self.photo else {
             return col;
         };
@@ -994,6 +1000,7 @@ impl Lumen {
             cx,
             move |v, value, window, cx| v.white_balance(value, use_kelvin, window, cx),
         )];
+        rows.push(self.picker_button(cx));
         if use_kelvin {
             let shot = p["wb"]["temp"].as_f64().unwrap_or(6500.).round() as f32;
             rows.push(self.slider(

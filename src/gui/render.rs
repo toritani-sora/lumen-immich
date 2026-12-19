@@ -33,6 +33,8 @@ pub(crate) struct Frame {
     pub histogram: [[u32; 256]; 3],
     /// Mean red, green and blue (0–255), for the automatic white balance.
     pub mean: [f32; 3],
+    /// The pixels, for the measurements (exact frames only).
+    pub rgb: Option<Arc<image::RgbImage>>,
 }
 
 #[derive(Default)]
@@ -96,6 +98,18 @@ pub(crate) fn bgra(rgb: &image::RgbImage) -> Arc<RenderImage> {
     )]))
 }
 
+/// RGBA bytes (straight alpha) as an image for the screen.
+pub(crate) fn bgra_rgba(w: u32, h: u32, rgba: &[u8]) -> Arc<RenderImage> {
+    let mut out = Vec::with_capacity(rgba.len());
+    for p in rgba.as_chunks::<4>().0 {
+        out.extend_from_slice(&[p[2], p[1], p[0], p[3]]);
+    }
+    let buffer = image::RgbaImage::from_raw(w, h, out).expect("same size");
+    Arc::new(RenderImage::new(smallvec::smallvec![image::Frame::new(
+        buffer
+    )]))
+}
+
 fn histogram(rgb: &image::RgbImage) -> ([[u32; 256]; 3], [f32; 3]) {
     let mut bins = [[0u32; 256]; 3];
     let mut sum = [0f64; 3];
@@ -124,6 +138,7 @@ fn run_job(job: Job, s: &App, deliver: &Deliver) {
             histogram,
             mean,
             image: bgra(&rgb),
+            rgb: (!job.live).then(|| Arc::new(rgb)),
         }
     });
     let took = started.elapsed();

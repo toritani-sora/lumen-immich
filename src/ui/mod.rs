@@ -11,7 +11,7 @@ mod grade;
 mod masks;
 #[path = "../../rust/meters/lib.rs"]
 #[allow(dead_code)]
-mod meters;
+pub(crate) mod meters;
 mod prefs;
 mod scopes;
 mod widgets;

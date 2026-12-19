@@ -14,6 +14,7 @@ mod library;
 mod masks;
 mod prefs;
 mod render;
+mod scopes;
 mod tools;
 
 use crate::library::App;
@@ -164,6 +165,14 @@ pub(crate) struct Lumen {
     curve_bounds: Rc<std::cell::Cell<Bounds<gpui::Pixels>>>,
     curve_drag: Option<usize>,
     grade_range: usize,
+    last_rgb: Option<Arc<image::RgbImage>>,
+    overlay: Option<Arc<RenderImage>>,
+    scope_image: Option<Arc<RenderImage>>,
+    peaking: bool,
+    clip_lo: bool,
+    clip_hi: bool,
+    scope: bool,
+    picker: bool,
     zoom: bool,
     pan: [f32; 2],
     pan_drag: Option<(gpui::Point<gpui::Pixels>, [f32; 2])>,
@@ -443,6 +452,14 @@ impl Lumen {
             curve_bounds: Rc::default(),
             curve_drag: None,
             grade_range: 0,
+            last_rgb: None,
+            overlay: None,
+            scope_image: None,
+            peaking: false,
+            clip_lo: false,
+            clip_hi: false,
+            scope: false,
+            picker: false,
             zoom: false,
             pan: [0., 0.],
             pan_drag: None,
@@ -744,6 +761,12 @@ impl Lumen {
                 self.mean = Some(f.mean);
                 if let Some(old) = self.frame.replace(f.image) {
                     cx.drop_image(old, None);
+                }
+                if !r.live {
+                    self.last_rgb = f.rgb;
+                    if self.peaking || self.clip_lo || self.clip_hi || self.scope {
+                        self.refresh_overlay(cx);
+                    }
                 }
                 // The library thumbnail follows the latest exact render.
                 if !r.live
@@ -1135,7 +1158,11 @@ impl Lumen {
                     .overflow_hidden()
                     .on_mouse_down(
                         gpui::MouseButton::Left,
-                        cx.listener(|v, ev, _, cx| {
+                        cx.listener(|v, ev, window, cx| {
+                            if v.picker_down(ev, window, cx) {
+                                cx.notify();
+                                return;
+                            }
                             v.crop_down(ev, cx);
                             v.mask_down(ev, cx);
                             v.zoom_down(ev, cx);
@@ -1160,6 +1187,7 @@ impl Lumen {
                             .child(picture)
                             .into_any_element()
                     })
+                    .children(self.overlay_layer(zoomed))
                     .when(self.tool == Tool::Crop && self.frame.is_some(), |d| {
                         d.child(self.crop_overlay())
                     })
