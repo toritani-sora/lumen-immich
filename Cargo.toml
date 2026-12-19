@@ -40,14 +40,10 @@ hyper-util = {version="0.1",features=["tokio","service"]}
 [target.'cfg(windows)'.dependencies]
 windows-sys = {version="0.61",features=["Win32_UI_WindowsAndMessaging"]}
 
-# The native editor (egui). Android keeps its WebView screens.
-[target.'cfg(not(target_os = "android"))'.dependencies]
-eframe = {version="0.38",default-features=false,features=["glow","default_fonts"]}
-rfd = {version="0.18",default-features=false,features=["xdg-portal"]}
-
-# The GPUI desktop editor (the default; the egui one stays behind --egui for now).
+# The desktop editor (GPUI). Android keeps its WebView screens.
 # The platform crates are named directly: gpui_platform also pulls in its web
-# backend, whose pinned dependencies conflict with egui's during the move.
+# backend, which the desktop app does not need.
+[target.'cfg(not(target_os = "android"))'.dependencies]
 gpui = "=0.3.0"
 gpui-component = "1.0.0"
 smallvec = "1"
@@ -61,7 +57,6 @@ version = "=0.3.0"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gpui_platform_linux = {version="=0.3.0", default-features=false, features=["x11","wayland"]}
-eframe = {version="0.38",default-features=false,features=["glow","default_fonts","x11","wayland"]}
 
 [build-dependencies]
 winresource = "0.1"

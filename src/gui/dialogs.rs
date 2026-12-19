@@ -1,6 +1,6 @@
 //! Dialogs of the GPUI editor: Immich connection and export; adding photos
 //! from files or by dropping them on the window. Options and texts follow
-//! the egui editor and the browser.
+//! the browser.
 use super::develop::spec;
 use super::{ACCENT, DIM, LINE, Lumen, Msg, PANEL, TEXT, button, text};
 use crate::photo::Export;

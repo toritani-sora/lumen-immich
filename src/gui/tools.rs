@@ -1,5 +1,4 @@
 //! The tool rail and the panels other than develop: presets and info.
-//! Tools that have not moved yet say so and point to the egui editor.
 use super::develop::PROFILES;
 use super::{ACCENT, DIM, EDITOR_W, LINE, Lumen, Msg, PANEL, TEXT, button, text};
 use gpui::{AnyElement, Context, SharedString, Svg, div, prelude::*, px, rgb, svg};

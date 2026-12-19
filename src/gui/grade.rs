@@ -1,5 +1,5 @@
 //! The colour page (node grading) of the GPUI editor. The stored `gradeGraph`
-//! is the same JSON the browser and the egui editor edit; parameter keys,
+//! is the same JSON the browser edits; parameter keys,
 //! ranges and defaults follow `static/grade-tools.js`.
 //!
 //! Sliders here use keys of the form `grade.<param>` (a number),

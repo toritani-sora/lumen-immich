@@ -1,5 +1,5 @@
 //! The tone curve editor of the GPUI develop panel. Click adds a point,
-//! dragging moves it and a right click removes it, as in the egui editor.
+//! dragging moves it and a right click removes it, as in the browser.
 use super::{DIM, Lumen, Want};
 use gpui::{
     AnyElement, BorderStyle, Bounds, Context, MouseButton, MouseDownEvent, PathBuilder, Pixels,

@@ -1,9 +1,7 @@
-//! The desktop editor drawn with GPUI (the default; `--egui` opens the old one).
+//! The desktop editor, drawn with GPUI.
 //!
 //! It shares the studio, the renderer settings and the saved edits with the
-//! egui editor and the browser, so a photo edited in one shows the same in the
-//! others. Screens move here from `crate::ui` one by one; once all of them
-//! have, the egui editor goes away.
+//! browser, so a photo edited in one shows the same in the other.
 mod actions;
 mod check;
 mod compare;
@@ -11,10 +9,14 @@ mod crop;
 mod curve;
 mod develop;
 mod dialogs;
+mod filter_model;
 mod filters;
 mod grade;
 mod library;
 mod masks;
+#[path = "../../rust/meters/lib.rs"]
+#[allow(dead_code)]
+mod meters;
 mod prefs;
 mod render;
 mod scopes;
@@ -56,7 +58,7 @@ actions!(
     ]
 );
 
-/// Sizes a live frame may take, as in the egui editor.
+/// Sizes a live frame may take.
 const LIVE_STEPS: [f32; 9] = [400., 560., 720., 960., 1280., 1600., 2048., 2560., 3200.];
 const MAC: bool = cfg!(target_os = "macos");
 const THUMB_RETRY: Duration = Duration::from_secs(15);
@@ -178,7 +180,7 @@ pub(crate) struct Lumen {
     grade_range: usize,
     cull: bool,
     pair: Option<String>,
-    adv: crate::ui::filters::Adv,
+    adv: filter_model::Adv,
     filter_presets: Vec<V>,
     filter_inputs: HashMap<String, Entity<gpui_component::input::InputState>>,
     filter_facet: Option<&'static str>,

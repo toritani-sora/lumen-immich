@@ -4,8 +4,6 @@ mod gui;
 mod library;
 mod mobile;
 mod photo;
-#[cfg(not(target_os = "android"))]
-mod ui;
 use crate::library::{App, QueryMap, Studio};
 use crate::photo::{Download, Export};
 use anyhow::{Context, Result, bail, ensure};
@@ -554,15 +552,7 @@ fn launch() -> Result<()> {
                 })
                 .await
         });
-        // The GPUI editor is the default; --egui opens the previous one
-        // while it is still shipped.
-        let egui =
-            env::args().any(|a| a == "--egui") || env::var("LUMEN_EGUI").is_ok_and(|v| v == "1");
-        let result = if egui {
-            ui::run(studio, &url, smoke)
-        } else {
-            gui::run(studio, &url, smoke)
-        };
+        let result = gui::run(studio, &url, smoke);
         let _ = shutdown.send(());
         runtime
             .block_on(async { tokio::time::timeout(Duration::from_secs(5), task).await })

@@ -1,5 +1,5 @@
 //! The develop panel of the GPUI editor: histogram, profile and the
-//! adjustment groups, each bound to the same edit keys as the egui editor
+//! adjustment groups, each bound to the same edit keys as the browser
 //! and the browser.
 use super::{ACCENT, DIM, EDITOR_W, LINE, Lumen, PANEL, TEXT, Want, button, text};
 use gpui::{
@@ -369,7 +369,7 @@ impl Lumen {
                     .text_color(rgb(TEXT))
                     .child(div().flex_1().child(s.name))
                     .child(div().text_color(rgb(DIM)).child(shown))
-                    // Double-click the name to reset, as in the egui editor.
+                    // Double-click the name to reset, as in the browser.
                     .on_click(cx.listener(move |v, ev: &ClickEvent, window, cx| {
                         if ev.click_count() < 2 {
                             return;

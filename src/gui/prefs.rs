@@ -1,5 +1,5 @@
 //! Preferences, the usage dialog and single-key shortcuts of the GPUI
-//! editor. Preferences use the same file as the egui editor.
+//! editor. Preferences are kept in `native-prefs.json`.
 use super::dialogs::Dialog;
 use super::tools::Tool;
 use super::{DIM, Lumen, TEXT, button};
@@ -253,7 +253,7 @@ impl Lumen {
         rows
     }
 
-    /// Single keys of the egui editor and the browser. Nothing fires while a
+    /// Single keys, as in the browser. Nothing fires while a
     /// field has the keyboard or a dialog is open.
     pub(super) fn on_key(
         &mut self,

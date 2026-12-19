@@ -1,6 +1,6 @@
 //! Background renderers for the GPUI editor: one thread for live frames while
 //! a control moves, one for the exact 16-bit render once it settles. The same
-//! scheme as the egui editor, delivering BGRA images that GPUI draws as is.
+//! scheme as before, delivering BGRA images that GPUI draws as is.
 use crate::library::App;
 use gpui::RenderImage;
 use serde_json::Value as V;

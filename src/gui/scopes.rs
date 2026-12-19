@@ -1,5 +1,5 @@
 //! Live measurements of the GPUI editor, from the same `rust/meters` code as
-//! the browser and the egui editor: clipping markers, focus peaking, the
+//! the browser: clipping markers, focus peaking, the
 //! vectorscope and the white-balance eyedropper.
 use super::tools::Tool;
 use super::{ACCENT, Lumen, Want, render::bgra_rgba};
@@ -11,8 +11,7 @@ use image::RgbImage;
 use serde_json::json;
 use std::sync::Arc;
 
-// The egui editor holds the module (its symbols are exported once).
-use crate::ui::meters;
+use super::meters;
 
 /// Copies the frame into the meters buffer and returns its width.
 fn load(img: &RgbImage) -> usize {

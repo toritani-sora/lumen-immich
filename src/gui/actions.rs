@@ -5,7 +5,6 @@ use super::develop::spec;
 use super::dialogs::Dialog;
 use super::tools::{Naming, Tool, icon};
 use super::{ACCENT, DIM, LINE, Lumen, Msg, PANEL, TEXT, Want, button, text};
-use crate::ui::actions::{DEGHOST, MERGE_MODES, PROJECTIONS, edit_groups};
 use anyhow::Result;
 use gpui::{
     AnyElement, Context, PathPromptOptions, SharedString, Window, div, prelude::*, px, rgb,
@@ -775,3 +774,128 @@ impl Lumen {
         ]
     }
 }
+
+type Group = (&'static str, Vec<String>);
+
+fn names(list: &[&str]) -> Vec<String> {
+    list.iter().map(|s| (*s).to_owned()).collect()
+}
+
+fn indexed(prefix: &[&str], n: usize) -> Vec<String> {
+    (0..n)
+        .flat_map(|i| prefix.iter().map(move |k| format!("{k}{i}")))
+        .collect()
+}
+
+/// The same item groups as the browser's "paste by item" chooser.
+pub(crate) fn edit_groups() -> Vec<Group> {
+    vec![
+        ("露光量", names(&["exposure"])),
+        (
+            "ライト（露光量以外）",
+            names(&["contrast", "highlights", "shadows", "whites", "blacks"]),
+        ),
+        ("ホワイトバランス", names(&["tempKelvin", "temp", "tint"])),
+        ("彩度", names(&["saturation", "vibrance"])),
+        (
+            "カーブ",
+            names(&["curve", "redCurve", "greenCurve", "blueCurve"]),
+        ),
+        (
+            "プロファイル・白黒",
+            names(&["profile", "profileAmount", "bw"]),
+        ),
+        ("カラーミキサー", indexed(&["hue", "sat", "lum", "bw"], 8)),
+        (
+            "カラーグレーディング",
+            names(&["blending", "balance"])
+                .into_iter()
+                .chain(indexed(&["gradeHue", "gradeSat", "gradeLum"], 4))
+                .collect(),
+        ),
+        ("カラーノード", names(&["gradeGraph"])),
+        (
+            "効果",
+            names(&[
+                "texture",
+                "clarity",
+                "dehaze",
+                "vignette",
+                "vignetteMidpoint",
+                "vignetteFeather",
+                "vignetteRoundness",
+                "grain",
+                "grainSize",
+                "grainRoughness",
+            ]),
+        ),
+        ("光彩", names(&["glow", "glowStyle", "radius"])),
+        (
+            "シャープ",
+            names(&[
+                "sharpen",
+                "sharpenRadius",
+                "sharpenDetail",
+                "sharpenMasking",
+            ]),
+        ),
+        ("ノイズ軽減", names(&["noise", "colorNoise"])),
+        ("AI ノイズ除去", names(&["ai"])),
+        (
+            "レンズ補正",
+            names(&[
+                "removeCA",
+                "lensProfile",
+                "distortion",
+                "vignetting",
+                "caRed",
+                "caBlue",
+            ]),
+        ),
+        (
+            "レンズぼかし",
+            names(&[
+                "blur",
+                "focus",
+                "lensBlur",
+                "bokeh",
+                "blurTransition",
+                "focusShape",
+            ]),
+        ),
+        (
+            "ジオメトリ",
+            names(&[
+                "vertical",
+                "horizontal",
+                "aspect",
+                "scale",
+                "offsetX",
+                "offsetY",
+            ]),
+        ),
+        (
+            "切り抜き・回転",
+            names(&["crop", "turn", "angle", "flipX", "flipY"]),
+        ),
+        ("マスク", names(&["masks"])),
+        ("修復・削除", names(&["heal", "aiHeal"])),
+    ]
+}
+
+pub(crate) const MERGE_MODES: [(&str, &str); 3] = [
+    ("hdr", "HDR"),
+    ("panorama", "パノラマ"),
+    ("hdr-panorama", "HDR パノラマ（3 枚組）"),
+];
+pub(crate) const DEGHOST: [(&str, &str); 4] = [
+    ("none", "なし"),
+    ("low", "弱"),
+    ("medium", "中"),
+    ("high", "強"),
+];
+pub(crate) const PROJECTIONS: [(&str, &str); 3] = [
+    ("spherical", "球面法"),
+    ("cylindrical", "円筒法"),
+    ("perspective", "遠近法"),
+];

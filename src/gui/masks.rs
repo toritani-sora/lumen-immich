@@ -1,6 +1,6 @@
 //! Masks and delete (heal) in the GPUI editor: both panels, and painting,
 //! placing gradients and drawing strokes on the photo. The data format and
-//! ranges are those of the egui editor and the browser.
+//! ranges are those of the browser.
 use super::develop::spec;
 use super::tools::{Tool, icon};
 use super::{ACCENT, DIM, Lumen, TEXT, Want, button};

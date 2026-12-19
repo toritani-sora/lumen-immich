@@ -1,5 +1,5 @@
 //! Culling (the photo alone, for rating quickly) and side-by-side comparison
-//! with another photo of the library, as in the egui editor.
+//! with another photo of the library.
 use super::tools::Tool;
 use super::{DIM, Lumen, Thumb, text};
 use gpui::{AnyElement, ObjectFit, div, img, prelude::*, px, relative, rgb};

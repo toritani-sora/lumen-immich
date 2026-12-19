@@ -1,11 +1,10 @@
 //! The advanced library filter of the GPUI editor (text, attributes, ranges,
-//! dates, lists) and saved filters. The conditions and the saved file are
-//! those of the egui editor, and they run on the loaded items as in the browser.
+//! dates, lists) and saved filters. The conditions run on the loaded items as in the browser.
 use super::dialogs::Dialog;
-use super::{ACCENT, DIM, Lumen, TEXT, button, text};
-use crate::ui::filters::{
+use super::filter_model::{
     Adv, FACETS, MULTI, RANGES, TEXT_FIELDS, TEXT_MODES, TRIS, facet_name, values_of,
 };
+use super::{ACCENT, DIM, Lumen, TEXT, button, text};
 use gpui::{AnyElement, Context, Entity, SharedString, Window, div, prelude::*, px, rgb};
 use gpui_component::input::{Input, InputEvent, InputState};
 use serde_json::{Value as V, json};
