@@ -45,7 +45,22 @@ windows-sys = {version="0.61",features=["Win32_UI_WindowsAndMessaging"]}
 eframe = {version="0.38",default-features=false,features=["glow","default_fonts"]}
 rfd = {version="0.18",default-features=false,features=["xdg-portal"]}
 
+# The GPUI editor, replacing the egui one screen by screen (run with --gpui).
+# The platform crates are named directly: gpui_platform also pulls in its web
+# backend, whose pinned dependencies conflict with egui's during the move.
+gpui = "=0.3.0"
+gpui-component = "1.0.0"
+smallvec = "1"
+futures = "0.3"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+gpui_platform_macos = {version="=0.3.0", default-features=false, features=["runtime_shaders"]}
+
+[target.'cfg(windows)'.dependencies.gpui_platform_windows]
+version = "=0.3.0"
+
 [target.'cfg(target_os = "linux")'.dependencies]
+gpui_platform_linux = {version="=0.3.0", default-features=false, features=["x11","wayland"]}
 eframe = {version="0.38",default-features=false,features=["glow","default_fonts","x11","wayland"]}
 
 [build-dependencies]

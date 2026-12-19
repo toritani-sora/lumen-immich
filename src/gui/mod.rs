@@ -1,0 +1,1230 @@
+//! The desktop editor drawn with GPUI (started with `--gpui`).
+//!
+//! It shares the studio, the renderer settings and the saved edits with the
+//! egui editor and the browser, so a photo edited in one shows the same in the
+//! others. Screens move here from `crate::ui` one by one; once all of them
+//! have, the egui editor goes away.
+mod render;
+
+use crate::library::{App, QueryMap};
+use anyhow::Result;
+use futures::{StreamExt, channel::mpsc};
+use gpui::{
+    AnyElement, App as Cx, Bounds, Context, Entity, FocusHandle, KeyBinding, ObjectFit,
+    RenderImage, ScrollStrategy, SharedString, Size, UniformListScrollHandle, Window, WindowBounds,
+    WindowOptions, actions, div, img, prelude::*, px, rgb, size, uniform_list,
+};
+use gpui_component::{
+    Root, Theme, ThemeMode, VirtualListScrollHandle, h_virtual_list,
+    slider::{Slider, SliderEvent, SliderState},
+};
+use render::{Job, Rendered, Renderer};
+use serde_json::{Value as V, json};
+use std::{
+    collections::HashMap,
+    rc::Rc,
+    sync::{Arc, Condvar, Mutex},
+    time::{Duration, Instant},
+};
+
+actions!(lumen, [Next, Previous, Undo, Redo, ToggleGrid]);
+
+/// Sizes a live frame may take, as in the egui editor.
+const LIVE_STEPS: [f32; 9] = [400., 560., 720., 960., 1280., 1600., 2048., 2560., 3200.];
+const MAC: bool = cfg!(target_os = "macos");
+const THUMB_RETRY: Duration = Duration::from_secs(15);
+const CELL: f32 = 168.;
+const STRIP: f32 = 92.;
+const LIBRARY_W: f32 = 200.;
+const EDITOR_W: f32 = 320.;
+
+/// One develop slider bound to an edit key.
+struct Control {
+    key: &'static str,
+    name: &'static str,
+    group: &'static str,
+    min: f32,
+    max: f32,
+    step: f32,
+}
+
+const CONTROLS: &[Control] = &[
+    Control {
+        key: "exposure",
+        name: "露光量",
+        group: "ライト",
+        min: -5.,
+        max: 5.,
+        step: 0.01,
+    },
+    Control {
+        key: "contrast",
+        name: "コントラスト",
+        group: "ライト",
+        min: -100.,
+        max: 100.,
+        step: 1.,
+    },
+    Control {
+        key: "highlights",
+        name: "ハイライト",
+        group: "ライト",
+        min: -100.,
+        max: 100.,
+        step: 1.,
+    },
+    Control {
+        key: "shadows",
+        name: "シャドウ",
+        group: "ライト",
+        min: -100.,
+        max: 100.,
+        step: 1.,
+    },
+    Control {
+        key: "whites",
+        name: "白レベル",
+        group: "ライト",
+        min: -100.,
+        max: 100.,
+        step: 1.,
+    },
+    Control {
+        key: "blacks",
+        name: "黒レベル",
+        group: "ライト",
+        min: -100.,
+        max: 100.,
+        step: 1.,
+    },
+    Control {
+        key: "temp",
+        name: "色温度",
+        group: "カラー",
+        min: -100.,
+        max: 100.,
+        step: 1.,
+    },
+    Control {
+        key: "tint",
+        name: "色かぶり補正",
+        group: "カラー",
+        min: -100.,
+        max: 100.,
+        step: 1.,
+    },
+    Control {
+        key: "vibrance",
+        name: "自然な彩度",
+        group: "カラー",
+        min: -100.,
+        max: 100.,
+        step: 1.,
+    },
+    Control {
+        key: "saturation",
+        name: "彩度",
+        group: "カラー",
+        min: -100.,
+        max: 100.,
+        step: 1.,
+    },
+];
+
+pub(crate) enum Msg {
+    Status(Result<V>),
+    Listed {
+        seq: u64,
+        result: Result<V>,
+    },
+    Photo {
+        seq: u64,
+        result: Result<V>,
+    },
+    Thumb {
+        id: String,
+        image: Result<Arc<RenderImage>>,
+    },
+    Rendered(Box<Rendered>),
+    Saved(Result<V>),
+}
+
+enum Thumb {
+    Loading,
+    Ready(Arc<RenderImage>),
+    Failed(Instant),
+}
+
+struct Photo {
+    id: String,
+    v: V,
+    edits: V,
+    saved: V,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Want {
+    Live,
+    Sharp,
+    Exact,
+}
+
+pub(crate) struct Lumen {
+    s: App,
+    tx: mpsc::UnboundedSender<Msg>,
+    renderer: Arc<Renderer>,
+    thumb_queue: Arc<(Mutex<Vec<String>>, Condvar)>,
+    focus: FocusHandle,
+    status: V,
+    source: String,
+    items: Vec<V>,
+    total: u64,
+    list_seq: u64,
+    listing: bool,
+    grid: bool,
+    thumbs: HashMap<String, Thumb>,
+    photo: Option<Photo>,
+    photo_seq: u64,
+    frame: Option<Arc<RenderImage>>,
+    frame_size: [u32; 2],
+    shown_seq: u64,
+    shown_exact: bool,
+    render_seq: u64,
+    live_size: f32,
+    live_vote: i32,
+    stage_px: f32,
+    sliders: Vec<Entity<SliderState>>,
+    gesture: Option<V>,
+    undo: Vec<(String, V)>,
+    redo: Vec<(String, V)>,
+    grid_scroll: UniformListScrollHandle,
+    strip_scroll: VirtualListScrollHandle,
+    follow: bool,
+    note: Option<(String, Instant)>,
+    busy: Option<String>,
+}
+
+/// Opens the GPUI editor and runs until its window closes.
+pub fn run(s: App, _web: &str) -> Result<()> {
+    gpui::Application::with_platform(platform()).run(move |cx: &mut Cx| {
+        gpui_component::init(cx);
+        Theme::change(ThemeMode::Dark, None, cx);
+        cx.bind_keys([
+            KeyBinding::new("right", Next, Some("Lumen")),
+            KeyBinding::new("left", Previous, Some("Lumen")),
+            KeyBinding::new(if MAC { "cmd-z" } else { "ctrl-z" }, Undo, Some("Lumen")),
+            KeyBinding::new(
+                if MAC { "cmd-shift-z" } else { "ctrl-shift-z" },
+                Redo,
+                Some("Lumen"),
+            ),
+            KeyBinding::new("g", ToggleGrid, Some("Lumen")),
+        ]);
+        cx.on_window_closed(|cx, _| cx.quit()).detach();
+        let bounds = Bounds::centered(None, size(px(1440.), px(900.)), cx);
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            titlebar: Some(gpui::TitlebarOptions {
+                title: Some("Lumen".into()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let s = s.clone();
+        cx.open_window(options, move |window, cx| {
+            let view = cx.new(|cx| Lumen::new(s, window, cx));
+            let focus = view.read(cx).focus.clone();
+            window.focus(&focus, cx);
+            cx.new(|cx| Root::new(view, window, cx))
+        })
+        .detach_and_log_err(cx);
+        cx.activate(true);
+    });
+    Ok(())
+}
+
+fn platform() -> Rc<dyn gpui::Platform> {
+    #[cfg(target_os = "macos")]
+    return Rc::new(gpui_platform_macos::MacPlatform::new(false));
+    #[cfg(windows)]
+    return Rc::new(gpui_platform_windows::WindowsPlatform::new(false).expect("Windows platform"));
+    #[cfg(all(unix, not(target_os = "macos")))]
+    return gpui_platform_linux::current_platform(false);
+}
+
+fn text(v: &V, k: &str) -> String {
+    v[k].as_str().unwrap_or_default().to_owned()
+}
+
+fn decode(bytes: &[u8]) -> Result<Arc<RenderImage>> {
+    Ok(render::bgra(&image::load_from_memory(bytes)?.into_rgb8()))
+}
+
+impl Lumen {
+    fn new(s: App, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let (tx, mut rx) = mpsc::unbounded::<Msg>();
+        let deliver = {
+            let tx = tx.clone();
+            Arc::new(move |r: Rendered| {
+                let _ = tx.unbounded_send(Msg::Rendered(Box::new(r)));
+            })
+        };
+        let renderer = render::start(&s, deliver);
+        let thumb_queue = Arc::new((Mutex::new(Vec::<String>::new()), Condvar::new()));
+        for _ in 0..3 {
+            let (q, s, tx) = (thumb_queue.clone(), s.clone(), tx.clone());
+            std::thread::spawn(move || {
+                loop {
+                    let id = {
+                        let mut list = q.0.lock().unwrap();
+                        while list.is_empty() {
+                            list = q.1.wait(list).unwrap();
+                        }
+                        list.pop().unwrap()
+                    };
+                    let image = s
+                        .photo(&id)
+                        .and_then(|p| s.thumbnail(&p, false))
+                        .and_then(|(bytes, _)| decode(&bytes));
+                    if tx.unbounded_send(Msg::Thumb { id, image }).is_err() {
+                        break;
+                    }
+                }
+            });
+        }
+        cx.spawn_in(window, async move |this, cx| {
+            while let Some(msg) = rx.next().await {
+                let mut batch = vec![msg];
+                // Take everything already waiting, then draw once.
+                while let Ok(m) = rx.try_recv() {
+                    batch.push(m);
+                }
+                let alive = this.update_in(cx, |view, window, cx| {
+                    for m in batch {
+                        view.receive(m, window, cx);
+                    }
+                    cx.notify();
+                });
+                if alive.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+
+        let mut sliders = Vec::new();
+        for (i, c) in CONTROLS.iter().enumerate() {
+            let state = cx.new(|_| {
+                SliderState::new()
+                    .min(c.min)
+                    .max(c.max)
+                    .step(c.step)
+                    .default_value(0.)
+            });
+            cx.subscribe(&state, move |view: &mut Lumen, _, ev: &SliderEvent, cx| {
+                view.on_slider(i, ev, cx);
+            })
+            .detach();
+            sliders.push(state);
+        }
+
+        let last = std::fs::read(s.home.join("native-ui.json"))
+            .ok()
+            .and_then(|b| serde_json::from_slice::<V>(&b).ok());
+        let mut source = last.as_ref().map(|l| text(l, "source")).unwrap_or_default();
+        if source.is_empty() {
+            source = "sample".into();
+        }
+        let mut view = Self {
+            s,
+            tx,
+            renderer,
+            thumb_queue,
+            focus: cx.focus_handle(),
+            status: json!({}),
+            source,
+            items: Vec::new(),
+            total: 0,
+            list_seq: 0,
+            listing: false,
+            grid: false,
+            thumbs: HashMap::new(),
+            photo: None,
+            photo_seq: 0,
+            frame: None,
+            frame_size: [0, 0],
+            shown_seq: 0,
+            shown_exact: false,
+            render_seq: 0,
+            live_size: 960.,
+            live_vote: 0,
+            stage_px: 1000.,
+            sliders,
+            gesture: None,
+            undo: Vec::new(),
+            redo: Vec::new(),
+            grid_scroll: UniformListScrollHandle::new(),
+            strip_scroll: VirtualListScrollHandle::new(),
+            follow: false,
+            note: None,
+            busy: None,
+        };
+        let s = view.s.clone();
+        view.job(move || Msg::Status(s.status()));
+        view.load_list();
+        view
+    }
+
+    fn job(&self, f: impl FnOnce() -> Msg + Send + 'static) {
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let _ = tx.unbounded_send(f());
+        });
+    }
+
+    fn toast(&mut self, text: impl Into<String>) {
+        self.note = Some((text.into(), Instant::now()));
+    }
+
+    // ----- library -------------------------------------------------------
+
+    fn load_list(&mut self) {
+        self.flush_save();
+        self.list_seq += 1;
+        let seq = self.list_seq;
+        let mut q = QueryMap::new();
+        q.insert("source".into(), self.source.clone());
+        q.insert("page".into(), "1".into());
+        self.listing = true;
+        let s = self.s.clone();
+        self.job(move || Msg::Listed {
+            seq,
+            result: s.list(&q),
+        });
+    }
+
+    fn set_source(&mut self, source: &str) {
+        if self.source == source && !self.items.is_empty() {
+            return;
+        }
+        self.source = source.into();
+        self.items.clear();
+        self.photo = None;
+        self.frame = None;
+        self.load_list();
+        self.remember();
+    }
+
+    fn remember(&self) {
+        let _ = std::fs::write(
+            self.s.home.join("native-ui.json"),
+            json!({"source": self.source, "album": "", "id": self.photo.as_ref().map(|p| p.id.clone())})
+                .to_string(),
+        );
+    }
+
+    fn position(&self) -> Option<usize> {
+        let id = &self.photo.as_ref()?.id;
+        self.items.iter().position(|i| i["id"].as_str() == Some(id))
+    }
+
+    fn open(&mut self, id: &str) {
+        self.flush_save();
+        self.photo_seq += 1;
+        let seq = self.photo_seq;
+        let (s, id) = (self.s.clone(), id.to_owned());
+        self.busy = Some("写真を開いています".into());
+        self.job(move || Msg::Photo {
+            seq,
+            result: s.photo(&id),
+        });
+    }
+
+    fn step(&mut self, delta: i64) {
+        let Some(pos) = self.position() else { return };
+        let to = pos as i64 + delta;
+        if to < 0 || to >= self.items.len() as i64 {
+            return;
+        }
+        let id = text(&self.items[to as usize], "id");
+        self.open(&id);
+    }
+
+    fn want_thumb(&mut self, id: &str) {
+        let retry = match self.thumbs.get(id) {
+            None => true,
+            Some(Thumb::Failed(at)) => at.elapsed() > THUMB_RETRY,
+            _ => false,
+        };
+        if retry {
+            self.thumbs.insert(id.to_owned(), Thumb::Loading);
+            self.thumb_queue.0.lock().unwrap().push(id.to_owned());
+            self.thumb_queue.1.notify_one();
+        }
+    }
+
+    // ----- editing -------------------------------------------------------
+
+    fn value(&self, key: &str) -> f32 {
+        self.photo
+            .as_ref()
+            .and_then(|p| p.edits[key].as_f64())
+            .unwrap_or(0.) as f32
+    }
+
+    fn on_slider(&mut self, i: usize, ev: &SliderEvent, cx: &mut Context<Self>) {
+        let c = &CONTROLS[i];
+        let (v, done) = match ev {
+            SliderEvent::Change(v) => (v.start(), false),
+            SliderEvent::Release(v) => (v.start(), true),
+        };
+        let Some(p) = &mut self.photo else { return };
+        if self.gesture.is_none() {
+            self.gesture = Some(p.edits.clone());
+        }
+        if !p.edits.is_object() {
+            p.edits = json!({});
+        }
+        let e = p.edits.as_object_mut().unwrap();
+        let rounded = (v / c.step).round() * c.step;
+        if rounded == 0. {
+            e.remove(c.key);
+        } else if c.step >= 1. {
+            e.insert(c.key.into(), json!(rounded as i64));
+        } else {
+            e.insert(c.key.into(), json!((rounded as f64 * 100.).round() / 100.));
+        }
+        if done {
+            self.commit(c.name);
+        } else {
+            self.send_render(Want::Live);
+        }
+        cx.notify();
+    }
+
+    /// End of a change: one undo step, a save shortly, the sharp picture.
+    fn commit(&mut self, name: &str) {
+        let Some(p) = &self.photo else { return };
+        if let Some(old) = self.gesture.take()
+            && old != p.edits
+        {
+            self.undo.push((name.to_owned(), old));
+            if self.undo.len() > 200 {
+                self.undo.remove(0);
+            }
+            self.redo.clear();
+        }
+        // Saved before the exact render ends: the library thumbnail is kept
+        // only when it matches the saved settings.
+        self.flush_save();
+        self.send_render(Want::Sharp);
+    }
+
+    fn flush_save(&mut self) {
+        let Some(p) = &mut self.photo else { return };
+        if p.edits == p.saved {
+            return;
+        }
+        p.saved = p.edits.clone();
+        let (s, id, edits) = (self.s.clone(), p.id.clone(), p.edits.clone());
+        if let Some(item) = self.items.iter_mut().find(|v| v["id"] == json!(id)) {
+            item["edited"] = json!(edits != json!({}));
+        }
+        self.job(move || Msg::Saved(s.save(&id, &json!({ "edits": edits }))));
+    }
+
+    fn undo(&mut self, redo: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(p) = &mut self.photo else { return };
+        let (from, to) = if redo {
+            (&mut self.redo, &mut self.undo)
+        } else {
+            (&mut self.undo, &mut self.redo)
+        };
+        let Some((name, edits)) = from.pop() else {
+            return;
+        };
+        to.push((name.clone(), std::mem::replace(&mut p.edits, edits)));
+        self.gesture = None;
+        self.sync_sliders(window, cx);
+        self.flush_save();
+        self.send_render(Want::Exact);
+        self.toast(format!(
+            "{}　{name}",
+            if redo { "やり直し" } else { "元に戻す" }
+        ));
+    }
+
+    fn reset_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(p) = &mut self.photo else { return };
+        if p.edits == json!({}) {
+            return;
+        }
+        self.gesture = Some(p.edits.clone());
+        p.edits = json!({});
+        self.sync_sliders(window, cx);
+        self.commit("すべてリセット");
+    }
+
+    fn sync_sliders(&self, window: &mut Window, cx: &mut Context<Self>) {
+        for (c, state) in CONTROLS.iter().zip(&self.sliders) {
+            let v = self.value(c.key);
+            state.update(cx, |s, cx| s.set_value(v, window, cx));
+        }
+    }
+
+    // ----- rendering -----------------------------------------------------
+
+    fn full_edge(&self) -> u32 {
+        (self.stage_px * 1.15).clamp(1200., 3600.) as u32
+    }
+
+    fn live_edge(&self, full: u32) -> u32 {
+        let mut edge = LIVE_STEPS[0];
+        for &v in &LIVE_STEPS {
+            if v <= self.live_size && v <= full as f32 {
+                edge = v;
+            }
+        }
+        edge as u32
+    }
+
+    fn send_render(&mut self, want: Want) {
+        let Some(p) = &self.photo else { return };
+        let edits = p.edits.clone();
+        let full = self.full_edge();
+        let ai = edits["ai"].as_f64().unwrap_or(0.) > 0.;
+        let live = want == Want::Live && !ai;
+        let edge = if live { self.live_edge(full) } else { full };
+        self.render_seq += 1;
+        let data = json!({
+            "edits": edits,
+            "edge": edge,
+            "live": live,
+            "liveEdge": if live || ai { 0 } else { self.live_edge(full) },
+            "thumbnail": !live,
+            "inspect": -1,
+        });
+        let job = Job {
+            seq: self.render_seq,
+            id: p.id.clone(),
+            data,
+            live,
+        };
+        if live {
+            self.renderer.live(job);
+            return;
+        }
+        let mut delay = Duration::ZERO;
+        if !ai {
+            // A full-size live frame at once; the exact render once things settle.
+            let mut sharp = job.data.clone();
+            sharp["sharp"] = json!(true);
+            sharp["live"] = json!(true);
+            sharp["liveEdge"] = json!(0);
+            sharp["thumbnail"] = json!(false);
+            self.renderer.live(Job {
+                seq: job.seq,
+                id: job.id.clone(),
+                data: sharp,
+                live: true,
+            });
+            if want == Want::Sharp {
+                delay = Duration::from_millis(350);
+            }
+        }
+        self.renderer.exact(job, delay);
+    }
+
+    fn on_rendered(&mut self, r: Rendered, cx: &mut Context<Self>) {
+        let current = self.photo.as_ref().is_some_and(|p| p.id == r.id);
+        if !r.live && r.seq == self.render_seq {
+            self.busy = None;
+        }
+        if r.live && r.took > Duration::ZERO {
+            // As large as the machine allows at 25–40 ms a frame.
+            let ms = r.took.as_millis();
+            let i = LIVE_STEPS
+                .iter()
+                .position(|&v| v >= self.live_size)
+                .unwrap_or(LIVE_STEPS.len() - 1);
+            if ms > 40 {
+                self.live_vote = self.live_vote.min(0) - 1;
+            } else if ms < 25 {
+                self.live_vote = self.live_vote.max(0) + 1;
+            } else {
+                self.live_vote = 0;
+            }
+            if self.live_vote <= -2 && i > 0 {
+                self.live_size = LIVE_STEPS[i - 1];
+                self.live_vote = 0;
+            } else if self.live_vote >= 2 && i + 1 < LIVE_STEPS.len() {
+                self.live_size = LIVE_STEPS[i + 1];
+                self.live_vote = 0;
+            }
+        }
+        let stale =
+            r.seq < self.shown_seq || (r.seq == self.shown_seq && (r.live || self.shown_exact));
+        if !current || stale || (!r.live && r.seq != self.render_seq) {
+            return;
+        }
+        match r.image {
+            Ok(f) => {
+                self.shown_seq = r.seq;
+                self.shown_exact = !r.live;
+                self.frame_size = f.size;
+                if let Some(old) = self.frame.replace(f.image) {
+                    cx.drop_image(old, None);
+                }
+                // The library thumbnail follows the latest exact render.
+                if !r.live
+                    && let Some(Thumb::Ready(old)) = self.thumbs.remove(&r.id)
+                {
+                    cx.drop_image(old, None);
+                }
+            }
+            Err(e) => self.toast(format!("表示できません: {e}")),
+        }
+    }
+
+    fn receive(&mut self, msg: Msg, window: &mut Window, cx: &mut Context<Self>) {
+        match msg {
+            Msg::Rendered(r) => self.on_rendered(*r, cx),
+            Msg::Thumb { id, image } => {
+                // Only thumbnails still wanted: a newer edit may have dropped it.
+                if let Some(slot) = self.thumbs.get_mut(&id) {
+                    let t = match image {
+                        Ok(img) => Thumb::Ready(img),
+                        Err(_) => Thumb::Failed(Instant::now()),
+                    };
+                    if let Thumb::Ready(old) = std::mem::replace(slot, t) {
+                        cx.drop_image(old, None);
+                    }
+                }
+            }
+            Msg::Status(r) => match r {
+                Ok(v) => {
+                    let connected = v["connected"] == true;
+                    self.status = v;
+                    if !connected && self.source == "cloud" {
+                        self.set_source("sample");
+                    }
+                }
+                Err(e) => self.toast(e.to_string()),
+            },
+            Msg::Listed { seq, result } => {
+                if seq != self.list_seq {
+                    return;
+                }
+                self.listing = false;
+                match result {
+                    Ok(mut v) => {
+                        let new = v["items"].take();
+                        self.items = new.as_array().cloned().unwrap_or_default();
+                        self.total = v["total"].as_u64().unwrap_or(self.items.len() as u64);
+                        let last = std::fs::read(self.s.home.join("native-ui.json"))
+                            .ok()
+                            .and_then(|b| serde_json::from_slice::<V>(&b).ok())
+                            .map(|l| text(&l, "id"));
+                        let pick = last
+                            .filter(|id| self.items.iter().any(|i| i["id"] == json!(id)))
+                            .or_else(|| self.items.first().map(|i| text(i, "id")));
+                        if let Some(id) = pick {
+                            self.open(&id);
+                        }
+                    }
+                    Err(e) => self.toast(e.to_string()),
+                }
+            }
+            Msg::Photo { seq, result } => {
+                if seq != self.photo_seq {
+                    return;
+                }
+                self.busy = None;
+                match result {
+                    Ok(v) => {
+                        let id = text(&v, "id");
+                        let edits = if v["edits"].is_object() {
+                            v["edits"].clone()
+                        } else {
+                            json!({})
+                        };
+                        let same = self.photo.as_ref().is_some_and(|p| p.id == id);
+                        self.photo = Some(Photo {
+                            id,
+                            saved: edits.clone(),
+                            edits,
+                            v,
+                        });
+                        if !same {
+                            self.undo.clear();
+                            self.redo.clear();
+                            self.gesture = None;
+                            self.follow = true;
+                        }
+                        self.sync_sliders(window, cx);
+                        self.remember();
+                        self.send_render(Want::Exact);
+                    }
+                    Err(e) => self.toast(e.to_string()),
+                }
+            }
+            Msg::Saved(result) => {
+                if let Err(e) = result {
+                    self.toast(format!("保存できません: {e}"));
+                }
+            }
+        }
+    }
+}
+
+// ----- drawing -----------------------------------------------------------
+
+const BG: u32 = 0x161618;
+const PANEL: u32 = 0x1f1f22;
+const LINE: u32 = 0x2c2c30;
+const TEXT: u32 = 0xe8e8ea;
+const DIM: u32 = 0x9a9aa0;
+const ACCENT: u32 = 0x4f8cff;
+
+fn button(
+    id: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    on: bool,
+) -> gpui::Stateful<gpui::Div> {
+    let id: SharedString = id.into();
+    div()
+        .id(id)
+        .px_3()
+        .py_1()
+        .rounded_md()
+        .text_sm()
+        .cursor_pointer()
+        .bg(rgb(if on { ACCENT } else { 0x2a2a2e }))
+        .text_color(rgb(TEXT))
+        .hover(|s| s.bg(rgb(if on { ACCENT } else { 0x36363b })))
+        .child(label.into())
+}
+
+impl Lumen {
+    fn top_bar(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut bar = div()
+            .h(px(44.))
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_2()
+            .px_3()
+            .bg(rgb(PANEL))
+            .border_b_1()
+            .border_color(rgb(LINE))
+            .child(
+                div()
+                    .text_color(rgb(TEXT))
+                    .font_weight(gpui::FontWeight::BOLD)
+                    .mr_4()
+                    .child("Lumen"),
+            );
+        bar = bar
+            .child(
+                button("grid", "グリッド", self.grid).on_click(cx.listener(|v, _, _, cx| {
+                    v.grid = true;
+                    v.follow = true;
+                    cx.notify();
+                })),
+            )
+            .child(
+                button("detail", "現像", !self.grid).on_click(cx.listener(|v, _, _, cx| {
+                    v.grid = false;
+                    v.follow = true;
+                    cx.notify();
+                })),
+            )
+            .child(div().w(px(16.)))
+            .child(
+                button("undo", "元に戻す", false)
+                    .on_click(cx.listener(|v, _, window, cx| v.undo(false, window, cx))),
+            )
+            .child(
+                button("redo", "やり直し", false)
+                    .on_click(cx.listener(|v, _, window, cx| v.undo(true, window, cx))),
+            )
+            .child(div().flex_1());
+        let note = self
+            .note
+            .as_ref()
+            .filter(|(_, at)| at.elapsed() < Duration::from_secs(4))
+            .map(|(t, _)| t.clone())
+            .or_else(|| self.busy.clone());
+        if let Some(t) = note {
+            bar = bar.child(div().text_sm().text_color(rgb(DIM)).child(t));
+        }
+        bar
+    }
+
+    fn library(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        let connected = self.status["connected"] == true;
+        let mut sources = vec![("sample", "サンプル"), ("local", "このコンピュータ")];
+        if connected {
+            sources.push(("cloud", "Immich"));
+        }
+        let mut col = div()
+            .w(px(LIBRARY_W))
+            .flex_none()
+            .h_full()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .p_2()
+            .bg(rgb(PANEL))
+            .border_r_1()
+            .border_color(rgb(LINE))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(DIM))
+                    .mb_1()
+                    .child("ライブラリ"),
+            );
+        for (key, name) in sources {
+            let on = self.source == key;
+            col = col.child(
+                div()
+                    .id(SharedString::from(format!("src-{key}")))
+                    .px_2()
+                    .py_1()
+                    .rounded_md()
+                    .text_sm()
+                    .cursor_pointer()
+                    .text_color(rgb(if on { TEXT } else { DIM }))
+                    .when(on, |d| d.bg(rgb(0x2f2f34)))
+                    .hover(|s| s.bg(rgb(0x2a2a2e)))
+                    .child(name)
+                    .on_click(cx.listener(move |v, _, _, cx| {
+                        v.set_source(key);
+                        cx.notify();
+                    })),
+            );
+        }
+        col.child(div().flex_1()).child(
+            div()
+                .text_xs()
+                .text_color(rgb(DIM))
+                .child(format!("{} 枚", self.total.max(self.items.len() as u64))),
+        )
+    }
+
+    fn thumb_cell(&mut self, ix: usize, edge: f32, cx: &mut Context<Self>) -> AnyElement {
+        let item = &self.items[ix];
+        let id = text(item, "id");
+        let current = self.photo.as_ref().is_some_and(|p| p.id == id);
+        let edited = item["edited"] == true;
+        self.want_thumb(&id);
+        let picture: AnyElement = match self.thumbs.get(&id) {
+            Some(Thumb::Ready(t)) => img(t.clone())
+                .size_full()
+                .object_fit(ObjectFit::Contain)
+                .into_any_element(),
+            Some(Thumb::Failed(_)) => div()
+                .text_xs()
+                .text_color(rgb(DIM))
+                .child("表示できません")
+                .into_any_element(),
+            _ => div().into_any_element(),
+        };
+        let open_id = id.clone();
+        div()
+            .id(SharedString::from(format!("t-{id}")))
+            .w(px(edge))
+            .h(px(edge))
+            .flex_none()
+            .p(px(4.))
+            .child(
+                div()
+                    .size_full()
+                    .rounded_md()
+                    .bg(rgb(0x1e1e21))
+                    .border_2()
+                    .border_color(rgb(if current { ACCENT } else { 0x1e1e21 }))
+                    .p(px(4.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .relative()
+                    .child(picture)
+                    .when(edited, |d| {
+                        d.child(
+                            div()
+                                .absolute()
+                                .top(px(4.))
+                                .right(px(4.))
+                                .size(px(7.))
+                                .rounded_full()
+                                .bg(rgb(ACCENT)),
+                        )
+                    }),
+            )
+            .cursor_pointer()
+            .on_click(cx.listener(move |v, ev: &gpui::ClickEvent, _, cx| {
+                if ev.click_count() >= 2 {
+                    v.grid = false;
+                    v.follow = true;
+                }
+                v.open(&open_id);
+                cx.notify();
+            }))
+            .into_any_element()
+    }
+
+    fn grid_view(&mut self, width: f32, cx: &mut Context<Self>) -> impl IntoElement {
+        let per_row = ((width - 16.) / CELL).floor().max(1.) as usize;
+        let rows = self.items.len().div_ceil(per_row);
+        if self.follow
+            && let Some(pos) = self.position()
+        {
+            self.grid_scroll
+                .scroll_to_item(pos / per_row, ScrollStrategy::Nearest);
+            self.follow = false;
+        }
+        uniform_list(
+            "grid",
+            rows,
+            cx.processor(
+                move |view: &mut Lumen, range: std::ops::Range<usize>, _, cx| {
+                    range
+                        .map(|row| {
+                            let start = row * per_row;
+                            let end = (start + per_row).min(view.items.len());
+                            div()
+                                .flex()
+                                .flex_row()
+                                .px_2()
+                                .children((start..end).map(|ix| view.thumb_cell(ix, CELL, cx)))
+                        })
+                        .collect::<Vec<_>>()
+                },
+            ),
+        )
+        .track_scroll(&self.grid_scroll)
+        .size_full()
+    }
+
+    fn stage(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.follow
+            && let Some(pos) = self.position()
+        {
+            self.strip_scroll
+                .scroll_to_item(pos, ScrollStrategy::Center);
+            self.follow = false;
+        }
+        let picture: AnyElement = match &self.frame {
+            Some(f) => img(f.clone())
+                .size_full()
+                .object_fit(ObjectFit::Contain)
+                .into_any_element(),
+            None => div()
+                .text_color(rgb(DIM))
+                .child(if self.listing {
+                    "読み込み中…"
+                } else {
+                    "写真がありません"
+                })
+                .into_any_element(),
+        };
+        let sizes = Rc::new(vec![Size::new(px(STRIP), px(STRIP)); self.items.len()]);
+        let strip = h_virtual_list(
+            cx.entity(),
+            "strip",
+            sizes,
+            move |view: &mut Lumen, range, _, cx| {
+                range
+                    .map(|ix| view.thumb_cell(ix, STRIP, cx))
+                    .collect::<Vec<_>>()
+            },
+        )
+        .track_scroll(&self.strip_scroll);
+        div()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .flex()
+            .flex_col()
+            .child(
+                div().flex_1().min_h_0().relative().overflow_hidden().child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .p_3()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(picture),
+                ),
+            )
+            .child(
+                div()
+                    .h(px(STRIP + 8.))
+                    .w_full()
+                    .bg(rgb(PANEL))
+                    .border_t_1()
+                    .border_color(rgb(LINE))
+                    .py(px(4.))
+                    .child(strip),
+            )
+    }
+
+    fn editor(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut col = div()
+            .id("editor")
+            .w(px(EDITOR_W))
+            .flex_none()
+            .h_full()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .p_3()
+            .bg(rgb(PANEL))
+            .border_l_1()
+            .border_color(rgb(LINE))
+            .overflow_y_scroll();
+        if let Some(p) = &self.photo {
+            col = col.child(
+                div()
+                    .text_sm()
+                    .text_color(rgb(TEXT))
+                    .mb_2()
+                    .child(text(&p.v, "name")),
+            );
+        }
+        let mut group = "";
+        for (i, c) in CONTROLS.iter().enumerate() {
+            if c.group != group {
+                group = c.group;
+                col = col.child(
+                    div()
+                        .mt_3()
+                        .mb_1()
+                        .text_xs()
+                        .text_color(rgb(DIM))
+                        .child(group),
+                );
+            }
+            let v = self.value(c.key);
+            let shown = if c.step < 1. {
+                format!("{v:+.2}")
+            } else {
+                format!("{:+}", v.round() as i64)
+            };
+            col = col.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .py_1()
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("label-{}", c.key)))
+                            .flex()
+                            .flex_row()
+                            .text_sm()
+                            .text_color(rgb(TEXT))
+                            .child(div().flex_1().child(c.name))
+                            .child(div().text_color(rgb(DIM)).child(shown))
+                            // Double-click the name to reset, as in the egui editor.
+                            .on_click(cx.listener(move |v, ev: &gpui::ClickEvent, window, cx| {
+                                if ev.click_count() < 2 {
+                                    return;
+                                }
+                                let Some(p) = &mut v.photo else { return };
+                                if p.edits.get(CONTROLS[i].key).is_none() {
+                                    return;
+                                }
+                                v.gesture = Some(p.edits.clone());
+                                if let Some(e) = p.edits.as_object_mut() {
+                                    e.remove(CONTROLS[i].key);
+                                }
+                                v.sync_sliders(window, cx);
+                                v.commit(CONTROLS[i].name);
+                                cx.notify();
+                            })),
+                    )
+                    .child(Slider::new(&self.sliders[i])),
+            );
+        }
+        col.child(div().h(px(12.))).child(
+            button("reset", "すべてリセット", false)
+                .on_click(cx.listener(|v, _, window, cx| v.reset_all(window, cx))),
+        )
+    }
+}
+
+impl Render for Lumen {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let viewport = window.viewport_size();
+        let center = f32::from(viewport.width) - LIBRARY_W - if self.grid { 0. } else { EDITOR_W };
+        self.stage_px = center.max(f32::from(viewport.height) - 160.);
+        let body: AnyElement = if self.grid {
+            div()
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .child(self.grid_view(center, cx))
+                .into_any_element()
+        } else {
+            div()
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .flex()
+                .flex_row()
+                .child(self.stage(cx))
+                .child(self.editor(cx))
+                .into_any_element()
+        };
+        // Redraw once the note should disappear.
+        if let Some((_, at)) = &self.note {
+            let left = Duration::from_secs(4).saturating_sub(at.elapsed());
+            if left > Duration::ZERO {
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(left).await;
+                    let _ = this.update(cx, |_, cx| cx.notify());
+                })
+                .detach();
+            } else {
+                self.note = None;
+            }
+        }
+        div()
+            .key_context("Lumen")
+            .track_focus(&self.focus)
+            .on_action(cx.listener(|v, _: &Next, _, cx| {
+                v.step(1);
+                cx.notify();
+            }))
+            .on_action(cx.listener(|v, _: &Previous, _, cx| {
+                v.step(-1);
+                cx.notify();
+            }))
+            .on_action(cx.listener(|v, _: &Undo, window, cx| v.undo(false, window, cx)))
+            .on_action(cx.listener(|v, _: &Redo, window, cx| v.undo(true, window, cx)))
+            .on_action(cx.listener(|v, _: &ToggleGrid, _, cx| {
+                v.grid = !v.grid;
+                v.follow = true;
+                cx.notify();
+            }))
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(rgb(BG))
+            .text_color(rgb(TEXT))
+            .child(self.top_bar(cx))
+            .child(
+                div()
+                    .flex_1()
+                    .flex()
+                    .flex_row()
+                    .overflow_hidden()
+                    .child(self.library(cx))
+                    .child(body),
+            )
+    }
+}

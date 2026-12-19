@@ -687,7 +687,9 @@ impl Lumen {
             }
             self.redo.clear();
         }
-        self.save_due = Some(Instant::now() + Duration::from_millis(600));
+        // Saved at once: the exact render keeps its library thumbnail only
+        // when the settings it used are the saved ones.
+        self.save_due = Some(Instant::now());
         self.want_render = Some(Want::Sharp);
     }
     /// One complete change, such as a button press.

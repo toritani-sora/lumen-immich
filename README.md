@@ -10,7 +10,7 @@ Lumen は、Immich や手元の写真を非破壊で調整する RAW 現像ア�
 
 ## デスクトップ版の準備
 
-[Rust stable](https://www.rust-lang.org/tools/install) の Cargo と rustup を使います。コマンドはリポジトリのルートで実行します。
+[Rust stable](https://www.rust-lang.org/tools/install) の Cargo と rustup を使います（1.98 以降。古い場合は `rustup update stable`）。コマンドはリポジトリのルートで実行します。
 
 1. LightCraft 0.22.0 の現像エンジンは、Cargo が [公式リポジトリのタグ v0.22.0](https://github.com/storytold/lightcraft/tree/v0.22.0) からソースを取得してライブラリとして組み込みます（`Cargo.lock` で固定）。別途 CLI を配置する必要はありません。
 
@@ -44,6 +44,16 @@ magick -background none -density 600 static/logo.svg -define icon:auto-resize=25
 ## macOS
 
 Apple Silicon と Intel の両方に対応しています。[Mac でビルドしてアプリを作成する手順](MACOS.md) を参照してください。
+
+### GPUI 版の画面（移行中）
+
+デスクトップの画面は egui から [GPUI](https://crates.io/crates/gpui) へ順に移しています。移行中は従来の画面が標準で、新しい画面は `--gpui` を付けるか環境変数 `LUMEN_GPUI=1` で起動します。
+
+```sh
+/Applications/Lumen.app/Contents/MacOS/Lumen --gpui
+```
+
+今のところライブラリ（サンプル・このコンピュータ・Immich）、グリッド、現像画面、フィルムストリップ、ライトとカラーのスライダー、元に戻す・やり直し（⌘Z / ⇧⌘Z）、← → での写真の切り替え、G キーでのグリッド切り替えが使えます。編集内容は従来の画面やブラウザ版と共通です。
 
 ## Android
 

@@ -4,6 +4,8 @@ mod mobile;
 mod photo;
 #[cfg(not(target_os = "android"))]
 mod ui;
+#[cfg(not(target_os = "android"))]
+mod gui;
 use crate::library::{App, QueryMap, Studio};
 use crate::photo::{Download, Export};
 use anyhow::{Context, Result, bail, ensure};
@@ -552,7 +554,13 @@ fn launch() -> Result<()> {
                 })
                 .await
         });
-        let result = ui::run(studio, &url, smoke);
+        let gpui = env::args().any(|a| a == "--gpui")
+            || env::var("LUMEN_GPUI").is_ok_and(|v| v == "1");
+        let result = if gpui {
+            gui::run(studio, &url)
+        } else {
+            ui::run(studio, &url, smoke)
+        };
         let _ = shutdown.send(());
         runtime
             .block_on(async { tokio::time::timeout(Duration::from_secs(5), task).await })
