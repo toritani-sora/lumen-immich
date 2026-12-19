@@ -291,7 +291,7 @@ impl Studio {
             // photos are left out, since that could fetch the original.
             if p["source"] != "cloud"
                 && let Ok((rgb, _)) = self.preview_rgb(
-                    &id,
+                    id,
                     &json!({"edits": p["edits"], "edge": 600, "thumbnail": true}),
                 )
             {
