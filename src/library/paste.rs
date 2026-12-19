@@ -113,6 +113,7 @@ fn valid_setting(key: &str, value: Option<&V>) -> bool {
         }
         "masks" => value.is_none_or(masks),
         "pointColors" => value.is_none_or(|p| lumen_engine::validate_point_colors(p).is_ok()),
+        "layers" => value.is_none_or(|l| lumen_engine::validate_layers(l).is_ok()),
         "heal" => value.is_none_or(strokes),
         "exposure" | "contrast" | "shadows" | "highlights" | "whites" | "blacks" | "temp"
         | "tint" | "tempKelvin" | "saturation" | "vibrance" | "blending" | "balance"

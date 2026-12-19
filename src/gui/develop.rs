@@ -203,6 +203,9 @@ impl Lumen {
         if let Some((i, field)) = super::masks::parse_mask_key(key) {
             return self.mask_num(i, field, def);
         }
+        if let Some((section, field)) = super::layers::parse_layer_key(key) {
+            return self.layer_num(section, field, def);
+        }
         if let Some((i, field)) = super::point_color::parse_point_key(key) {
             return self.point_num(i, field, def);
         }
@@ -294,6 +297,22 @@ impl Lumen {
         }
         if let Some((i, field)) = super::point_color::parse_point_key(&s.key) {
             self.point_put(i, field, rounded.round() as f64, s.def as f64);
+            if done {
+                self.commit(s.name);
+            } else {
+                self.send_render(Want::Live);
+            }
+            cx.notify();
+            return;
+        }
+        if let Some((section, field)) = super::layers::parse_layer_key(&s.key) {
+            let scale = 10f64.powi(decimals(s.step) as i32);
+            let (section, field) = (section.to_owned(), field.to_owned());
+            self.layer_put(
+                &section,
+                &field,
+                json!((rounded as f64 * scale).round() / scale),
+            );
             if done {
                 self.commit(s.name);
             } else {
@@ -457,7 +476,7 @@ impl Lumen {
     }
 
     /// A drop-down list: the current choice, and the list below it when open.
-    fn list(
+    pub(super) fn list(
         &mut self,
         id: &'static str,
         label: &'static str,

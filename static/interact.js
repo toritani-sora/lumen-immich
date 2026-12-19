@@ -9,7 +9,7 @@ function setControl(c,value,instant=false){
  c.parent[c.key]=v;
  $$('[data-key="'+c.key+'"]').forEach(el=>{if(el!==document.activeElement||el.type==='range')el.value=c.step<1?v.toFixed(c.step<.1?2:1):Math.round(v)});
  if(c.parent===S)return;
- if(S.tool==='mask'&&['temp','saturation','contrast','exposure','glow','amount'].includes(c.key)){
+ if(S.tool==='mask'&&['temp','tint','saturation','vibrance','contrast','exposure','highlights','shadows','whites','blacks','glow','opacity'].includes(c.key)){
   S.inspect=false;$('[data-do=inspect]')?.classList.remove('on')
  }
  if(c.key.startsWith('grade'))drawWheel();
@@ -27,7 +27,12 @@ editor.addEventListener('change',e=>{
   const c=controls[key];if(c.parent===S)return;
   setControl(c,Number(el.value)||0,true);commit(c.name,null,key==='ai');
   if(key==='ai'&&!S.server.ai.available)toast(S.server.ai.error);
- }else if(el.dataset.maskCheck){const prev=copy(S.s),m=S.s.masks?.[S.mask];if(m){m[el.dataset.maskCheck]=el.checked;commit('自動選択',prev,true)}}
+ }else if(el.dataset.maskCheck){const prev=copy(S.s),m=curPart();if(m){m[el.dataset.maskCheck]=el.checked;commit('自動選択',prev,true)}}
+ else if(el.dataset.layerName!==undefined){const prev=copy(S.s),l=curLayer();if(l){l.name=el.value.trim().slice(0,80);if(!l.name)delete l.name;commit('レイヤー名',prev,true)}}
+ else if(el.dataset.fill){const prev=copy(S.s),l=curLayer();if(l){(l.fill??={})[el.dataset.fill]=el.value;commit('塗りつぶし',prev,true)}}
+ else if(el.dataset.fillGradient!==undefined){const prev=copy(S.s),l=curLayer();if(l){l.fill??={};if(el.checked)l.fill.color2=l.fill.color2||'#000000';else{delete l.fill.color2;delete l.fill.angle}commit('塗りつぶし',prev,true)}}
+ else if(el.dataset.imageFlip!==undefined){const prev=copy(S.s),l=curLayer();if(l){(l.image??={}).flip=el.checked;commit('左右反転',prev,true)}}
+ else if(el.id==='layerBlend'){const prev=copy(S.s),l=curLayer();if(l){l.blend=el.value;commit('描画モード',prev,true)}}
  else if(el.dataset.check)patch({[el.dataset.check]:el.checked},el.parentElement.textContent);
  else if(el.dataset.meta)mark(el.dataset.meta,el.value).catch(failed);
  else if(el.id==='profile')patch({profile:el.value,bw:false},'プロファイル');
@@ -179,7 +184,7 @@ box.onpointerdown=e=>{
    drawOverlay()
   });return
  }
- const mask=S.s.masks?.[S.mask];
+ const mask=curPart();
  if(e.button===0&&S.tool==='mask'&&mask&&['rect','object','lasso','wand'].includes(mask.kind)){selectDown(e,mask,x,y);return}
  if(e.button===0&&(S.tool==='heal'||S.tool==='mask'&&(mask?.kind==='brush'||mask?.kind==='quick'))){
   const prev=copy(S.s);

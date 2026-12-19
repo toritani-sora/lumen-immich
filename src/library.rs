@@ -25,6 +25,8 @@ pub struct Studio {
     pub render: Mutex<RenderCache>,
     /// Frames while a control moves never wait for an exact render.
     pub live_render: Mutex<RenderCache>,
+    /// Developed photos placed by image layers: key, frame.
+    pub layer_sources: Mutex<Vec<(String, lumen_engine::Rgb16Image)>>,
     pub progress: Mutex<HashMap<String, u8>>,
     pub(crate) downloads: Mutex<()>,
     db: Mutex<Connection>,
@@ -54,6 +56,22 @@ fn revision(row: &rusqlite::Row<'_>) -> rusqlite::Result<String> {
         h.update(bytes);
     }
     Ok(format!("{:x}", h.finalize()))
+}
+
+/// Earlier masks, each with its own adjustments, open as adjustment layers
+/// under any layers already there. The next save stores them as layers.
+pub fn upgrade_masks(mut edits: V) -> V {
+    if let Some(mut layers) = lumen_engine::layers_from_masks(&edits)
+        && let Some(obj) = edits.as_object_mut()
+    {
+        obj.remove("masks");
+        if let Some(V::Array(existing)) = obj.remove("layers") {
+            layers.extend(existing);
+        }
+        layers.truncate(30);
+        obj.insert("layers".into(), V::Array(layers));
+    }
+    edits
 }
 
 fn current_revision(db: &Connection, uid: &str) -> rusqlite::Result<String> {
@@ -216,6 +234,7 @@ impl Studio {
             photos,
             render: Mutex::default(),
             live_render: Mutex::default(),
+            layer_sources: Mutex::default(),
             progress: Mutex::default(),
             downloads: Mutex::new(()),
             db: Mutex::new(db),
@@ -375,9 +394,14 @@ impl Studio {
         if !matches!(scope.as_str(), "local" | "sample") && self.cloud()?.scope != scope {
             return Err(fail(404, "写真が見つかりません。"));
         }
-        p["edits"] = edits;
+        p["edits"] = upgrade_masks(edits);
         p["marks"] = marks;
         p["versions"] = versions;
+        for v in p["versions"].as_array_mut().into_iter().flatten() {
+            if v.get("edits").is_some() {
+                v["edits"] = upgrade_masks(v["edits"].take());
+            }
+        }
         p["revision"] = json!(rev);
         if p["source"] == "cloud" && self.recovery_path(&p)?.is_file() {
             p["recovered"] = json!(true);
@@ -494,6 +518,9 @@ impl Studio {
         }
         if let Some(points) = data.pointer("/edits/pointColors") {
             lumen_engine::validate_point_colors(points)?;
+        }
+        if let Some(layers) = data.pointer("/edits/layers") {
+            lumen_engine::validate_layers(layers)?;
         }
         for k in ["edits", "versions", "marks"] {
             if let Some(v) = data.get(k) {

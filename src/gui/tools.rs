@@ -21,7 +21,7 @@ const RAIL: [(Tool, &str, &str); 8] = [
     (Tool::Presets, "blend", "プリセット"),
     (Tool::Crop, "crop", "切り抜きと回転"),
     (Tool::Heal, "eraser", "削除"),
-    (Tool::Mask, "circle-dashed", "マスク"),
+    (Tool::Mask, "layers", "レイヤー"),
     (Tool::Grade, "palette", "カラー（ノード）"),
     (Tool::History, "history", "バージョンと履歴"),
     (Tool::Info, "info", "情報"),
@@ -91,7 +91,7 @@ impl Lumen {
             Tool::Info => self.info_tool(cx),
             Tool::Crop => self.crop_tool(cx),
             Tool::History => self.history_tool(cx),
-            Tool::Mask => self.mask_tool(cx),
+            Tool::Mask => self.layer_tool(cx),
             Tool::Heal => self.heal_tool(cx),
             Tool::Grade => self.grade_tool(cx),
             Tool::Edit => Vec::new(),
@@ -434,6 +434,16 @@ impl Lumen {
                     // A preset carries the look, not this photo's framing.
                     for k in ["crop", "masks", "heal", "turn", "angle", "flipX", "flipY"] {
                         e.remove(k);
+                    }
+                    // Image layers place another photo of this library.
+                    if let Some(a) = e.get_mut("layers").and_then(V::as_array_mut) {
+                        a.retain(|l| l["kind"] != "image");
+                    }
+                    if e.get("layers")
+                        .and_then(V::as_array)
+                        .is_some_and(Vec::is_empty)
+                    {
+                        e.remove("layers");
                     }
                 }
                 let s = self.s.clone();

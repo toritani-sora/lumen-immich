@@ -108,7 +108,7 @@ const editGroups=[
  ['レンズ補正',['removeCA','lensProfile','distortion','vignetting','caRed','caBlue']],
  ['レンズぼかし',['blur','focus','lensBlur','bokeh','blurTransition','focusShape']],
  ['ジオメトリ',['vertical','horizontal','aspect','scale','offsetX','offsetY']],
- ['切り抜き・回転',['crop','turn','angle','flipX','flipY']],['マスク',['masks']],['修復・削除',['heal','aiHeal']]
+ ['切り抜き・回転',['crop','turn','angle','flipX','flipY']],['マスク・レイヤー',['masks','layers']],['修復・削除',['heal','aiHeal']]
 ];
 function pasteDialog(){
  const ids=[...S.selected],source=copy(clipboard),p=S.photo;

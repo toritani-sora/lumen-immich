@@ -14,6 +14,7 @@ mod filter_model;
 mod filters;
 mod grade;
 mod grade_extra;
+mod layers;
 mod library;
 mod masks;
 mod meta;
@@ -185,6 +186,10 @@ pub(crate) struct Lumen {
     tool: Tool,
     mask_sel: usize,
     mask_new: bool,
+    /// The selected layer, and whether the panel offers new layers or photos.
+    layer_sel: usize,
+    layer_new: bool,
+    layer_pick: bool,
     inspect: bool,
     brush: f32,
     brush_erase: bool,
@@ -543,6 +548,9 @@ impl Lumen {
             tool: Tool::Edit,
             mask_sel: 0,
             mask_new: false,
+            layer_sel: 0,
+            layer_new: false,
+            layer_pick: false,
             inspect: false,
             brush: 0.04,
             brush_erase: false,
@@ -844,6 +852,7 @@ impl Lumen {
         if cropping && let Some(o) = edits.as_object_mut() {
             o.remove("crop");
             o.remove("masks");
+            o.remove("layers");
             o.remove("heal");
         }
         let full = self.full_edge();
@@ -857,7 +866,7 @@ impl Lumen {
             "live": live,
             "liveEdge": if live || ai { 0 } else { self.live_edge(full) },
             "thumbnail": !live && !cropping && !temporary,
-            "inspect": if self.tool == Tool::Mask && self.inspect { self.mask_sel as i64 } else { point_view.unwrap_or(-1) },
+            "inspect": if self.tool == Tool::Mask { self.layer_inspect().unwrap_or(-1) } else { point_view.unwrap_or(-1) },
         });
         let job = Job {
             seq: self.render_seq,
@@ -1088,6 +1097,14 @@ impl Lumen {
                             self.grade_bypass = false;
                             self.grade_matte = false;
                             self.mask_new = false;
+                            self.layer_new = false;
+                            self.layer_pick = false;
+                            self.layer_sel = self
+                                .photo
+                                .as_ref()
+                                .and_then(|p| p.edits["layers"].as_array().map(Vec::len))
+                                .unwrap_or(0)
+                                .saturating_sub(1);
                             self.inspect = false;
                             self.stroke.clear();
                             self.mask_drag = false;

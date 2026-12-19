@@ -10,7 +10,6 @@ use gpui::{
 };
 use serde_json::{Value as V, json};
 
-const MAX_MASKS: usize = 30;
 const MAX_POINTS: usize = 3000;
 
 const KINDS: [(&str, &str, &str); 7] = [
@@ -81,26 +80,32 @@ fn points(v: &V) -> Vec<[f32; 2]> {
 type Stroke = (Vec<[f32; 2]>, f32, bool);
 
 impl Lumen {
+    /// The parts of the selected layer's mask.
     pub(super) fn masks(&self) -> Vec<V> {
         self.photo
             .as_ref()
-            .and_then(|p| p.edits["masks"].as_array().cloned())
+            .and_then(|p| {
+                p.edits["layers"][self.layer_sel]["mask"]["parts"]
+                    .as_array()
+                    .cloned()
+            })
             .unwrap_or_default()
     }
 
     pub(super) fn mask_num(&self, i: usize, key: &str, def: f32) -> f32 {
         self.photo
             .as_ref()
-            .and_then(|p| p.edits["masks"][i][key].as_f64())
+            .and_then(|p| p.edits["layers"][self.layer_sel]["mask"]["parts"][i][key].as_f64())
             .map(|v| v as f32)
             .unwrap_or(def)
     }
 
     pub(super) fn mask_put(&mut self, i: usize, key: &str, v: V) {
+        let l = self.layer_sel;
         if let Some(m) = self
             .photo
             .as_mut()
-            .and_then(|p| p.edits.get_mut("masks"))
+            .and_then(|p| super::layers::parts_mut(&mut p.edits, l))
             .and_then(|a| a.get_mut(i))
             && let Some(o) = m.as_object_mut()
         {
@@ -119,8 +124,14 @@ impl Lumen {
     }
 
     fn add_mask(&mut self, kind: &'static str, window: &mut gpui::Window, cx: &mut Context<Self>) {
-        if self.masks().len() >= MAX_MASKS {
-            self.toast(format!("マスクは最大 {MAX_MASKS} 個までです"));
+        if self.layer_sel >= self.layers().len() {
+            return;
+        }
+        if self.masks().len() >= super::layers::MAX_PARTS {
+            self.toast(format!(
+                "マスクの部品は最大 {} 個までです",
+                super::layers::MAX_PARTS
+            ));
             return;
         }
         if self.status["ai"]["available"] == false
@@ -140,8 +151,7 @@ impl Lumen {
             self.toast("AI による自動選択は使用できません");
             return;
         }
-        let mut m = json!({"kind": kind, "x": 0.5, "y": 0.5, "r": 0.28, "feather": 50,
-            "amount": 100});
+        let mut m = json!({"kind": kind, "x": 0.5, "y": 0.5, "r": 0.28, "feather": 50});
         if matches!(kind, "depth" | "luma") {
             m["center"] = json!(55);
         }
@@ -158,10 +168,14 @@ impl Lumen {
         let n = self.masks().len();
         self.mask_sel = n;
         self.mask_new = false;
+        let l = self.layer_sel;
         self.patch("マスクを追加", window, cx, |e| {
-            let a = e.entry("masks").or_insert_with(|| json!([]));
-            if let Some(a) = a.as_array_mut() {
+            let mut edits = V::Object(std::mem::take(e));
+            if let Some(a) = super::layers::parts_mut(&mut edits, l) {
                 a.push(m);
+            }
+            if let V::Object(o) = edits {
+                *e = o;
             }
         });
     }
@@ -346,6 +360,7 @@ impl Lumen {
             });
         } else {
             let i = self.mask_sel;
+            let l = self.layer_sel;
             let quick = self.masks().get(i).is_some_and(|m| m["kind"] == "quick");
             self.patch(
                 if quick {
@@ -356,8 +371,8 @@ impl Lumen {
                 window,
                 cx,
                 |e| {
-                    if let Some(m) = e
-                        .get_mut("masks")
+                    let mut edits = V::Object(std::mem::take(e));
+                    if let Some(m) = super::layers::parts_mut(&mut edits, l)
                         .and_then(|a| a.get_mut(i))
                         .and_then(V::as_object_mut)
                     {
@@ -365,6 +380,9 @@ impl Lumen {
                         if let Some(a) = a.as_array_mut() {
                             a.push(s);
                         }
+                    }
+                    if let V::Object(o) = edits {
+                        *e = o;
                     }
                 },
             );
@@ -636,49 +654,23 @@ impl Lumen {
         grid.into_any_element()
     }
 
-    pub(super) fn mask_tool(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    /// The parts of the selected layer's mask, and the selected part's settings.
+    pub(super) fn part_rows(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let masks = self.masks();
         if self.mask_sel >= masks.len() {
             self.mask_sel = masks.len().saturating_sub(1);
         }
-        let picking = masks.is_empty() || self.mask_new;
-        let mut rows = vec![
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .child(
-                    div()
-                        .flex_1()
-                        .text_sm()
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .child(if picking {
-                            "新規マスク"
-                        } else {
-                            "マスク"
-                        }),
-                )
-                .when(!picking, |d| {
-                    d.child(button("mask-new", "新規", false).on_click(cx.listener(
-                        |v, _, _, cx| {
-                            v.mask_new = true;
-                            cx.notify();
-                        },
-                    )))
-                })
-                .when(picking && !masks.is_empty(), |d| {
-                    d.child(button("mask-back", "戻る", false).on_click(cx.listener(
-                        |v, _, _, cx| {
-                            v.mask_new = false;
-                            cx.notify();
-                        },
-                    )))
-                })
-                .into_any_element(),
-        ];
+        let picking = self.mask_new;
+        let mut rows = Vec::new();
         for (i, m) in masks.iter().enumerate() {
             let hidden = m["hidden"] == true;
             let on = i == self.mask_sel && !picking;
+            let op = m["op"].as_str().unwrap_or("add");
+            let k = super::layers::OPS
+                .iter()
+                .position(|o| o.0 == op)
+                .unwrap_or(0);
+            let op_name = super::layers::OPS[k].1;
             rows.push(
                 div()
                     .flex()
@@ -686,13 +678,20 @@ impl Lumen {
                     .items_center()
                     .gap_1()
                     .child(
+                        button(format!("part-op-{i}"), op_name, false).on_click(cx.listener(
+                            move |v, _, _, cx| {
+                                let ops = super::layers::OPS;
+                                v.begin();
+                                v.mask_put(i, "op", json!(ops[(k + 1) % ops.len()].0));
+                                v.commit("マスクの組み合わせ");
+                                cx.notify();
+                            },
+                        )),
+                    )
+                    .child(
                         button(
                             format!("mask-{i}"),
-                            format!(
-                                "マスク {}　{}",
-                                i + 1,
-                                kind_name(m["kind"].as_str().unwrap_or(""))
-                            ),
+                            kind_name(m["kind"].as_str().unwrap_or("")),
                             on,
                         )
                         .flex_1()
@@ -729,12 +728,14 @@ impl Lumen {
                             .on_click(cx.listener(move |v, _, window, cx| {
                                 v.mask_sel =
                                     v.mask_sel.saturating_sub(usize::from(i <= v.mask_sel));
+                                let l = v.layer_sel;
                                 v.patch("マスクを削除", window, cx, |e| {
-                                    if let Some(a) = e.get_mut("masks").and_then(V::as_array_mut) {
+                                    let mut edits = V::Object(std::mem::take(e));
+                                    if let Some(a) = super::layers::parts_mut(&mut edits, l) {
                                         a.remove(i);
                                     }
-                                    if e["masks"].as_array().is_some_and(Vec::is_empty) {
-                                        e.remove("masks");
+                                    if let V::Object(o) = edits {
+                                        *e = o;
                                     }
                                 });
                             })),
@@ -764,34 +765,11 @@ impl Lumen {
             rows.push(self.tiles(&SCENES, cx));
             return rows;
         }
+        if masks.is_empty() {
+            return rows;
+        }
         let i = self.mask_sel;
         let kind = masks[i]["kind"].as_str().unwrap_or("").to_owned();
-        let inv = masks[i]["invert"] == true;
-        rows.push(
-            div()
-                .flex()
-                .flex_row()
-                .gap_1()
-                .mt_2()
-                .child(
-                    button("mask-inspect", "マスク範囲を表示", self.inspect).on_click(cx.listener(
-                        |v, _, _, cx| {
-                            v.inspect = !v.inspect;
-                            v.send_render(Want::Exact);
-                            cx.notify();
-                        },
-                    )),
-                )
-                .child(button("mask-invert", "反転", inv).on_click(cx.listener(
-                    move |v, _, _, cx| {
-                        v.begin();
-                        v.mask_put(i, "invert", if inv { V::Null } else { json!(true) });
-                        v.commit("マスクの反転");
-                        cx.notify();
-                    },
-                )))
-                .into_any_element(),
-        );
         let range = matches!(kind.as_str(), "depth" | "luma");
         if kind == "brush" || kind == "quick" {
             rows.extend(self.brush_controls(cx));
@@ -869,23 +847,6 @@ impl Lumen {
             rows.push(self.slider(field("feather", "ぼかし", (1., 100., 1., 50.)), cx));
         }
         rows.push(self.slider(field("refine", "境界を調整", (0., 100., 1., 0.)), cx));
-        for (f, name, range) in [
-            ("amount", "適用量", (0., 100., 1., 100.)),
-            ("exposure", "露光量", (-5., 5., 0.01, 0.)),
-            ("contrast", "コントラスト", (-100., 100., 1., 0.)),
-            ("temp", "色温度", (-100., 100., 1., 0.)),
-            ("saturation", "彩度", (-100., 100., 1., 0.)),
-            ("glow", "光彩", (0., 100., 1., 0.)),
-        ] {
-            rows.push(self.slider(field(f, name, range), cx));
-        }
-        rows.push(
-            div()
-                .text_xs()
-                .text_color(rgb(DIM()))
-                .child("「マスク範囲を表示」をオフにすると調整結果を確認できます。")
-                .into_any_element(),
-        );
         rows
     }
 

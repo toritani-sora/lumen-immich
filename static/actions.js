@@ -97,7 +97,7 @@ function safeSettings(obj){
   if(['__proto__','prototype','constructor'].includes(k))throw Error('使用できない形式です。');
   return v
  });
- if(!safe||typeof safe!=='object'||Array.isArray(safe)||safe.masks&&!Array.isArray(safe.masks))throw Error('設定データが無効です。');
+ if(!safe||typeof safe!=='object'||Array.isArray(safe)||safe.masks&&!Array.isArray(safe.masks)||safe.layers&&!Array.isArray(safe.layers))throw Error('設定データが無効です。');
  for(const m of safe.masks||[])if(!maskTypes.some(t=>t[0]===m?.kind))throw Error('マスク形式が無効です。');
  return safe;
 }
@@ -105,7 +105,7 @@ async function setRecipe(s,name){
  const next=safeSettings(s),target=S.photo;
  await api('render/'+target.id,{edits:next,edge:380},true);
  if(S.photo!==target)throw Error('写真が切り替わったため、適用を中止しました。');
- const prev=S.s;S.s=next;S.mask=0;S.inspect=false;
+ const prev=S.s;S.s=next;S.mask=0;S.inspect=false;S.layer=Math.max(0,(S.s.layers?.length||0)-1);
  commit(name,prev,true)
 }
 async function syncCloud(push){
@@ -126,7 +126,7 @@ function showTool(tool){
  if(!S.photo||rawLocked())return;
  if(S.cull){leaveCulling();S.tool=tool||'edit';box.hidden=true;setGrid(0);return}
  if(S.grid){S.grid=0;S.tool=tool;S.inspect=false;editor.scrollTop=0;setGrid(0);return}
- const old=S.tool;S.tool=tool;S.picker=false;S.addMask=false;S.inspect=false;S.draft=null;S.addMask=false;S.compare=0;
+ const old=S.tool;S.tool=tool;S.picker=false;S.addMask=false;S.addLayer=false;S.inspect=false;S.draft=null;S.compare=0;
  editor.scrollTop=0;drawRail();drawPanel();drawControls();fit();
  if(old==='crop'||tool==='crop'||old==='mask'||preview.src!==currentUrl)schedule(0)
 }
@@ -148,7 +148,7 @@ async function action(id,v='',el){
  if(taskRunning&&dialog.open)return;
  if(rawLocked()&&['auto','bw','tool','compare','mobileAI','jumpAI','undo','redo','undoBatch','merge','export','paste','pasteOptions','offsetExposure','moreTools','pairview','peaking','reset','cropApply'].includes(id))return;
  if(dialog.open&&!['cacheClear','close','savePreset','deletePreset','advReset'].includes(id)&&el?.closest('dialog'))dialog.close();
- const p=S.photo,s=S.s,m=s.masks?.[S.mask];
+ const p=S.photo,s=S.s,m=curPart();
  if(pocket&&['all','favOnly','rawOnly'].includes(id))library.hidden=true;
  if(pocket&&phoneAction(id,v,el))return;
  switch(id){
@@ -237,26 +237,51 @@ async function action(id,v='',el){
  case 'cropApply':if(S.draft)patch({crop:S.draft},'切り抜き',false);showTool('edit');break;
  case 'brushMode':S.brushEraser=v==='erase';drawPanel();break;
  case 'clearHeal':patch({heal:[]},'修復をリセット');break;
- case 'maskNew':S.addMask=true;drawPanel();break;
+case 'maskNew':S.addMask=true;drawPanel();break;
  case 'maskClose':S.addMask=false;drawPanel();break;
  case 'maskAdd':{
-  const masks=copy(s.masks||[]);if(masks.length>=30)throw Error('マスクは 30 個まで作成できます。');
-  S.addMask=false;S.mask=masks.length;S.inspect=true;
-  masks.push({kind:v,x:.5,y:.5,r:.28,strokes:[]});patch({masks},'マスクの追加');break
+  const layers=copy(s.layers||[]),l=layers[S.layer];if(!l)break;
+  const mask=l.mask||{},parts=mask.parts||[];if(parts.length>=8)throw Error('マスクの部品は 8 個まで追加できます。');
+  const part={kind:v,x:.5,y:.5,r:.28,strokes:[]};if(['rect','lasso'].includes(v))part.feather=10;if(parts.length)part.op='add';
+  l.mask={...mask,parts:[...parts,part]};S.addMask=false;S.mask=parts.length;S.inspect=true;
+  patch({layers},'マスクの追加');break
  }
  case 'maskSelect':S.mask=+v;S.addMask=false;drawPanel();schedule(0);break;
- case 'maskToggle':case 'maskRemove':{
-  const masks=copy(s.masks);if(id==='maskToggle')masks[+v].hidden=!masks[+v].hidden;
-  else{masks.splice(+v,1);S.mask=Math.max(0,Math.min(S.mask,masks.length-1))}
-  patch({masks},'マスク');break
+ case 'maskToggle':case 'maskRemove':case 'partOp':case 'maskInvert':{
+  const layers=copy(s.layers||[]),l=layers[S.layer],parts=l?.mask?.parts;if(!l)break;
+  if(id==='maskInvert'){l.mask={...l.mask,invert:!l.mask?.invert};patch({layers},'反転');break}
+  if(!parts?.[+v])break;
+  if(id==='maskToggle')parts[+v].hidden=!parts[+v].hidden;
+  else if(id==='partOp'){const ops=['add','subtract','intersect'];parts[+v].op=ops[(ops.indexOf(parts[+v].op||'add')+1)%3]}
+  else{parts.splice(+v,1);S.mask=Math.max(0,Math.min(S.mask,parts.length-1));if(!parts.length&&!l.mask.invert)l.mask=null}
+  patch({layers},'マスク');break
  }
+ case 'layerNew':S.addLayer=true;drawPanel();break;
+ case 'layerClose':S.addLayer=false;drawPanel();break;
+ case 'layerAdd':{
+  const layers=copy(s.layers||[]);if(layers.length>=30)throw Error('レイヤーは 30 枚まで作成できます。');
+  const l={id:'l'+Date.now().toString(36),kind:v,opacity:100,blend:'normal',mask:null};
+  if(v==='adjust')l.adjust={};else if(v==='fill')l.fill={color:'#203060'};else l.image={};
+  layers.push(l);S.layer=layers.length-1;S.mask=0;S.addLayer=false;
+  patch({layers},'レイヤーの追加');if(v==='image')pickLayerImage();break
+ }
+ case 'layerSelect':S.layer=+v;S.mask=0;S.addLayer=S.addMask=false;drawPanel();schedule(0);break;
+ case 'layerToggle':case 'layerRemove':case 'layerUp':case 'layerDown':case 'layerDuplicate':{
+  const layers=copy(s.layers||[]),i=+v;if(!layers[i])break;
+  if(id==='layerToggle')layers[i].hidden=!layers[i].hidden;
+  else if(id==='layerRemove'){layers.splice(i,1);S.layer=Math.max(0,Math.min(S.layer,layers.length-1));S.mask=0}
+  else if(id==='layerDuplicate'){if(layers.length>=30)throw Error('レイヤーは 30 枚まで作成できます。');const d=copy(layers[i]);d.id='l'+Date.now().toString(36);if(d.name)d.name=d.name.slice(0,76)+' のコピー';layers.splice(i+1,0,d);S.layer=i+1}
+  else{const j=id==='layerUp'?i+1:i-1;if(j<0||j>=layers.length)break;[layers[i],layers[j]]=[layers[j],layers[i]];if(S.layer===i)S.layer=j;else if(S.layer===j)S.layer=i}
+  patch({layers:layers.length?layers:undefined},'レイヤー');break
+ }
+ case 'layerImage':pickLayerImage();break;
  case 'maskInvert':m.invert=!m.invert;commit('マスクの反転',null,true);break;
  case 'inspect':S.inspect=!S.inspect;drawPanel();schedule(0);break;
  case 'versionNew':if(p)nameAction('バージョンの作成','バージョン '+(p.versions.length+1),async name=>{p.versions.unshift({name,date:new Date().toLocaleString('ja-JP'),edits:copy(s)});await save({versions:p.versions});drawPanel()});break;
  case 'version':await setRecipe(p.versions[+v].edits,'バージョン復元');break;
  case 'versionDelete':confirmAction('バージョンを削除',p.versions[+v].name,'削除',async()=>{p.versions.splice(+v,1);await save({versions:p.versions});drawPanel()});break;
  case 'rewind':for(let i=0;i<=+v;i++)undo();break;
- case 'createPreset':nameAction('プリセットの作成','',async name=>{if(S.presets.some(r=>r.name===name))throw Error('同じ名前が使われています。');const edits=copy(s);for(const k of ['crop','masks','heal','turn','angle','flipX','flipY'])delete edits[k];S.presets=await api('presets',{name,edits});drawPanel()});break;
+ case 'createPreset':nameAction('プリセットの作成','',async name=>{if(S.presets.some(r=>r.name===name))throw Error('同じ名前が使われています。');const edits=copy(s);for(const k of ['crop','masks','heal','turn','angle','flipX','flipY'])delete edits[k];if(edits.layers){edits.layers=edits.layers.filter(l=>l.kind!=='image');if(!edits.layers.length)delete edits.layers}S.presets=await api('presets',{name,edits});drawPanel()});break;
  case 'preset':patch(copy(S.presets[+v].edits),'プリセット');break;
  case 'deletePreset':confirmAction('プリセットを削除',S.presets[+v].name,'削除',async()=>{S.presets=await api('presets',{name:S.presets[+v].name,delete:true});drawPanel()});break;
  case 'copy':if(!p)return;clipboard=copy(s);drawPath();toast('編集設定をコピーしました');break;
@@ -314,3 +339,16 @@ $('#recipe').onchange=async e=>{
 window.ondragover=e=>{e.preventDefault();if(e.dataTransfer.types.includes('Files')&&!dialog.open)$('#drop').hidden=false};
 window.ondragleave=e=>{if(!e.relatedTarget)$('#drop').hidden=true};
 window.ondrop=e=>{e.preventDefault();$('#drop').hidden=true;if(!dialog.open)importFiles(e.dataTransfer.files).catch(failed)};
+function pickLayerImage(){
+ const here=S.photo,list=filtered().filter(p=>p.id!==here.id).slice(0,300);
+ if(!list.length){toast('重ねられる写真がありません。ライブラリに写真を追加してください。');return}
+ const cur=S.s.layers?.[S.layer]?.image?.asset;
+ modal('重ねる写真を選択',`<p class="note">今のライブラリ表示にある写真から選びます。選んだ写真に保存してある編集を反映して重ねます。</p><div class="layerpick">${list.map(p=>`<label title="${esc(p.name)}"><input type="radio" name="layerAsset" value="${esc(p.id)}" ${p.id===cur?'checked':''}><img src="${thumb(p)}" alt="${esc(p.name)}" loading="lazy"></label>`).join('')}</div>`,'選択',async()=>{
+  const id=$('input[name=layerAsset]:checked')?.value,p=list.find(x=>x.id===id);
+  if(!p)throw Error('写真を選んでください。');
+  if(S.photo!==here)return;
+  const layers=copy(S.s.layers||[]),l=layers[S.layer];if(!l||l.kind!=='image')return;
+  l.image={...l.image,asset:p.id,name:String(p.name||'').slice(0,200)};
+  patch({layers},'画像レイヤー')
+ })
+}

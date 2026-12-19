@@ -12,8 +12,8 @@ use gpui::{
 use serde_json::{Map, Value as V, json};
 
 /// Settings that a plain paste leaves as they are.
-const KEEP: [&str; 8] = [
-    "crop", "turn", "angle", "flipX", "flipY", "masks", "heal", "aiHeal",
+const KEEP: [&str; 9] = [
+    "crop", "turn", "angle", "flipX", "flipY", "masks", "layers", "heal", "aiHeal",
 ];
 
 /// Refuses keys that could only be meant to confuse other tools.
@@ -204,6 +204,8 @@ impl Lumen {
             self.gesture = None;
             self.mask_sel = 0;
             self.mask_new = false;
+            self.layer_sel = 0;
+            self.layer_pick = false;
             self.sync_sliders(window, cx);
             self.send_render(Want::Exact);
         }
@@ -879,7 +881,7 @@ pub(crate) fn edit_groups() -> Vec<Group> {
             "切り抜き・回転",
             names(&["crop", "turn", "angle", "flipX", "flipY"]),
         ),
-        ("マスク", names(&["masks"])),
+        ("マスク・レイヤー", names(&["masks", "layers"])),
         ("修復・削除", names(&["heal", "aiHeal"])),
     ]
 }
