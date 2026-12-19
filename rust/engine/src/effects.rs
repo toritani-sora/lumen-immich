@@ -392,6 +392,7 @@ pub fn only_geometry(settings: &Value, inspect: i32) -> bool {
         && percent(settings, "glow", 0.) == 0.
         && active_masks(settings, inspect).is_empty()
         && crate::grading::is_noop(&settings["gradeGraph"])
+        && crate::point_color::is_noop(settings, inspect)
 }
 
 /// [`apply_precise`] for frames where [`only_geometry`] holds, on 8-bit pixels.
@@ -412,6 +413,7 @@ pub fn apply_precise_with_node_thumbs(
         settings,
     )?);
     curves(&mut img, settings)?;
+    crate::point_color::apply(&mut img, settings, inspect);
     depth_blur(&mut img, settings)?;
     if let Some(glow) = Glow::new(&img, settings) {
         img.as_mut()

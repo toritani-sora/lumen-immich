@@ -12,12 +12,14 @@ mod geometry;
 mod grading;
 mod native;
 mod output;
+mod point_color;
 mod settings;
 pub mod tone_curve;
 pub use effects::{
     active_curve, apply, apply_geometry8, apply_precise, apply_precise_with_node_thumbs, apply_with_node_thumbs, only_geometry,
 };
 pub use grading::validate_grade_graph;
+pub use point_color::validate_point_colors;
 pub use native::{
     auto, close_live, develop, gpu_name, gpu_shutdown, gpu_warm_up, lensfun_path, merge, metadata, render, render_edited,
     render_live, render_live8, warm_live,

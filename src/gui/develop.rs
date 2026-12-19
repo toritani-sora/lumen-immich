@@ -38,10 +38,11 @@ const BANDS: [u32; 8] = [
 ];
 #[allow(dead_code)] // for the band tooltips
 const BAND_NAMES: [&str; 8] = ["赤", "オレンジ", "黄", "緑", "水色", "青", "紫", "マゼンタ"];
-const GROUPS: [(&str, &str); 10] = [
+const GROUPS: [(&str, &str); 11] = [
     ("light", "ライト"),
     ("color", "カラー"),
     ("mixer", "カラーミキサー"),
+    ("point", "ポイントカラー"),
     ("grading", "カラーグレーディング"),
     ("effects", "効果"),
     ("glow", "光彩"),
@@ -77,6 +78,7 @@ fn group_keys(id: &str) -> Vec<String> {
             "blueCurve",
         ],
         "color" => &["temp", "tempKelvin", "tint", "vibrance", "saturation"],
+        "point" => &["pointColors"],
         "grading" => &["blending", "balance"],
         "effects" => &[
             "texture",
@@ -201,6 +203,9 @@ impl Lumen {
         if let Some((i, field)) = super::masks::parse_mask_key(key) {
             return self.mask_num(i, field, def);
         }
+        if let Some((i, field)) = super::point_color::parse_point_key(key) {
+            return self.point_num(i, field, def);
+        }
         if super::grade::parse_grade_key(key).is_some() {
             return self.grade_value(key);
         }
@@ -279,6 +284,16 @@ impl Lumen {
             // and not 69.700001 (0.1 as f32 is 0.100000001).
             let step = (s.step as f64 * 1e6).round() / 1e6;
             self.grade_put(&s.key, (v as f64 / step).round() * step);
+            if done {
+                self.commit(s.name);
+            } else {
+                self.send_render(Want::Live);
+            }
+            cx.notify();
+            return;
+        }
+        if let Some((i, field)) = super::point_color::parse_point_key(&s.key) {
+            self.point_put(i, field, rounded.round() as f64, s.def as f64);
             if done {
                 self.commit(s.name);
             } else {
@@ -765,6 +780,7 @@ impl Lumen {
                 }),
                 "color" => self.group(id, title, cx, |me, cx| me.color(&v, cx)),
                 "mixer" => self.group(id, title, cx, |me, cx| me.mixer(cx)),
+                "point" => self.group(id, title, cx, |me, cx| me.point_panel(cx)),
                 "grading" => self.group(id, title, cx, |me, cx| me.grading(cx)),
                 "effects" => self.group(id, title, cx, |me, cx| {
                     [

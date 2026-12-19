@@ -491,6 +491,9 @@ impl Studio {
         if let Some(graph) = data.pointer("/edits/gradeGraph") {
             lumen_engine::validate_grade_graph(graph)?;
         }
+        if let Some(points) = data.pointer("/edits/pointColors") {
+            lumen_engine::validate_point_colors(points)?;
+        }
         for k in ["edits", "versions", "marks"] {
             if let Some(v) = data.get(k) {
                 ensure!(

@@ -72,6 +72,41 @@ function mixer(){
  return `<div class="swatches">${colors.map((c,i)=>`<button data-do="band" data-v="${i}" aria-label="${['赤','オレンジ','黄','緑','水色','青','紫','マゼンタ'][i]}" class="swatch ${i===n?'on':''}" style="--c:${c}"></button>`).join('')}</div>`+
  (S.s.bw?slider('bw'+n,'輝度'):slider('hue'+n,'色相',-100,100,1,0,colors[(n+7)%8]+','+colors[n]+','+colors[(n+1)%8])+slider('sat'+n,'彩度',-100,100,1,0,'#888,'+colors[n])+slider('lum'+n,'輝度',-100,100,1,0,'#383838,'+colors[n]+',#fff'))
 }
+// Point color: sample a colour on the photo, then shift its hue, saturation
+// and luminance. The engine keeps the sampled colour and the ranges.
+function hslCss(p){return `hsl(${Math.round(p.hue||0)} ${Math.round((p.sat??.5)*100)}% ${Math.round((p.lum??.5)*100)}%)`}
+function pointPanel(){
+ const list=S.s.pointColors||[],n=Math.min(S.point||0,Math.max(0,list.length-1)),p=list[n];
+ const pick=btn('pointPick','pipette',p?'写真をクリックして色を選び直す':'写真をクリックして色を選ぶ',S.pointPick&&!S.pointAdd,p?'選び直す':'色を選択');
+ const swatches=list.map((q,i)=>`<button data-do="pointSelect" data-v="${i}" aria-label="ポイント ${i+1}" class="swatch ${i===n?'on':''}" style="--c:${hslCss(q)}"></button>`).join('');
+ if(!p)return `<div class="row">${pick}</div><p class="note">写真の中の色をクリックすると、その色だけの色相・彩度・輝度を調整できます。</p>`;
+ return `<div class="row">${swatches}${list.length<8?btn('pointAdd','plus','色を追加',S.pointAdd,''):''}<div class="flex"></div>${btn('pointView','eye','範囲を表示',S.pointView)}${btn('pointRemove','trash-2','このポイントを削除')}</div><div class="row">${pick}</div>`+
+ slider('hueShift','色相',-100,100,1,0,'',p)+slider('satShift','彩度',-100,100,1,0,'#888,'+hslCss(p),p)+slider('lumShift','輝度',-100,100,1,0,'#383838,'+hslCss(p)+',#fff',p)+
+ '<div class="small">範囲</div>'+slider('hueRange','色相の範囲',0,100,1,30,'',p)+slider('satRange','彩度の範囲',0,100,1,50,'',p)+slider('lumRange','輝度の範囲',0,100,1,50,'',p)
+}
+function samplePoint([x,y]){
+ const im=pixels(420);if(!im)return null;
+ const cx=Math.round(x*(im.width-1)),cy=Math.round(y*(im.height-1));let r=0,g=0,b=0,k=0;
+ for(let j=-2;j<=2;j++)for(let i=-2;i<=2;i++){
+  const u=clamp(cx+i,0,im.width-1),v=clamp(cy+j,0,im.height-1),o=4*(v*im.width+u);
+  r+=im.data[o];g+=im.data[o+1];b+=im.data[o+2];k++
+ }
+ r/=k*255;g/=k*255;b/=k*255;
+ const max=Math.max(r,g,b),min=Math.min(r,g,b),l=(max+min)/2,d=max-min;
+ if(d<1e-6)return {hue:0,sat:0,lum:+l.toFixed(3)};
+ const s=l>.5?d/(2-max-min):d/(max+min);
+ let h=max===r?(g-b)/d+(g<b?6:0):max===g?(b-r)/d+2:(r-g)/d+4;
+ return {hue:Math.round(h*60)%360,sat:+s.toFixed(3),lum:+l.toFixed(3)}
+}
+function pickPoint(pt){
+ const c=samplePoint(pt);S.pointPick=false;
+ if(!c){drawPanel();return}
+ const list=copy(S.s.pointColors||[]);
+ if(S.pointAdd||!list.length){list.push(c);S.point=list.length-1}
+ else Object.assign(list[Math.min(S.point||0,list.length-1)],c);
+ S.pointAdd=false;S.sections.add('point');
+ patch({pointColors:list},'ポイントカラー');drawPanel();fit()
+}
 function grade(){
  let n=S.grade;
  return panelSelect('grade',[[0,'シャドウ'],[1,'中間調'],[2,'ハイライト'],[3,'全体']],n,'色調範囲')+'<canvas width="350" height="350" id="wheel"></canvas>'+
@@ -84,7 +119,7 @@ function editPanel(){
  (prefs.hist===false?'':`<div class="hist"><canvas id="hist" width="512" height="160" title="左右にドラッグして階調を調整"></canvas>${S.scope?'':btn('clipLo','triangle','シャドウのクリッピング',S.clipLo)+btn('clipHi','triangle','ハイライトのクリッピング',S.clipHi,'','','right')}<div class="between small" id="histInfo">${photoLine()}</div></div>`)+
  `<div class="row quick">${quick}</div><div class="row profile"><span>プロファイル</span>${panelSelect('profile',profileNames,s.profile||'color','プロファイル')}${btn('tool','grid-2x2','プリセット',false,'','presets')}</div>`+
  (s.profile&&s.profile!=='color'?'<div class="body">'+slider('profileAmount','適用量',0,200,1,100)+'</div>':'')+
- group('light','ライト',lightPanel())+group('color','カラー',colorPanel())+group('mixer',s.bw?'白黒ミックス':'カラーミキサー',mixer())+
+ group('light','ライト',lightPanel())+group('color','カラー',colorPanel())+group('mixer',s.bw?'白黒ミックス':'カラーミキサー',mixer())+group('point','ポイントカラー',pointPanel())+
  group('grading','カラーグレーディング',grade())+
  group('effects','効果',slider('texture','テクスチャ')+slider('clarity','明瞭度')+slider('dehaze','かすみの除去')+slider('vignette','周辺光量補正')+
  slider('vignetteMidpoint','中心点',0,100,1,50)+slider('vignetteFeather','ぼかし',0,100,1,50)+slider('vignetteRoundness','丸み')+

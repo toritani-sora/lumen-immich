@@ -138,7 +138,8 @@ async function mark(key,value){
 function resetGroup(id){
  const el=$('[data-sec="'+id+'"]');
  const old=copy(S.s);
- let extra={light:['curve','redCurve','greenCurve','blueCurve'],mixer:Array.from({length:8},(_,i)=>['hue','sat','lum','bw'].map(k=>k+i)).flat(),grading:Array.from({length:4},(_,i)=>['gradeHue','gradeSat','gradeLum'].map(k=>k+i)).flat(),color:['temp','tempKelvin'],glow:['glowStyle'],blur:['focusShape']};
+ if(id==='point'){S.point=0;S.pointView=false}
+ let extra={light:['curve','redCurve','greenCurve','blueCurve'],mixer:Array.from({length:8},(_,i)=>['hue','sat','lum','bw'].map(k=>k+i)).flat(),point:['pointColors'],grading:Array.from({length:4},(_,i)=>['gradeHue','gradeSat','gradeLum'].map(k=>k+i)).flat(),color:['temp','tempKelvin'],glow:['glowStyle'],blur:['focusShape']};
  for(const e of el.querySelectorAll('[data-key],[data-check]'))delete S.s[e.dataset.key||e.dataset.check];
  for(const k of extra[id]||[])delete S.s[k];
  commit('パネルのリセット',old,true)
@@ -221,6 +222,11 @@ async function action(id,v='',el){
  case 'channel':S.channel=v;drawPanel();break;
  case 'curveReset':patch({[S.channel]:copy(defaultCurve)},'カーブの初期化');break;
  case 'band':S.colorBand=+v;drawPanel();break;
+ case 'pointPick':S.pointPick=!S.pointPick||S.pointAdd;S.pointAdd=false;S.picker=false;drawPanel();fit();if(S.pointPick)toast('調整したい色をクリックしてください');break;
+ case 'pointAdd':S.pointAdd=!S.pointAdd;S.pointPick=S.pointAdd;S.picker=false;drawPanel();fit();if(S.pointPick)toast('追加する色をクリックしてください');break;
+ case 'pointSelect':S.point=+v;drawPanel();if(S.pointView)schedule(0,true);break;
+ case 'pointView':S.pointView=!S.pointView;drawPanel();schedule(0,true);break;
+ case 'pointRemove':{const list=copy(s.pointColors||[]);list.splice(Math.min(S.point||0,list.length-1),1);S.point=Math.max(0,(S.point||0)-1);if(!list.length)S.pointView=false;patch({pointColors:list.length?list:undefined},'ポイントカラーを削除');drawPanel();break}
  case 'profile':patch({profile:v,bw:false},'プロファイル');break;
  case 'resetCrop':S.draft=null;S.ratio=0;patch({crop:null,angle:0,turn:0,flipX:false,flipY:false},'切り抜きリセット');break;
  case 'resetBox':S.draft=[0,0,1,1];S.ratio=0;drawPanel();break;

@@ -197,6 +197,7 @@ fn lightcraft_settings(s: &V) -> Result<V> {
         "greenCurve",
         "blueCurve",
         "gradeGraph",
+        "pointColors",
         "masks",
         "glow",
         "glowStyle",

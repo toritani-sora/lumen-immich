@@ -806,6 +806,7 @@ pub(crate) fn edit_groups() -> Vec<Group> {
             names(&["profile", "profileAmount", "bw"]),
         ),
         ("カラーミキサー", indexed(&["hue", "sat", "lum", "bw"], 8)),
+        ("ポイントカラー", names(&["pointColors"])),
         (
             "カラーグレーディング",
             names(&["blending", "balance"])

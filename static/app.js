@@ -252,7 +252,7 @@ async function choose(uid,detail=true,keep=false){
  if(S.stack&&[...visiblePairs.values()].some(pair=>pair[1].id===uid)){S.stack=0;drawFilters()}
  if(!keep)S.selected.clear();
  S.selected.add(uid);
- S.photo=p;S.s=copy(p.edits);S.addMask=false;preview.style.filter='';S.undo=[];S.redo=[];S.history=[];S.compare=0;S.mask=0;S.inspect=false;S.picker=false;
+ S.photo=p;S.s=copy(p.edits);S.addMask=false;preview.style.filter='';S.undo=[];S.redo=[];S.history=[];S.compare=0;S.mask=0;S.inspect=false;S.picker=false;S.point=0;S.pointPick=S.pointAdd=S.pointView=false;
  if(detail)S.grid=0;
  if(pocket&&detail){S.multi=false;document.body.classList.remove('multi');resetPhoneZoom()}
  S.zoom=S.x=S.y=0;beforeImage?.close?.();beforeImage=null;S.draft=null;lastSaved=JSON.stringify(S.s);
@@ -451,7 +451,7 @@ async function paint(seq,live=false){
  const valid=()=>(live?seq>shownSeq:seq===renderSeq)&&p===S.photo&&!S.grid&&!S.cull;
  const full=pocket?phoneEdge():S.zoom>=1?0:Math.min(3600,Math.max(1500,Math.round(stage.clientWidth*devicePixelRatio*1.25)));
  const edge=live===true&&(pocket||S.zoom<1)?liveEdge(full):full;
- const inspect=tool==='mask'&&S.inspect?S.mask:-1;
+ const inspect=tool==='mask'&&S.inspect?S.mask:tool==='edit'&&S.pointView&&settings.pointColors?.[S.point||0]?1000+(S.point||0):-1;
  const gradeView=tool==='gradePage'&&GradePage.previewSettings(settings);
  let pendingUrl='';
  const img=new Image();
@@ -505,7 +505,7 @@ function fit(){
  box.style.width=W+'px';box.style.height=H+'px';
  S.x=clamp(S.x,-Math.max(0,(W-w)/2),Math.max(0,(W-w)/2));S.y=clamp(S.y,-Math.max(0,(H-h)/2),Math.max(0,(H-h)/2));
  box.style.transform=`translate(${S.x}px,${S.y}px)`;
- box.style.cursor=S.picker||['crop','heal','mask'].includes(S.tool)?'crosshair':S.zoom?'grab':'zoom-in';
+ box.style.cursor=S.picker||S.pointPick||['crop','heal','mask'].includes(S.tool)?'crosshair':S.zoom?'grab':'zoom-in';
  drawOverlay()
 }
 function zoom(value){

@@ -22,6 +22,7 @@ mod meta;
 mod meters;
 mod node_graph;
 mod phone;
+mod point_color;
 mod prefs;
 mod recover;
 mod render;
@@ -274,6 +275,11 @@ pub(crate) struct Lumen {
     note: Option<(String, Instant)>,
     busy: Option<String>,
     issue: Option<recover::Issue>,
+    /// ポイントカラー: the selected point, choosing a colour, adding, showing its range.
+    point_sel: usize,
+    point_pick: bool,
+    point_add: bool,
+    point_view: bool,
     /// Android pairing; None where this window has no server of its own.
     pairing: Option<crate::mobile::Pairing>,
     phone: V,
@@ -613,6 +619,10 @@ impl Lumen {
             note: None,
             busy: None,
             issue: None,
+            point_sel: 0,
+            point_pick: false,
+            point_add: false,
+            point_view: false,
             pairing: None,
             phone: V::Null,
             phone_qr: None,
@@ -812,7 +822,9 @@ impl Lumen {
             p.edits.clone()
         };
         // Previews only: never kept as the library thumbnail.
-        let temporary = !self.show_before && self.grade_preview(&mut edits);
+        let point_view = self.point_inspect();
+        let temporary =
+            (!self.show_before && self.grade_preview(&mut edits)) || point_view.is_some();
         // The crop tool shows the whole frame.
         let cropping = self.tool == Tool::Crop || self.show_before;
         if cropping && let Some(o) = edits.as_object_mut() {
@@ -831,7 +843,7 @@ impl Lumen {
             "live": live,
             "liveEdge": if live || ai { 0 } else { self.live_edge(full) },
             "thumbnail": !live && !cropping && !temporary,
-            "inspect": if self.tool == Tool::Mask && self.inspect { self.mask_sel as i64 } else { -1 },
+            "inspect": if self.tool == Tool::Mask && self.inspect { self.mask_sel as i64 } else { point_view.unwrap_or(-1) },
         });
         let job = Job {
             seq: self.render_seq,
@@ -1046,6 +1058,10 @@ impl Lumen {
                         });
                         if !same {
                             self.issue = None;
+                            self.point_sel = 0;
+                            self.point_pick = false;
+                            self.point_add = false;
+                            self.point_view = false;
                             self.show_before = false;
                             self.grade_node = 0;
                             self.zoom = false;
@@ -1344,7 +1360,7 @@ impl Lumen {
                     .on_mouse_down(
                         gpui::MouseButton::Left,
                         cx.listener(|v, ev, window, cx| {
-                            if v.picker_down(ev, window, cx) {
+                            if v.point_down(ev, window, cx) || v.picker_down(ev, window, cx) {
                                 cx.notify();
                                 return;
                             }

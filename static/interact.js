@@ -154,6 +154,7 @@ box.onpointerdown=e=>{
  e.preventDefault();
  const [x,y]=localPoint(e);
  if(S.picker){neutralize([x,y]);return}
+ if(S.pointPick){pickPoint([x,y]);return}
  if(S.compare===1){
   S.split=x;drawOverlay();drag(box,e,ev=>{S.split=localPoint(ev)[0];drawOverlay()});return
  }
