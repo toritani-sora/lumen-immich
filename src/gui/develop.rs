@@ -617,9 +617,9 @@ impl Lumen {
                         for (c, color) in [(0, 0xff4b4680u32), (1, 0x5fd05a80), (2, 0x4a8cff80)] {
                             let mut path = PathBuilder::fill();
                             path.move_to(point(o.x, o.y + h));
-                            for i in 0..256 {
+                            for (i, &n) in b[c].iter().enumerate() {
                                 let x = o.x + w * (i as f32 / 255.);
-                                let y = o.y + h - h * (b[c][i] as f32 / max).min(1.);
+                                let y = o.y + h - h * (n as f32 / max).min(1.);
                                 path.line_to(point(x, y));
                             }
                             path.line_to(point(o.x + w, o.y + h));
