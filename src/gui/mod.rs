@@ -413,6 +413,12 @@ fn text(v: &V, k: &str) -> String {
     v[k].as_str().unwrap_or_default().to_owned()
 }
 
+/// LUMEN_TRACE set: timings go to stderr.
+fn trace() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("LUMEN_TRACE").is_some())
+}
+
 fn decode(bytes: &[u8]) -> Result<Arc<RenderImage>> {
     Ok(render::bgra(&image::load_from_memory(bytes)?.into_rgb8()))
 }
@@ -873,6 +879,7 @@ impl Lumen {
             id: p.id.clone(),
             data,
             live,
+            sent: Instant::now(),
         };
         if live {
             self.renderer.live(job);
@@ -891,6 +898,7 @@ impl Lumen {
                 id: job.id.clone(),
                 data: sharp,
                 live: true,
+                sent: job.sent,
             });
             if want == Want::Sharp {
                 delay = Duration::from_millis(350);
@@ -904,16 +912,28 @@ impl Lumen {
         if !r.live && r.seq == self.render_seq {
             self.busy = None;
         }
+        if trace() {
+            eprintln!(
+                "frame {} edge={} wait={:?} work={:?} total={:?}",
+                if r.took > Duration::ZERO { "live" } else if r.live { "sharp" } else { "exact" },
+                r.image.as_ref().map(|f| f.size[0].max(f.size[1])).unwrap_or(0),
+                r.started.duration_since(r.sent),
+                r.started.elapsed(),
+                r.sent.elapsed(),
+            );
+        }
         if r.live && r.took > Duration::ZERO {
-            // As large as the machine allows at 25–40 ms a frame.
+            // As large as the machine allows at 12–20 ms a frame (develop and
+            // conversion), so each frame reaches the screen within one or two
+            // refreshes of the control moving.
             let ms = r.took.as_millis();
             let i = LIVE_STEPS
                 .iter()
                 .position(|&v| v >= self.live_size)
                 .unwrap_or(LIVE_STEPS.len() - 1);
-            if ms > 40 {
+            if ms > 20 {
                 self.live_vote = self.live_vote.min(0) - 1;
-            } else if ms < 25 {
+            } else if ms < 12 {
                 self.live_vote = self.live_vote.max(0) + 1;
             } else {
                 self.live_vote = 0;
@@ -930,6 +950,11 @@ impl Lumen {
             r.seq < self.shown_seq || (r.seq == self.shown_seq && (r.live || self.shown_exact));
         if !current || stale || (!r.live && r.seq != self.render_seq) {
             return;
+        }
+        if r.took > Duration::ZERO
+            && let (Ok(f), Some(d)) = (&r.image, self.check.as_mut().and_then(|c| c.drag.as_mut()))
+        {
+            d.shown.push((r.sent.elapsed(), f.size[0].max(f.size[1])));
         }
         match r.image {
             Ok(f) => {

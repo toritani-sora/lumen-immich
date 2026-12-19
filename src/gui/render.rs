@@ -14,14 +14,20 @@ pub(crate) struct Job {
     pub id: String,
     pub data: V,
     pub live: bool,
+    /// When the control changed, for the latency trace (LUMEN_TRACE).
+    pub sent: Instant,
 }
 
 pub(crate) struct Rendered {
     pub seq: u64,
     pub id: String,
     pub live: bool,
-    /// Time a quick live frame took; zero for sharp and exact ones.
+    /// Time a quick live frame took, everything up to the screen image
+    /// included; zero for sharp and exact ones.
     pub took: Duration,
+    /// When the control changed and when the job started.
+    pub sent: Instant,
+    pub started: Instant,
     pub image: anyhow::Result<Frame>,
 }
 
@@ -85,13 +91,22 @@ impl Renderer {
     }
 }
 
-/// RGB pixels as the BGRA image GPUI uploads.
+/// RGB pixels as the BGRA image GPUI uploads. Rows in parallel: a live
+/// frame is several megapixels and this sits between the develop and the screen.
 pub(crate) fn bgra(rgb: &image::RgbImage) -> Arc<RenderImage> {
+    use rayon::prelude::*;
     let (w, h) = rgb.dimensions();
-    let mut out = Vec::with_capacity(w as usize * h as usize * 4);
-    for p in rgb.as_raw().as_chunks::<3>().0 {
-        out.extend_from_slice(&[p[2], p[1], p[0], 255]);
-    }
+    let mut out = vec![255u8; w as usize * h as usize * 4];
+    let row = (w as usize * 3).max(1);
+    out.par_chunks_mut(w as usize * 4)
+        .zip(rgb.as_raw().par_chunks(row))
+        .for_each(|(dst, src)| {
+            for (d, p) in dst.chunks_exact_mut(4).zip(src.chunks_exact(3)) {
+                d[0] = p[2];
+                d[1] = p[1];
+                d[2] = p[0];
+            }
+        });
     let buffer = image::RgbaImage::from_raw(w, h, out).expect("same size");
     Arc::new(RenderImage::new(smallvec::smallvec![image::Frame::new(
         buffer
@@ -151,6 +166,8 @@ fn run_job(job: Job, s: &App, deliver: &Deliver) {
         } else {
             Duration::ZERO
         },
+        sent: job.sent,
+        started,
         image,
     });
 }
