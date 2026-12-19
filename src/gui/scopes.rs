@@ -23,7 +23,12 @@ fn load(img: &RgbImage) -> usize {
     }
     // SAFETY: `prepare` sized the buffer to exactly `n` bytes.
     let dst = unsafe { std::slice::from_raw_parts_mut(ptr, n) };
-    for (d, c) in dst.as_chunks_mut::<4>().0.iter_mut().zip(img.as_raw().as_chunks::<3>().0) {
+    for (d, c) in dst
+        .as_chunks_mut::<4>()
+        .0
+        .iter_mut()
+        .zip(img.as_raw().as_chunks::<3>().0)
+    {
         d.copy_from_slice(&[c[0], c[1], c[2], 255]);
     }
     img.width() as usize

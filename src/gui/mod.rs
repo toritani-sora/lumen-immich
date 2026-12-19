@@ -71,6 +71,10 @@ pub(crate) enum Msg {
     Merged(Result<V>),
     Imported(Vec<Result<V>>),
     Connected(Result<V>),
+    Fresh {
+        seq: u64,
+        result: Result<V>,
+    },
     Listed {
         append: bool,
         seq: u64,
@@ -165,6 +169,7 @@ pub(crate) struct Lumen {
     curve_bounds: Rc<std::cell::Cell<Bounds<gpui::Pixels>>>,
     curve_drag: Option<usize>,
     grade_range: usize,
+    thumb_versions: HashMap<String, String>,
     last_rgb: Option<Arc<image::RgbImage>>,
     overlay: Option<Arc<RenderImage>>,
     scope_image: Option<Arc<RenderImage>>,
@@ -452,6 +457,7 @@ impl Lumen {
             curve_bounds: Rc::default(),
             curve_drag: None,
             grade_range: 0,
+            thumb_versions: HashMap::new(),
             last_rgb: None,
             overlay: None,
             scope_image: None,
@@ -501,6 +507,18 @@ impl Lumen {
             note: None,
             busy: None,
         };
+        // Immich remakes thumbnails on its own time: look again now and then.
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_secs(45))
+                    .await;
+                if this.update(cx, |v, _| v.refresh_fresh()).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
         let s = view.s.clone();
         view.job(move || Msg::Status(s.status()));
         let s = view.s.clone();
@@ -811,6 +829,7 @@ impl Lumen {
                 Err(e) => self.toast(e.to_string()),
             },
             Msg::Imported(r) => self.on_imported(r),
+            Msg::Fresh { seq, result } => self.on_fresh(seq, result, cx),
             Msg::Batch { undo, result } => self.on_batch(undo, result, window, cx),
             Msg::Merged(r) => self.on_merged(r),
             Msg::Connected(r) => self.on_connected(r),
@@ -831,6 +850,7 @@ impl Lumen {
                     Ok(mut v) => {
                         let new = v["items"].take();
                         let new = new.as_array().cloned().unwrap_or_default();
+                        self.note_versions(&new, cx);
                         if append {
                             let known: std::collections::HashSet<V> =
                                 self.items.iter().map(|i| i["id"].clone()).collect();

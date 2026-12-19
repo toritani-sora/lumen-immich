@@ -63,6 +63,69 @@ impl Lumen {
         });
     }
 
+    /// Immich gives each thumbnail a version (its thumbhash); a new one means
+    /// Immich remade it, so the copy held here is dropped and fetched again.
+    pub(super) fn note_versions(&mut self, items: &[V], cx: &mut Context<Self>) {
+        for item in items {
+            let id = text(item, "id");
+            let version = text(item, "thumb");
+            if version.is_empty() {
+                continue;
+            }
+            if let Some(old) = self.thumb_versions.insert(id.clone(), version.clone())
+                && old != version
+                && let Some(Thumb::Ready(img)) = self.thumbs.remove(&id)
+            {
+                cx.drop_image(img, None);
+            }
+        }
+    }
+
+    /// Lists the newest Immich photos again now and then, so thumbnails that
+    /// Immich remade show without reopening the library.
+    pub(super) fn refresh_fresh(&mut self) {
+        if self.source != "cloud" || self.listing {
+            return;
+        }
+        let seq = self.list_seq;
+        let mut q = QueryMap::new();
+        q.insert("source".into(), self.source.clone());
+        q.insert("page".into(), "1".into());
+        q.insert("album".into(), self.album.clone());
+        q.insert("query".into(), self.query.clone());
+        q.insert("raw".into(), self.raw_only.to_string());
+        q.insert("favorite".into(), self.favorite_only.to_string());
+        let s = self.s.clone();
+        self.job(move || Msg::Fresh {
+            seq,
+            result: s.list(&q),
+        });
+    }
+
+    pub(super) fn on_fresh(&mut self, seq: u64, result: anyhow::Result<V>, cx: &mut Context<Self>) {
+        // Only the same listing: a filter changed meanwhile lists anew.
+        if seq != self.list_seq || self.listing {
+            return;
+        }
+        if let Ok(mut v) = result {
+            let new = v["items"].take();
+            let new = new.as_array().cloned().unwrap_or_default();
+            self.note_versions(&new, cx);
+            let at: std::collections::HashMap<V, usize> = self
+                .items
+                .iter()
+                .enumerate()
+                .map(|(i, item)| (item["id"].clone(), i))
+                .collect();
+            for item in new {
+                if let Some(&i) = at.get(&item["id"]) {
+                    self.items[i] = item;
+                }
+            }
+            self.refresh_shown();
+        }
+    }
+
     pub(super) fn set_source(&mut self, source: &str, album: &str) {
         if self.source == source && self.album == album && !self.items.is_empty() {
             return;
