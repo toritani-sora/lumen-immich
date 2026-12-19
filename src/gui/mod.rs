@@ -7,6 +7,7 @@
 mod crop;
 mod curve;
 mod develop;
+mod dialogs;
 mod grade;
 mod library;
 mod masks;
@@ -34,7 +35,10 @@ use std::{
 };
 use tools::{Naming, Tool};
 
-actions!(lumen, [Next, Previous, Undo, Redo, ToggleGrid, Confirm]);
+actions!(
+    lumen,
+    [Next, Previous, Undo, Redo, ToggleGrid, Confirm, Cancel]
+);
 
 /// Sizes a live frame may take, as in the egui editor.
 const LIVE_STEPS: [f32; 9] = [400., 560., 720., 960., 1280., 1600., 2048., 2560., 3200.];
@@ -48,6 +52,8 @@ const EDITOR_W: f32 = 320.;
 pub(crate) enum Msg {
     Status(Result<V>),
     Albums(Result<V>),
+    Imported(Vec<Result<V>>),
+    Connected(Result<V>),
     Listed {
         append: bool,
         seq: u64,
@@ -142,6 +148,9 @@ pub(crate) struct Lumen {
     curve_bounds: Rc<std::cell::Cell<Bounds<gpui::Pixels>>>,
     curve_drag: Option<usize>,
     grade_range: usize,
+    web: String,
+    dialog: Option<dialogs::Dialog>,
+    ui_values: HashMap<String, f32>,
     album: String,
     albums: Vec<V>,
     query: String,
@@ -173,7 +182,8 @@ pub(crate) struct Lumen {
 }
 
 /// Opens the GPUI editor and runs until its window closes.
-pub fn run(s: App, _web: &str) -> Result<()> {
+pub fn run(s: App, web: &str) -> Result<()> {
+    let web = web.to_owned();
     gpui::Application::with_platform(platform())
         .with_assets(Assets)
         .run(move |cx: &mut Cx| {
@@ -190,6 +200,7 @@ pub fn run(s: App, _web: &str) -> Result<()> {
                 ),
                 KeyBinding::new("g", ToggleGrid, Some("Lumen")),
                 KeyBinding::new("enter", Confirm, Some("Lumen")),
+                KeyBinding::new("escape", Cancel, None),
             ]);
             cx.on_window_closed(|cx, _| cx.quit()).detach();
             let bounds = Bounds::centered(None, size(px(1440.), px(900.)), cx);
@@ -202,8 +213,9 @@ pub fn run(s: App, _web: &str) -> Result<()> {
                 ..Default::default()
             };
             let s = s.clone();
+            let web = web.clone();
             cx.open_window(options, move |window, cx| {
-                let view = cx.new(|cx| Lumen::new(s, window, cx));
+                let view = cx.new(|cx| Lumen::new(s, web, window, cx));
                 let focus = view.read(cx).focus.clone();
                 window.focus(&focus, cx);
                 cx.new(|cx| Root::new(view, window, cx))
@@ -262,7 +274,7 @@ fn decode(bytes: &[u8]) -> Result<Arc<RenderImage>> {
 }
 
 impl Lumen {
-    fn new(s: App, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(s: App, web: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let (tx, mut rx) = mpsc::unbounded::<Msg>();
         let deliver = {
             let tx = tx.clone();
@@ -395,6 +407,9 @@ impl Lumen {
             curve_bounds: Rc::default(),
             curve_drag: None,
             grade_range: 0,
+            web,
+            dialog: None,
+            ui_values: HashMap::new(),
             album,
             albums: Vec::new(),
             query: String::new(),
@@ -724,6 +739,8 @@ impl Lumen {
                 }
                 Err(e) => self.toast(e.to_string()),
             },
+            Msg::Imported(r) => self.on_imported(r),
+            Msg::Connected(r) => self.on_connected(r),
             Msg::Albums(r) => match r {
                 Ok(v) => self.albums = v.as_array().cloned().unwrap_or_default(),
                 Err(e) => self.toast(e.to_string()),
@@ -940,6 +957,11 @@ impl Lumen {
                 button("redo", "やり直し", false)
                     .on_click(cx.listener(|v, _, window, cx| v.undo(true, window, cx))),
             )
+            .child(div().w(px(16.)))
+            .child(
+                button("import", "＋ 写真を追加", false)
+                    .on_click(cx.listener(|v, _, _, cx| v.import(cx))),
+            )
             .child(div().flex_1());
         let note = self
             .note
@@ -948,9 +970,32 @@ impl Lumen {
             .map(|(t, _)| t.clone())
             .or_else(|| self.busy.clone());
         if let Some(t) = note {
-            bar = bar.child(div().text_sm().text_color(rgb(DIM)).child(t));
+            bar = bar.child(div().text_sm().text_color(rgb(DIM)).mr_2().child(t));
         }
-        bar
+        let connected = self.status["connected"] == true;
+        bar.child(
+            button("web", "ブラウザ版", false).on_click(cx.listener(|v, _, _, cx| {
+                cx.open_url(&v.web);
+                v.toast("ブラウザ版を開きました。編集はこの画面と共有されます。");
+                cx.notify();
+            })),
+        )
+        .child(
+            button(
+                "connect-open",
+                if connected {
+                    "Immich 接続済み"
+                } else {
+                    "Immich に接続"
+                },
+                false,
+            )
+            .on_click(cx.listener(|v, _, window, cx| v.open_connect(window, cx))),
+        )
+        .child(
+            button("export-open", "書き出し", true)
+                .on_click(cx.listener(|v, _, _, cx| v.open_export(cx))),
+        )
     }
 
     fn stage(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1086,8 +1131,8 @@ impl Render for Lumen {
                 self.note = None;
             }
         }
-        let typing =
-            gpui::Focusable::focus_handle(self.query_input.read(cx), cx).is_focused(window);
+        let typing = self.dialog.is_some()
+            || gpui::Focusable::focus_handle(self.query_input.read(cx), cx).is_focused(window);
         div()
             // While a name is typed, letters and Enter go to the field.
             .key_context(if self.naming.is_some() || typing {
@@ -1139,7 +1184,17 @@ impl Render for Lumen {
                 v.follow = true;
                 cx.notify();
             }))
+            .on_action(cx.listener(|v, _: &Cancel, _, cx| {
+                if v.dialog.take().is_some() {
+                    cx.notify();
+                }
+            }))
+            .on_drop(cx.listener(|v, paths: &gpui::ExternalPaths, _, cx| {
+                v.add_files(paths.paths().to_vec());
+                cx.notify();
+            }))
             .size_full()
+            .relative()
             .flex()
             .flex_col()
             .bg(rgb(BG))
@@ -1154,5 +1209,6 @@ impl Render for Lumen {
                     .child(self.library(cx))
                     .child(body),
             )
+            .children(self.dialog_layer(cx))
     }
 }

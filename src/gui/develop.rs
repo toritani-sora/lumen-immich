@@ -195,6 +195,9 @@ impl Lumen {
         if key == "ui.brush" {
             return self.brush;
         }
+        if key.starts_with("ui.") {
+            return self.ui_values.get(key).copied().unwrap_or(def);
+        }
         if let Some((i, field)) = super::masks::parse_mask_key(key) {
             return self.mask_num(i, field, def);
         }
@@ -258,6 +261,11 @@ impl Lumen {
         let rounded = (v / s.step).round() * s.step;
         if s.key == "ui.brush" {
             self.brush = rounded;
+            cx.notify();
+            return;
+        }
+        if s.key.starts_with("ui.") {
+            self.ui_values.insert(s.key.clone(), rounded);
             cx.notify();
             return;
         }

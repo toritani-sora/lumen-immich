@@ -1,0 +1,690 @@
+//! Dialogs of the GPUI editor: Immich connection and export; adding photos
+//! from files or by dropping them on the window. Options and texts follow
+//! the egui editor and the browser.
+use super::develop::spec;
+use super::{ACCENT, DIM, LINE, Lumen, Msg, PANEL, TEXT, button, text};
+use crate::photo::Export;
+use anyhow::{Result, ensure};
+use gpui::{
+    AnyElement, Context, Entity, PathPromptOptions, SharedString, Window, div, prelude::*, px, rgb,
+    rgba,
+};
+use gpui_component::input::{Input, InputState};
+use serde_json::{Value as V, json};
+use std::path::PathBuf;
+
+const FORMATS: [(&str, &str); 6] = [
+    ("jpg", "JPEG"),
+    ("tif", "TIFF 16 bit"),
+    ("tif32", "TIFF 32 bit 浮動小数点"),
+    ("png", "PNG 16 bit"),
+    ("webp", "WebP"),
+    ("original", "オリジナル（未編集）"),
+];
+const RATIOS: [(&str, &str); 9] = [
+    ("off", "余白なし"),
+    ("original", "元の比率"),
+    ("1:1", "1:1"),
+    ("4:5", "4:5"),
+    ("5:4", "5:4"),
+    ("2:3", "2:3"),
+    ("3:2", "3:2"),
+    ("9:16", "9:16"),
+    ("16:9", "16:9"),
+];
+const EDGES: [u32; 8] = [0, 4096, 2560, 2048, 1920, 1600, 1350, 1080];
+const LIMITS: [u32; 5] = [300, 500, 1024, 2048, 5000];
+/// (name, edge, ratio, max KB, quality)
+const PRESETS: [(&str, u32, &str, u32, u8); 7] = [
+    ("フルサイズ JPEG", 0, "off", 0, 94),
+    ("正方形 1080", 1080, "1:1", 0, 94),
+    ("縦長投稿 1080×1350", 1350, "4:5", 0, 94),
+    ("ストーリー 1080×1920", 1920, "9:16", 0, 94),
+    ("横長 1920×1080", 1920, "16:9", 0, 94),
+    ("メール用 1,024 KB", 2048, "off", 1024, 90),
+    ("フルサイズ TIFF", 0, "off", 0, 94),
+];
+pub(super) const PHOTO_EXTENSIONS: [&str; 27] = [
+    "jpg", "jpeg", "png", "tif", "tiff", "webp", "heic", "heif", "hif", "avif", "jxl", "dng",
+    "arw", "cr2", "cr3", "nef", "nrw", "rw2", "orf", "raf", "pef", "srw", "raw", "3fr", "iiq",
+    "rwl", "bmp",
+];
+
+#[derive(Clone)]
+pub(super) struct ExportOptions {
+    format: &'static str,
+    edge: u32,
+    metadata: bool,
+    limit: bool,
+    max_kb: u32,
+    ratio: &'static str,
+    black: bool,
+    upload: bool,
+    album: String,
+}
+
+pub(super) enum Dialog {
+    Connect {
+        url: Entity<InputState>,
+        key: Entity<InputState>,
+        remember: bool,
+        error: String,
+    },
+    Export(ExportOptions),
+}
+
+fn option_row(
+    id: impl Into<SharedString>,
+    name: impl Into<SharedString>,
+    on: bool,
+) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id.into())
+        .px_2()
+        .py(px(3.))
+        .rounded_md()
+        .text_xs()
+        .cursor_pointer()
+        .bg(rgb(if on { ACCENT } else { 0x2a2a2e }))
+        .hover(|s| s.bg(rgb(if on { ACCENT } else { 0x36363b })))
+        .child(name.into())
+}
+
+fn field(name: &'static str, body: impl IntoElement) -> AnyElement {
+    div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .py_1()
+        .child(div().text_xs().text_color(rgb(DIM)).child(name))
+        .child(body)
+        .into_any_element()
+}
+
+fn wrap() -> gpui::Div {
+    div().flex().flex_row().flex_wrap().gap_1()
+}
+
+impl Lumen {
+    pub(super) fn open_connect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let current = text(&self.status, "url");
+        let url = cx.new(|cx| {
+            let mut s = InputState::new(window, cx).placeholder("https://immich.example.com");
+            s.set_value(&current, window, cx);
+            s
+        });
+        let key = cx.new(|cx| {
+            InputState::new(window, cx)
+                .masked(true)
+                .placeholder("API キー")
+        });
+        self.dialog = Some(Dialog::Connect {
+            url,
+            key,
+            remember: true,
+            error: String::new(),
+        });
+        cx.notify();
+    }
+
+    pub(super) fn open_export(&mut self, cx: &mut Context<Self>) {
+        if self.photo.is_none() {
+            self.toast("書き出す写真を選んでください。");
+            return;
+        }
+        self.ui_values.insert("ui.quality".into(), 94.);
+        self.ui_values.insert("ui.padding".into(), 4.);
+        self.dialog = Some(Dialog::Export(ExportOptions {
+            format: "jpg",
+            edge: 0,
+            metadata: false,
+            limit: false,
+            max_kb: 1024,
+            ratio: "off",
+            black: false,
+            upload: false,
+            album: self.album.clone(),
+        }));
+        cx.notify();
+    }
+
+    fn export_ids(&self) -> Vec<String> {
+        if self.selected.len() > 1 {
+            // Keep the library order.
+            self.items
+                .iter()
+                .map(|v| text(v, "id"))
+                .filter(|id| self.selected.contains(id))
+                .collect()
+        } else {
+            self.photo.iter().map(|p| p.id.clone()).collect()
+        }
+    }
+
+    fn run_export(&mut self, o: ExportOptions, cx: &mut Context<Self>) {
+        self.flush_save();
+        let ids = self.export_ids();
+        if ids.is_empty() || ids.len() > 80 {
+            self.toast("書き出しは 1 〜 80 枚です。");
+            return;
+        }
+        let quality = self.ui_values.get("ui.quality").copied().unwrap_or(94.) as u8;
+        let padding = self.ui_values.get("ui.padding").copied().unwrap_or(4.);
+        let multiple = ids.len() > 1;
+        let mut data = json!({
+            "ids": ids, "format": o.format, "upload": o.upload, "album": o.album,
+            "quality": quality, "edge": o.edge,
+            "metadata": o.format == "jpg" && o.metadata,
+            "maxKB": if o.format == "jpg" && o.limit { o.max_kb } else { 0 },
+        });
+        if o.ratio != "off" && o.format != "original" {
+            data["frame"] = json!({
+                "ratio": o.ratio,
+                "color": if o.black { "#171717" } else { "#ffffff" },
+                "padding": padding,
+            });
+        }
+        self.dialog = None;
+        if o.upload {
+            self.start_export(data, None);
+            return;
+        }
+        let name = if multiple {
+            "Lumen.zip".to_owned()
+        } else {
+            let p = self
+                .photo
+                .as_ref()
+                .map(|p| text(&p.v, "name"))
+                .unwrap_or_default();
+            if o.format == "original" {
+                p
+            } else {
+                let stem = p.rsplit_once('.').map(|x| x.0).unwrap_or(&p).to_owned();
+                let ext = if o.format == "tif32" { "tif" } else { o.format };
+                format!("{stem}-Lumen.{ext}")
+            }
+        };
+        let dir = std::env::var_os("HOME")
+            .or_else(|| std::env::var_os("USERPROFILE"))
+            .map(PathBuf::from)
+            .map(|h| {
+                let d = h.join("Downloads");
+                if d.is_dir() { d } else { h }
+            })
+            .unwrap_or_else(|| self.s.home.clone());
+        let rx = cx.prompt_for_new_path(&dir, Some(&name));
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(path))) = rx.await {
+                let _ = this.update(cx, |v, cx| {
+                    v.start_export(data, Some(path));
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn start_export(&mut self, data: V, target: Option<PathBuf>) {
+        let upload = target.is_none();
+        self.busy = Some(if upload {
+            "Immich に保存しています".into()
+        } else {
+            "書き出しています".into()
+        });
+        let s = self.s.clone();
+        self.job(move || {
+            let result = s.export(&data).and_then(|out| match out {
+                Export::Cloud(_) => Ok("Immich に保存しました".to_owned()),
+                Export::Local(d) => {
+                    let to = target.ok_or_else(|| anyhow::anyhow!("保存先がありません。"))?;
+                    if std::fs::rename(&d.file, &to).is_err() {
+                        std::fs::copy(&d.file, &to)?;
+                    }
+                    let kb = std::fs::metadata(&to).map(|m| m.len()).unwrap_or(0) as f64 / 1024.;
+                    Ok(format!(
+                        "書き出しが完了しました　{}（{kb:.1} KB）",
+                        to.file_name().and_then(|n| n.to_str()).unwrap_or("")
+                    ))
+                }
+            });
+            Msg::Done(result)
+        });
+    }
+
+    pub(super) fn import(&mut self, cx: &mut Context<Self>) {
+        let rx = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: true,
+            prompt: Some("写真を追加".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = rx.await {
+                let _ = this.update(cx, |v, cx| {
+                    v.add_files(paths);
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub(super) fn add_files(&mut self, files: Vec<PathBuf>) {
+        let files: Vec<PathBuf> = files
+            .into_iter()
+            .filter(|p| {
+                p.extension()
+                    .and_then(|e| e.to_str())
+                    .is_some_and(|e| PHOTO_EXTENSIONS.contains(&e.to_lowercase().as_str()))
+            })
+            .collect();
+        if files.is_empty() {
+            self.toast("追加できる写真がありません。");
+            return;
+        }
+        self.busy = Some(format!("{} 枚を追加しています", files.len()));
+        let s = self.s.clone();
+        self.job(move || {
+            let results = files
+                .into_iter()
+                .map(|path| -> Result<V> {
+                    let name = crate::photo::filename(
+                        path.file_name().and_then(|n| n.to_str()).unwrap_or("image"),
+                    );
+                    let ext = crate::library::extension(&name);
+                    ensure!(
+                        crate::library::valid_extension(&ext),
+                        "未対応の写真形式です: {name}"
+                    );
+                    // retain() moves its input, so it receives a copy.
+                    let dir = tempfile::TempDir::new_in(&s.home)?;
+                    let tmp = dir.path().join(format!("input.{ext}"));
+                    std::fs::copy(&path, &tmp)?;
+                    s.retain(&tmp, &name)
+                })
+                .collect();
+            Msg::Imported(results)
+        });
+    }
+
+    pub(super) fn on_imported(&mut self, results: Vec<Result<V>>) {
+        self.busy = None;
+        let ok = results.iter().filter(|r| r.is_ok()).count();
+        if let Some(Err(e)) = results.iter().find(|r| r.is_err()) {
+            self.toast(format!(
+                "{ok} 枚を追加しました。読み込めない写真があります: {e}"
+            ));
+        } else {
+            self.toast(format!("{ok} 枚の写真を追加しました"));
+        }
+        let s = self.s.clone();
+        self.job(move || Msg::Status(s.status()));
+        self.source.clear();
+        self.set_source("local", "");
+    }
+
+    pub(super) fn on_connected(&mut self, r: Result<V>) {
+        self.busy = None;
+        match r {
+            Ok(v) => {
+                let connected = v["connected"] == true;
+                self.dialog = None;
+                self.toast(if connected {
+                    "Immich に接続しました"
+                } else {
+                    "Immich との接続を解除しました"
+                });
+                self.thumbs.clear();
+                let s = self.s.clone();
+                self.job(move || Msg::Status(s.status()));
+                if connected {
+                    self.set_source("cloud", "");
+                }
+            }
+            Err(e) => {
+                if let Some(Dialog::Connect { error, .. }) = &mut self.dialog {
+                    *error = e.to_string();
+                } else {
+                    self.toast(e.to_string())
+                }
+            }
+        }
+    }
+
+    fn connect_body(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let Some(Dialog::Connect {
+            url,
+            key,
+            remember,
+            error,
+        }) = &self.dialog
+        else {
+            return Vec::new();
+        };
+        let (url, key, remember, error) = (url.clone(), key.clone(), *remember, error.clone());
+        let connected = self.status["connected"] == true;
+        let mut rows = vec![
+            field("サーバーの URL", Input::new(&url)),
+            field("API キー", Input::new(&key)),
+            div()
+                .text_xs()
+                .text_color(rgb(DIM))
+                .child("Immich の「アカウント設定 → API キー」で作成したキーを入力します。")
+                .into_any_element(),
+            option_row("connect-remember", "この PC に保存する", remember)
+                .w(px(140.))
+                .mt_1()
+                .on_click(cx.listener(|v, _, _, cx| {
+                    if let Some(Dialog::Connect { remember, .. }) = &mut v.dialog {
+                        *remember = !*remember;
+                    }
+                    cx.notify();
+                }))
+                .into_any_element(),
+        ];
+        if !error.is_empty() {
+            rows.push(
+                div()
+                    .text_sm()
+                    .text_color(rgb(0xff786e))
+                    .child(error)
+                    .into_any_element(),
+            );
+        }
+        let mut buttons = div().flex().flex_row().gap_2().mt_3();
+        if connected {
+            buttons = buttons.child(button("disconnect", "接続を解除", false).on_click(
+                cx.listener(|v, _, _, cx| {
+                    let s = v.s.clone();
+                    v.busy = Some("切断しています".into());
+                    v.job(move || Msg::Connected(s.disconnect()));
+                    cx.notify();
+                }),
+            ));
+        }
+        buttons = buttons
+            .child(div().flex_1())
+            .child(
+                button("dialog-close", "閉じる", false).on_click(cx.listener(|v, _, _, cx| {
+                    v.dialog = None;
+                    cx.notify();
+                })),
+            )
+            .child(
+                button("connect", "接続", true).on_click(cx.listener(move |v, _, _, cx| {
+                    let u = url.read(cx).value().trim().to_owned();
+                    let k = key.read(cx).value().trim().to_owned();
+                    if u.is_empty() || k.is_empty() {
+                        if let Some(Dialog::Connect { error, .. }) = &mut v.dialog {
+                            *error = "URL と API キーを入力してください。".into();
+                        }
+                        cx.notify();
+                        return;
+                    }
+                    let s = v.s.clone();
+                    let body = json!({"url": u, "key": k, "remember": remember});
+                    v.busy = Some("接続しています".into());
+                    v.job(move || Msg::Connected(s.connect(&body)));
+                    cx.notify();
+                })),
+            );
+        rows.push(buttons.into_any_element());
+        rows
+    }
+
+    fn export_change(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut ExportOptions)) {
+        if let Some(Dialog::Export(o)) = &mut self.dialog {
+            f(o);
+        }
+        cx.notify();
+    }
+
+    fn export_body(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let Some(Dialog::Export(o)) = &self.dialog else {
+            return Vec::new();
+        };
+        let o = o.clone();
+        let n = self.export_ids().len();
+        let can_push = self.status["connected"] == true && n == 1;
+        let mut rows = vec![
+            div()
+                .text_xs()
+                .text_color(rgb(DIM))
+                .child(if n > 1 {
+                    format!("{n} 枚を ZIP に保存します")
+                } else {
+                    self.photo
+                        .as_ref()
+                        .map(|p| text(&p.v, "name"))
+                        .unwrap_or_default()
+                })
+                .into_any_element(),
+        ];
+        let mut presets = wrap();
+        for (i, (name, edge, ratio, kb, q)) in PRESETS.into_iter().enumerate() {
+            presets = presets.child(option_row(format!("ex-preset-{i}"), name, false).on_click(
+                cx.listener(move |v, _, window, cx| {
+                    v.ui_values.insert("ui.quality".into(), q as f32);
+                    v.ui_values
+                        .insert("ui.padding".into(), if ratio == "4:5" { 4. } else { 0. });
+                    v.sync_sliders(window, cx);
+                    v.export_change(cx, |o| {
+                        o.format = if name.contains("TIFF") { "tif" } else { "jpg" };
+                        o.edge = edge;
+                        o.ratio = RATIOS.iter().find(|r| r.0 == ratio).map_or("off", |r| r.0);
+                        o.limit = kb > 0;
+                        if kb > 0 {
+                            o.max_kb = kb;
+                        }
+                        o.black = ratio == "9:16" || ratio == "16:9";
+                    });
+                }),
+            ));
+        }
+        rows.push(field("プリセット", presets));
+        let mut dest = wrap().child(
+            option_row("ex-local", "この PC に保存", !o.upload)
+                .on_click(cx.listener(|v, _, _, cx| v.export_change(cx, |o| o.upload = false))),
+        );
+        if can_push {
+            dest = dest.child(
+                option_row("ex-cloud", "Immich に別画像として保存", o.upload).on_click(
+                    cx.listener(|v, _, _, cx| {
+                        v.export_change(cx, |o| {
+                            o.upload = true;
+                            if o.format == "original" {
+                                o.format = "jpg";
+                            }
+                        })
+                    }),
+                ),
+            );
+        }
+        rows.push(field("保存先", dest));
+        if o.upload {
+            let mut albums = wrap().child(
+                option_row("ex-album-none", "ライブラリのみ", o.album.is_empty())
+                    .on_click(cx.listener(|v, _, _, cx| v.export_change(cx, |o| o.album.clear()))),
+            );
+            for a in self.albums.clone() {
+                let id = text(&a, "id");
+                let on = o.album == id;
+                albums = albums.child(
+                    option_row(format!("ex-album-{id}"), text(&a, "name"), on).on_click(
+                        cx.listener(move |v, _, _, cx| {
+                            let id = id.clone();
+                            v.export_change(cx, |o| o.album = id)
+                        }),
+                    ),
+                );
+            }
+            rows.push(field("アルバム", albums));
+        }
+        let mut formats = wrap();
+        for (k, name) in FORMATS {
+            if k == "original" && o.upload {
+                continue;
+            }
+            formats = formats.child(
+                option_row(format!("ex-fmt-{k}"), name, o.format == k).on_click(
+                    cx.listener(move |v, _, _, cx| v.export_change(cx, |o| o.format = k)),
+                ),
+            );
+        }
+        rows.push(field("ファイル形式", formats));
+        if o.format != "original" {
+            let mut edges = wrap();
+            for e in EDGES {
+                let name = if e == 0 {
+                    "フルサイズ".to_owned()
+                } else {
+                    format!("{e} px")
+                };
+                edges = edges.child(
+                    option_row(format!("ex-edge-{e}"), name, o.edge == e).on_click(
+                        cx.listener(move |v, _, _, cx| v.export_change(cx, |o| o.edge = e)),
+                    ),
+                );
+            }
+            rows.push(field("長辺のサイズ", edges));
+            let mut ratios = wrap();
+            for (k, name) in RATIOS {
+                ratios = ratios.child(
+                    option_row(format!("ex-ratio-{k}"), name, o.ratio == k).on_click(
+                        cx.listener(move |v, _, _, cx| v.export_change(cx, |o| o.ratio = k)),
+                    ),
+                );
+            }
+            rows.push(field("余白を含む縦横比", ratios));
+            if o.ratio != "off" {
+                rows.push(self.slider(spec("ui.padding", "最小余白 %", 0., 25., 0.5, 4.), cx));
+                rows.push(field(
+                    "余白の色",
+                    wrap()
+                        .child(option_row("ex-white", "白", !o.black).on_click(
+                            cx.listener(|v, _, _, cx| v.export_change(cx, |o| o.black = false)),
+                        ))
+                        .child(option_row("ex-black", "黒", o.black).on_click(
+                            cx.listener(|v, _, _, cx| v.export_change(cx, |o| o.black = true)),
+                        )),
+                ));
+            }
+            if o.format == "jpg" || o.format == "webp" {
+                rows.push(self.slider(
+                    spec(
+                        "ui.quality",
+                        if o.limit { "画質の上限" } else { "画質" },
+                        1.,
+                        100.,
+                        1.,
+                        94.,
+                    ),
+                    cx,
+                ));
+            }
+            if o.format == "jpg" {
+                let mut limits =
+                    wrap().child(option_row("ex-nolimit", "上限なし", !o.limit).on_click(
+                        cx.listener(|v, _, _, cx| v.export_change(cx, |o| o.limit = false)),
+                    ));
+                for kb in LIMITS {
+                    limits = limits.child(
+                        option_row(
+                            format!("ex-kb-{kb}"),
+                            format!("{kb} KB"),
+                            o.limit && o.max_kb == kb,
+                        )
+                        .on_click(cx.listener(move |v, _, _, cx| {
+                            v.export_change(cx, |o| {
+                                o.limit = true;
+                                o.max_kb = kb;
+                            })
+                        })),
+                    );
+                }
+                rows.push(field("1 枚の容量上限", limits));
+                rows.push(
+                    option_row("ex-meta", "基本情報を含める（位置情報は除く）", o.metadata)
+                        .mt_1()
+                        .on_click(cx.listener(|v, _, _, cx| {
+                            v.export_change(cx, |o| o.metadata = !o.metadata)
+                        }))
+                        .into_any_element(),
+                );
+            }
+        }
+        rows.push(
+            div()
+                .flex()
+                .flex_row()
+                .gap_2()
+                .mt_3()
+                .child(div().flex_1())
+                .child(
+                    button("dialog-close", "キャンセル", false).on_click(cx.listener(
+                        |v, _, _, cx| {
+                            v.dialog = None;
+                            cx.notify();
+                        },
+                    )),
+                )
+                .child(button("export-go", "書き出し", true).on_click(cx.listener(
+                    move |v, _, _, cx| {
+                        if let Some(Dialog::Export(o)) = &v.dialog {
+                            let o = o.clone();
+                            v.run_export(o, cx);
+                        }
+                        cx.notify();
+                    },
+                )))
+                .into_any_element(),
+        );
+        rows
+    }
+
+    /// The open dialog over the window, if any.
+    pub(super) fn dialog_layer(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (title, body) = match self.dialog.as_ref()? {
+            Dialog::Connect { .. } => ("Immich に接続", self.connect_body(cx)),
+            Dialog::Export(_) => ("写真の書き出し", self.export_body(cx)),
+        };
+        Some(
+            div()
+                .id("dialog-layer")
+                .absolute()
+                .inset_0()
+                .bg(rgba(0x00000099))
+                .flex()
+                .items_center()
+                .justify_center()
+                // Clicks stop here and do not reach the editor below.
+                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(
+                    div()
+                        .id("dialog")
+                        .w(px(480.))
+                        .max_h(px(720.))
+                        .overflow_y_scroll()
+                        .p_4()
+                        .rounded_lg()
+                        .bg(rgb(PANEL))
+                        .border_1()
+                        .border_color(rgb(LINE))
+                        .text_color(rgb(TEXT))
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(
+                            div()
+                                .text_lg()
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .mb_2()
+                                .child(title),
+                        )
+                        .children(body),
+                )
+                .into_any_element(),
+        )
+    }
+}
