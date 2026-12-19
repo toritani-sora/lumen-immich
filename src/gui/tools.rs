@@ -91,6 +91,7 @@ impl Lumen {
             Tool::Presets => self.presets_tool(cx),
             Tool::Info => self.info_tool(cx),
             Tool::Crop => self.crop_tool(cx),
+            Tool::History => self.history_tool(cx),
             _ => vec![
                 div()
                     .text_sm()
@@ -128,17 +129,28 @@ impl Lumen {
     fn presets_tool(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut rows = vec![
             div()
-                .text_sm()
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .child("ユーザープリセット")
+                .flex()
+                .flex_row()
+                .items_center()
+                .child(
+                    div()
+                        .flex_1()
+                        .text_sm()
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .child("ユーザープリセット"),
+                )
+                .child(button("preset-new", "作成", false).on_click(cx.listener(
+                    |v, _, window, cx| v.start_naming(Naming::Preset, String::new(), window, cx),
+                )))
                 .into_any_element(),
         ];
+        rows.extend(self.name_row(Naming::Preset, cx));
         if self.presets.is_empty() {
             rows.push(
                 div()
                     .text_xs()
                     .text_color(rgb(DIM))
-                    .child("従来の画面で作成したプリセットがここに並びます。")
+                    .child("「作成」で現在の編集設定を保存できます。")
                     .into_any_element(),
             );
         }
@@ -369,6 +381,268 @@ impl Lumen {
                 .child("評価、フラグ、ラベル、説明はこの PC に保存します。")
                 .into_any_element(),
         );
+        rows
+    }
+}
+
+/// What the name being typed in the panel is for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Naming {
+    Preset,
+    Version,
+}
+
+impl Lumen {
+    pub(super) fn start_naming(
+        &mut self,
+        kind: Naming,
+        value: String,
+        window: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.naming = Some(kind);
+        self.name_input.update(cx, |s, cx| {
+            s.set_value(value.as_str(), window, cx);
+            s.select_all(window, cx);
+            s.focus(window, cx);
+        });
+        cx.notify();
+    }
+
+    /// Saves the preset or version under the typed name, or cancels.
+    pub(super) fn finish_naming(
+        &mut self,
+        save: bool,
+        window: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(kind) = self.naming.take() else {
+            return;
+        };
+        window.focus(&self.focus, cx);
+        cx.notify();
+        let name = self.name_input.read(cx).value().trim().to_owned();
+        if !save || name.is_empty() {
+            return;
+        }
+        let edits = self
+            .photo
+            .as_ref()
+            .map(|p| p.edits.clone())
+            .unwrap_or_default();
+        match kind {
+            Naming::Preset => {
+                if self.presets.iter().any(|p| text(p, "name") == name) {
+                    self.toast("同じ名前が使われています。");
+                    return;
+                }
+                let mut edits = edits;
+                if let Some(e) = edits.as_object_mut() {
+                    // A preset carries the look, not this photo's framing.
+                    for k in ["crop", "masks", "heal", "turn", "angle", "flipX", "flipY"] {
+                        e.remove(k);
+                    }
+                }
+                let s = self.s.clone();
+                self.job(move || {
+                    Msg::Presets(s.presets(Some(&json!({"name": name, "edits": edits}))))
+                });
+            }
+            Naming::Version => {
+                let date = chrono::Local::now().format("%Y/%m/%d %H:%M:%S").to_string();
+                self.set_versions(|v| {
+                    v.insert(0, json!({"name": name, "date": date, "edits": edits}))
+                });
+            }
+        }
+    }
+
+    /// The name field with save and cancel, shown while naming.
+    pub(super) fn name_row(&mut self, kind: Naming, cx: &mut Context<Self>) -> Option<AnyElement> {
+        (self.naming == Some(kind)).then(|| {
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .py_1()
+                .child(gpui_component::input::Input::new(&self.name_input))
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .gap_1()
+                        .child(div().flex_1())
+                        .child(button("name-cancel", "キャンセル", false).on_click(
+                            cx.listener(|v, _, window, cx| v.finish_naming(false, window, cx)),
+                        ))
+                        .child(button("name-save", "保存", true).on_click(
+                            cx.listener(|v, _, window, cx| v.finish_naming(true, window, cx)),
+                        )),
+                )
+                .into_any_element()
+        })
+    }
+
+    fn set_versions(&mut self, f: impl FnOnce(&mut Vec<V>)) {
+        let Some(p) = &mut self.photo else { return };
+        let mut list = p.v["versions"].as_array().cloned().unwrap_or_default();
+        f(&mut list);
+        p.v["versions"] = json!(list);
+        let (s, id) = (self.s.clone(), p.id.clone());
+        self.job(move || Msg::Saved(s.save(&id, &json!({ "versions": list }))));
+    }
+
+    fn sync_cloud(&mut self, push: bool) {
+        self.flush_save();
+        let Some(p) = &self.photo else { return };
+        let (s, id) = (self.s.clone(), p.id.clone());
+        self.busy = Some("Immich と同期しています".into());
+        if push {
+            self.job(move || {
+                Msg::Done(
+                    s.photo(&id)
+                        .and_then(|p| s.sync(&p, &json!({"direction": "push"})))
+                        .map(|_| "Immich に設定を保存しました".into()),
+                )
+            });
+        } else {
+            self.job(move || Msg::Apply {
+                result: s
+                    .photo(&id)
+                    .and_then(|p| s.sync(&p, &json!({"direction": "pull"})))
+                    .map(|v| v["edits"].clone()),
+                id,
+                name: "Immich から復元",
+                replace: true,
+            });
+        }
+    }
+
+    pub(super) fn history_tool(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let Some(p) = &self.photo else {
+            return Vec::new();
+        };
+        let versions = p.v["versions"].as_array().cloned().unwrap_or_default();
+        let cloud = p.v["source"] == "cloud";
+        let count = versions.len();
+        let mut rows = vec![
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .child(
+                    div()
+                        .flex_1()
+                        .text_sm()
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .child("バージョン"),
+                )
+                .child(button("version-new", "作成", false).on_click(cx.listener(
+                    move |v, _, window, cx| {
+                        v.start_naming(
+                            Naming::Version,
+                            format!("バージョン {}", count + 1),
+                            window,
+                            cx,
+                        )
+                    },
+                )))
+                .into_any_element(),
+        ];
+        rows.extend(self.name_row(Naming::Version, cx));
+        for (i, version) in versions.into_iter().enumerate() {
+            let edits = version["edits"].clone();
+            rows.push(
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap_1()
+                    .child(
+                        button(
+                            format!("version-{i}"),
+                            format!("{}　{}", text(&version, "name"), text(&version, "date")),
+                            false,
+                        )
+                        .flex_1()
+                        .on_click(cx.listener(move |v, _, window, cx| {
+                            let edits = edits.clone();
+                            v.patch("バージョン復元", window, cx, |e| {
+                                e.clear();
+                                if let Some(o) = edits.as_object() {
+                                    e.extend(o.clone());
+                                }
+                            });
+                        })),
+                    )
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("version-del-{i}")))
+                            .px_2()
+                            .flex()
+                            .items_center()
+                            .cursor_pointer()
+                            .child(icon("trash-2", 15.).text_color(rgb(DIM)))
+                            .on_click(cx.listener(move |v, _, _, cx| {
+                                v.set_versions(|list| {
+                                    list.remove(i);
+                                });
+                                cx.notify();
+                            })),
+                    )
+                    .into_any_element(),
+            );
+        }
+        if cloud {
+            rows.push(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .mt_3()
+                    .child(button("cloud-push", "Immich に設定を保存", false).on_click(
+                        cx.listener(|v, _, _, cx| {
+                            v.sync_cloud(true);
+                            cx.notify();
+                        }),
+                    ))
+                    .child(
+                        button("cloud-pull", "Immich から設定を復元", false).on_click(cx.listener(
+                            |v, _, _, cx| {
+                                v.sync_cloud(false);
+                                cx.notify();
+                            },
+                        )),
+                    )
+                    .into_any_element(),
+            );
+        }
+        rows.push(
+            div()
+                .mt_3()
+                .text_sm()
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .child("編集履歴")
+                .into_any_element(),
+        );
+        rows.push(
+            div()
+                .text_xs()
+                .text_color(rgb(DIM))
+                .child("この写真を開いてからの変更")
+                .into_any_element(),
+        );
+        let names: Vec<String> = self.undo.iter().rev().map(|(n, _)| n.clone()).collect();
+        for (i, n) in names.into_iter().enumerate() {
+            rows.push(
+                button(format!("rewind-{i}"), format!("{n} の前"), false)
+                    .on_click(cx.listener(move |v, _, window, cx| {
+                        for _ in 0..=i {
+                            v.undo(false, window, cx);
+                        }
+                    }))
+                    .into_any_element(),
+            );
+        }
         rows
     }
 }

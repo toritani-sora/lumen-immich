@@ -29,7 +29,7 @@ use std::{
     sync::{Arc, Condvar, Mutex},
     time::{Duration, Instant},
 };
-use tools::Tool;
+use tools::{Naming, Tool};
 
 actions!(lumen, [Next, Previous, Undo, Redo, ToggleGrid, Confirm]);
 
@@ -59,6 +59,7 @@ pub(crate) enum Msg {
     Rendered(Box<Rendered>),
     Saved(Result<V>),
     Presets(Result<V>),
+    Done(Result<String>),
     /// Settings to merge into a photo (auto tone, settings restored from Immich).
     Apply {
         id: String,
@@ -116,6 +117,8 @@ pub(crate) struct Lumen {
     sections: std::collections::HashSet<&'static str>,
     open_list: Option<&'static str>,
     tool: Tool,
+    naming: Option<Naming>,
+    name_input: Entity<gpui_component::input::InputState>,
     crop_draft: Option<[f32; 4]>,
     crop_ratio: f32,
     crop_drag: Option<crop::CropDrag>,
@@ -286,6 +289,17 @@ impl Lumen {
         if source.is_empty() {
             source = "sample".into();
         }
+        let name_input = cx.new(|cx| gpui_component::input::InputState::new(window, cx));
+        cx.subscribe_in(
+            &name_input,
+            window,
+            |v: &mut Lumen, _, ev: &gpui_component::input::InputEvent, window, cx| {
+                if let gpui_component::input::InputEvent::PressEnter { .. } = ev {
+                    v.finish_naming(true, window, cx)
+                }
+            },
+        )
+        .detach();
         let mut view = Self {
             s,
             tx,
@@ -314,6 +328,8 @@ impl Lumen {
             sections: ["light", "color"].into(),
             open_list: None,
             tool: Tool::Edit,
+            naming: None,
+            name_input,
             crop_draft: None,
             crop_ratio: 0.,
             crop_drag: None,
@@ -728,6 +744,13 @@ impl Lumen {
                     Err(e) => self.toast(e.to_string()),
                 }
             }
+            Msg::Done(result) => {
+                self.busy = None;
+                match result {
+                    Ok(m) => self.toast(m),
+                    Err(e) => self.toast(e.to_string()),
+                }
+            }
             Msg::Presets(result) => match result {
                 Ok(v) => self.presets = v.as_array().cloned().unwrap_or_default(),
                 Err(e) => self.toast(e.to_string()),
@@ -1095,7 +1118,12 @@ impl Render for Lumen {
             }
         }
         div()
-            .key_context("Lumen")
+            // While a name is typed, letters and Enter go to the field.
+            .key_context(if self.naming.is_some() {
+                "LumenTyping"
+            } else {
+                "Lumen"
+            })
             .on_mouse_move(cx.listener(|v, ev: &gpui::MouseMoveEvent, _, cx| {
                 if v.curve_drag.is_some() {
                     v.curve_move(ev.position, cx)
