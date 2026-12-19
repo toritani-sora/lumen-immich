@@ -9,11 +9,12 @@ use gpui::{
     AnyElement, Context, Entity, PathPromptOptions, SharedString, Window, div, prelude::*, px, rgb,
     rgba,
 };
+use gpui_component::Sizable as _;
 use gpui_component::input::{Input, InputState};
 use serde_json::{Value as V, json};
 use std::path::PathBuf;
 
-const FORMATS: [(&str, &str); 6] = [
+pub(super) const FORMATS: [(&str, &str); 6] = [
     ("jpg", "JPEG"),
     ("tif", "TIFF 16 bit"),
     ("tif32", "TIFF 32 bit 浮動小数点"),
@@ -21,7 +22,7 @@ const FORMATS: [(&str, &str); 6] = [
     ("webp", "WebP"),
     ("original", "オリジナル（未編集）"),
 ];
-const RATIOS: [(&str, &str); 9] = [
+pub(super) const RATIOS: [(&str, &str); 9] = [
     ("off", "余白なし"),
     ("original", "元の比率"),
     ("1:1", "1:1"),
@@ -32,10 +33,10 @@ const RATIOS: [(&str, &str); 9] = [
     ("9:16", "9:16"),
     ("16:9", "16:9"),
 ];
-const EDGES: [u32; 8] = [0, 4096, 2560, 2048, 1920, 1600, 1350, 1080];
-const LIMITS: [u32; 5] = [300, 500, 1024, 2048, 5000];
+pub(super) const EDGES: [u32; 8] = [0, 4096, 2560, 2048, 1920, 1600, 1350, 1080];
+pub(super) const LIMITS: [u32; 5] = [300, 500, 1024, 2048, 5000];
 /// (name, edge, ratio, max KB, quality)
-const PRESETS: [(&str, u32, &str, u32, u8); 7] = [
+pub(super) const PRESETS: [(&str, u32, &str, u32, u8); 7] = [
     ("フルサイズ JPEG", 0, "off", 0, 94),
     ("正方形 1080", 1080, "1:1", 0, 94),
     ("縦長投稿 1080×1350", 1350, "4:5", 0, 94),
@@ -52,15 +53,22 @@ pub(super) const PHOTO_EXTENSIONS: [&str; 27] = [
 
 #[derive(Clone)]
 pub(super) struct ExportOptions {
-    format: &'static str,
-    edge: u32,
-    metadata: bool,
-    limit: bool,
-    max_kb: u32,
-    ratio: &'static str,
-    black: bool,
-    upload: bool,
-    album: String,
+    pub(super) format: &'static str,
+    pub(super) edge: u32,
+    pub(super) metadata: bool,
+    pub(super) limit: bool,
+    pub(super) max_kb: u32,
+    pub(super) ratio: &'static str,
+    /// Frame colour when not typed in.
+    pub(super) color: String,
+    pub(super) custom_edge: bool,
+    pub(super) custom_kb: bool,
+    pub(super) custom_color: bool,
+    /// The preset name field is open.
+    pub(super) naming: bool,
+    pub(super) message: String,
+    pub(super) upload: bool,
+    pub(super) album: String,
 }
 
 pub(super) enum Dialog {
@@ -116,6 +124,18 @@ fn field(name: &'static str, body: impl IntoElement) -> AnyElement {
         .into_any_element()
 }
 
+/// A short typed value with its unit.
+fn px_field(state: &Entity<InputState>, unit: &'static str) -> AnyElement {
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap_2()
+        .child(div().w(px(140.)).child(Input::new(state).small()))
+        .child(div().text_xs().text_color(rgb(DIM)).child(unit))
+        .into_any_element()
+}
+
 fn wrap() -> gpui::Div {
     div().flex().flex_row().flex_wrap().gap_1()
 }
@@ -142,13 +162,25 @@ impl Lumen {
         cx.notify();
     }
 
-    pub(super) fn open_export(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn open_export(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.photo.is_none() {
             self.toast("書き出す写真を選んでください。");
             return;
         }
         self.ui_values.insert("ui.quality".into(), 94.);
         self.ui_values.insert("ui.padding".into(), 4.);
+        self.load_export_presets();
+        let i = &self.export_inputs;
+        let (e, k, c, n) = (
+            i.edge.clone(),
+            i.kb.clone(),
+            i.color.clone(),
+            i.name.clone(),
+        );
+        self.set_input(&e, "1200".into(), window, cx);
+        self.set_input(&k, "1024".into(), window, cx);
+        self.set_input(&c, "#ffffff".into(), window, cx);
+        self.set_input(&n, String::new(), window, cx);
         self.dialog = Some(Dialog::Export(ExportOptions {
             format: "jpg",
             edge: 0,
@@ -156,7 +188,12 @@ impl Lumen {
             limit: false,
             max_kb: 1024,
             ratio: "off",
-            black: false,
+            color: "#ffffff".into(),
+            custom_edge: false,
+            custom_kb: false,
+            custom_color: false,
+            naming: false,
+            message: String::new(),
             upload: false,
             album: self.album.clone(),
         }));
@@ -183,19 +220,28 @@ impl Lumen {
             self.toast("書き出しは 1 〜 80 枚です。");
             return;
         }
+        let (edge, max_kb, color) = match self.export_values(&o, cx) {
+            Ok(v) => v,
+            Err(e) => {
+                if let Some(Dialog::Export(d)) = &mut self.dialog {
+                    d.message = e;
+                }
+                return;
+            }
+        };
         let quality = self.ui_values.get("ui.quality").copied().unwrap_or(94.) as u8;
         let padding = self.ui_values.get("ui.padding").copied().unwrap_or(4.);
         let multiple = ids.len() > 1;
         let mut data = json!({
             "ids": ids, "format": o.format, "upload": o.upload, "album": o.album,
-            "quality": quality, "edge": o.edge,
+            "quality": quality, "edge": edge,
             "metadata": o.format == "jpg" && o.metadata,
-            "maxKB": if o.format == "jpg" && o.limit { o.max_kb } else { 0 },
+            "maxKB": if o.format == "jpg" && o.limit { max_kb } else { 0 },
         });
         if o.ratio != "off" && o.format != "original" {
             data["frame"] = json!({
                 "ratio": o.ratio,
-                "color": if o.black { "#171717" } else { "#ffffff" },
+                "color": color,
                 "padding": padding,
             });
         }
@@ -448,7 +494,7 @@ impl Lumen {
         rows
     }
 
-    fn export_change(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut ExportOptions)) {
+    pub(super) fn export_change(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut ExportOptions)) {
         if let Some(Dialog::Export(o)) = &mut self.dialog {
             f(o);
         }
@@ -492,12 +538,70 @@ impl Lumen {
                         if kb > 0 {
                             o.max_kb = kb;
                         }
-                        o.black = ratio == "9:16" || ratio == "16:9";
+                        o.color = if ratio == "9:16" || ratio == "16:9" {
+                            "#171717".into()
+                        } else {
+                            "#ffffff".into()
+                        };
+                        o.custom_edge = false;
+                        o.custom_kb = false;
+                        o.custom_color = false;
+                        o.message.clear();
                     });
                 }),
             ));
         }
+        for (i, (name, value)) in self.export_presets.clone().into_iter().enumerate() {
+            presets = presets.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .child(
+                        option_row(format!("ex-user-{i}"), name, false)
+                            .rounded_r_none()
+                            .on_click(cx.listener(move |v, _, window, cx| {
+                                v.apply_export_preset(&value, window, cx)
+                            })),
+                    )
+                    .child(
+                        option_row(format!("ex-user-del-{i}"), "×", false)
+                            .rounded_l_none()
+                            .text_color(rgb(DIM))
+                            .on_click(
+                                cx.listener(move |v, _, _, cx| v.delete_export_preset(i, cx)),
+                            ),
+                    ),
+            );
+        }
+        presets = presets.child(
+            option_row("ex-user-add", "＋ 現在の設定を保存", o.naming).on_click(cx.listener(
+                |v, _, window, cx| {
+                    let name = v.export_inputs.name.clone();
+                    v.export_change(cx, |o| o.naming = !o.naming);
+                    name.update(cx, |s, cx| s.focus(window, cx));
+                },
+            )),
+        );
         rows.push(field("プリセット", presets));
+        if o.naming {
+            rows.push(
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap_2()
+                    .items_center()
+                    .child(
+                        div()
+                            .flex_1()
+                            .child(Input::new(&self.export_inputs.name).small()),
+                    )
+                    .child(
+                        button("ex-user-save", "保存", true)
+                            .on_click(cx.listener(|v, _, _, cx| v.save_export_preset(cx))),
+                    )
+                    .into_any_element(),
+            );
+        }
         let mut dest = wrap().child(
             option_row("ex-local", "この PC に保存", !o.upload)
                 .on_click(cx.listener(|v, _, _, cx| v.export_change(cx, |o| o.upload = false))),
@@ -557,12 +661,24 @@ impl Lumen {
                     format!("{e} px")
                 };
                 edges = edges.child(
-                    option_row(format!("ex-edge-{e}"), name, o.edge == e).on_click(
-                        cx.listener(move |v, _, _, cx| v.export_change(cx, |o| o.edge = e)),
-                    ),
+                    option_row(format!("ex-edge-{e}"), name, !o.custom_edge && o.edge == e)
+                        .on_click(cx.listener(move |v, _, _, cx| {
+                            v.export_change(cx, |o| {
+                                o.edge = e;
+                                o.custom_edge = false;
+                            })
+                        })),
                 );
             }
+            edges = edges.child(
+                option_row("ex-edge-custom", "カスタム…", o.custom_edge).on_click(
+                    cx.listener(|v, _, _, cx| v.export_change(cx, |o| o.custom_edge = true)),
+                ),
+            );
             rows.push(field("長辺のサイズ", edges));
+            if o.custom_edge {
+                rows.push(px_field(&self.export_inputs.edge, "px"));
+            }
             let mut ratios = wrap();
             for (k, name) in RATIOS {
                 ratios = ratios.child(
@@ -577,13 +693,33 @@ impl Lumen {
                 rows.push(field(
                     "余白の色",
                     wrap()
-                        .child(option_row("ex-white", "白", !o.black).on_click(
-                            cx.listener(|v, _, _, cx| v.export_change(cx, |o| o.black = false)),
-                        ))
-                        .child(option_row("ex-black", "黒", o.black).on_click(
-                            cx.listener(|v, _, _, cx| v.export_change(cx, |o| o.black = true)),
+                        .child(
+                            option_row("ex-white", "白", !o.custom_color && o.color == "#ffffff")
+                                .on_click(cx.listener(|v, _, _, cx| {
+                                    v.export_change(cx, |o| {
+                                        o.color = "#ffffff".into();
+                                        o.custom_color = false;
+                                    })
+                                })),
+                        )
+                        .child(
+                            option_row("ex-black", "黒", !o.custom_color && o.color == "#171717")
+                                .on_click(cx.listener(|v, _, _, cx| {
+                                    v.export_change(cx, |o| {
+                                        o.color = "#171717".into();
+                                        o.custom_color = false;
+                                    })
+                                })),
+                        )
+                        .child(option_row("ex-color", "指定…", o.custom_color).on_click(
+                            cx.listener(|v, _, _, cx| {
+                                v.export_change(cx, |o| o.custom_color = true)
+                            }),
                         )),
                 ));
+                if o.custom_color {
+                    rows.push(px_field(&self.export_inputs.color, ""));
+                }
             }
             if o.format == "jpg" || o.format == "webp" {
                 rows.push(self.slider(
@@ -608,17 +744,31 @@ impl Lumen {
                         option_row(
                             format!("ex-kb-{kb}"),
                             format!("{kb} KB"),
-                            o.limit && o.max_kb == kb,
+                            o.limit && !o.custom_kb && o.max_kb == kb,
                         )
                         .on_click(cx.listener(move |v, _, _, cx| {
                             v.export_change(cx, |o| {
                                 o.limit = true;
                                 o.max_kb = kb;
+                                o.custom_kb = false;
                             })
                         })),
                     );
                 }
+                limits = limits.child(
+                    option_row("ex-kb-custom", "カスタム…", o.limit && o.custom_kb).on_click(
+                        cx.listener(|v, _, _, cx| {
+                            v.export_change(cx, |o| {
+                                o.limit = true;
+                                o.custom_kb = true;
+                            })
+                        }),
+                    ),
+                );
                 rows.push(field("1 枚の容量上限", limits));
+                if o.limit && o.custom_kb {
+                    rows.push(px_field(&self.export_inputs.kb, "KB"));
+                }
                 rows.push(
                     option_row("ex-meta", "基本情報を含める（位置情報は除く）", o.metadata)
                         .mt_1()
@@ -628,6 +778,16 @@ impl Lumen {
                         .into_any_element(),
                 );
             }
+        }
+        if !o.message.is_empty() {
+            rows.push(
+                div()
+                    .mt_2()
+                    .text_xs()
+                    .text_color(rgb(0xe8a87c))
+                    .child(o.message.clone())
+                    .into_any_element(),
+            );
         }
         rows.push(
             div()

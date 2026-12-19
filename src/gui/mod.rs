@@ -9,6 +9,7 @@ mod crop;
 mod curve;
 mod develop;
 mod dialogs;
+mod export_presets;
 mod filter_model;
 mod filters;
 mod grade;
@@ -169,6 +170,8 @@ pub(crate) struct Lumen {
     pointer: Option<gpui::Point<gpui::Pixels>>,
     naming: Option<Naming>,
     meta: meta::MetaFields,
+    export_inputs: export_presets::ExportInputs,
+    export_presets: Vec<(String, V)>,
     name_input: Entity<gpui_component::input::InputState>,
     crop_draft: Option<[f32; 4]>,
     crop_ratio: f32,
@@ -431,6 +434,7 @@ impl Lumen {
         )
         .detach();
         let meta = meta::MetaFields::new(window, cx);
+        let export_inputs = export_presets::ExportInputs::new(window, cx);
         let name_input = cx.new(|cx| gpui_component::input::InputState::new(window, cx));
         cx.subscribe_in(
             &name_input,
@@ -482,6 +486,8 @@ impl Lumen {
             pointer: None,
             naming: None,
             meta,
+            export_inputs,
+            export_presets: Vec::new(),
             name_input,
             crop_draft: None,
             crop_ratio: 0.,
@@ -1172,7 +1178,7 @@ impl Lumen {
         )
         .child(
             button("export-open", "書き出し", true)
-                .on_click(cx.listener(|v, _, _, cx| v.open_export(cx))),
+                .on_click(cx.listener(|v, _, window, cx| v.open_export(window, cx))),
         )
     }
 

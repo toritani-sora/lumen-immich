@@ -267,7 +267,7 @@ impl Lumen {
         let k = &ev.keystroke;
         let m = k.modifiers;
         if m.secondary(cx) && m.shift && k.key == "e" {
-            self.open_export(cx);
+            self.open_export(window, cx);
             return;
         }
         if m.control || m.platform || m.alt || m.function {
