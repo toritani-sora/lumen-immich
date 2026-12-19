@@ -24,6 +24,7 @@ mod node_graph;
 mod prefs;
 mod render;
 mod scopes;
+mod stack;
 mod tools;
 
 use crate::library::App;
@@ -207,6 +208,10 @@ pub(crate) struct Lumen {
     grade_matte: bool,
     /// The warper point being adjusted.
     warp_point: usize,
+    /// RAW and JPEG pairs: 0 apart, 1 RAW on top, 2 JPEG on top.
+    stack: i32,
+    /// Shown photo id → its hidden partner, while pairs are stacked.
+    stacked: HashMap<String, String>,
     stills: Vec<grade_extra::Still>,
     picker: bool,
     zoom: bool,
@@ -538,6 +543,8 @@ impl Lumen {
             grade_bypass: false,
             grade_matte: false,
             warp_point: 0,
+            stack: 0,
+            stacked: HashMap::new(),
             stills: Vec::new(),
             picker: false,
             zoom: false,

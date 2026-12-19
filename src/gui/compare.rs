@@ -31,6 +31,15 @@ impl Lumen {
         let Some(cur) = self.photo.as_ref().map(|p| p.id.clone()) else {
             return;
         };
+        // A stacked RAW and JPEG compare with each other first.
+        if let Some(partner) = self.stacked.get(&cur).cloned() {
+            self.want_thumb(&partner);
+            self.grid = false;
+            self.set_tool(Tool::Edit);
+            self.pair = Some(partner);
+            self.toast("RAW と JPEG を比較しています。Esc で終了");
+            return;
+        }
         let list = self.shown_ids();
         if list.len() < 2 {
             self.toast("比較する写真を 2 枚以上表示してください。");

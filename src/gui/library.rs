@@ -174,7 +174,7 @@ impl Lumen {
             }),
             _ => {}
         }
-        self.shown = v;
+        self.shown = self.stack_pairs(v);
     }
 
     /// Fit or 100%, around a point of the stage (its centre when None).
@@ -437,6 +437,16 @@ impl Lumen {
                 )
                 .into_any_element(),
             )
+            .child(self.heading_row("RAW と JPEG"))
+            .child(
+                self.chips("stack", &super::stack::STACKS, self.stack, cx, |v, n| {
+                    v.stack = n;
+                    if n != 0 {
+                        v.toast("同名・同時刻の RAW と JPEG を重ねます。編集と書き出しは表示中の 1 枚だけです。");
+                    }
+                })
+                .into_any_element(),
+            )
             .child(self.heading_row("条件"))
             .child(self.filter_side(cx))
             .child(self.heading_row("並べ替え"))
@@ -505,7 +515,14 @@ impl Lumen {
         if item["raw"] == true && !small {
             badges = badges.child(div().text_xs().child("RAW"));
         }
-        let has_badges = rating > 0
+        let paired = self.stacked.contains_key(&id);
+        if paired {
+            badges = badges
+                .child(icon("layers-2", 11.).text_color(rgb(0xffffff)))
+                .child(div().text_xs().child("2"));
+        }
+        let has_badges = paired
+            || rating > 0
             || item["favorite"] == true
             || item["edited"] == true
             || item["marks"]["flag"].as_i64().is_some_and(|f| f != 0)
