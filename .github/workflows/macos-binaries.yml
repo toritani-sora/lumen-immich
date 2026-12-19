@@ -1,0 +1,59 @@
+# Builds the two macOS slices of Lumen with the real Apple SDK and runs the
+# desktop smoke test. Packaging (stage, ad-hoc signing, ZIP, DMG) stays with
+# packaging/macos.py and packaging/macos-dmg, which take these binaries.
+name: macOS binaries
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Commit to build
+        required: true
+  push:
+    branches: [claude/project-thread-e41sg5]
+    paths: [.github/workflows/macos-binaries.yml]
+
+permissions:
+  contents: read
+
+env:
+  BUILD_REF: ${{ inputs.ref || '8d70f631c48d117a47eed75443f8f49125549931' }}
+  MACOSX_DEPLOYMENT_TARGET: "13.4"
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.BUILD_REF }}
+      - name: Toolchain
+        run: |
+          rustup update stable
+          rustup default stable
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin wasm32-unknown-unknown
+          rustc --version
+      - name: Build
+        run: |
+          cargo build --locked --release --target aarch64-apple-darwin --target x86_64-apple-darwin
+          rustc --edition=2024 --crate-type=cdylib -O -C strip=symbols --target wasm32-unknown-unknown rust/meters/lib.rs -o static/meters.wasm
+          for a in aarch64 x86_64; do file "target/$a-apple-darwin/release/Lumen"; done
+          otool -L target/aarch64-apple-darwin/release/Lumen
+      - name: Desktop smoke test
+        continue-on-error: true
+        run: |
+          mkdir -p samples native/lensfun
+          python3 -m pip install --quiet --break-system-packages pillow || python3 -m pip install --quiet pillow
+          python3 -c "from PIL import Image; Image.radial_gradient('L').convert('RGB').resize((1200,800)).save('samples/00_check.jpg', quality=90)"
+          LUMEN_ROOT="$PWD" timeout 180 target/aarch64-apple-darwin/release/Lumen --desktop-check
+      - name: Collect
+        run: |
+          mkdir -p out/aarch64-apple-darwin/release out/x86_64-apple-darwin/release
+          for a in aarch64 x86_64; do cp "target/$a-apple-darwin/release/Lumen" "out/$a-apple-darwin/release/Lumen"; done
+          cd out && shasum -a 256 */release/Lumen | tee SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lumen-macos-binaries
+          path: out/
+          retention-days: 14
