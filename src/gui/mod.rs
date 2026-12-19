@@ -4,6 +4,7 @@
 //! egui editor and the browser, so a photo edited in one shows the same in the
 //! others. Screens move here from `crate::ui` one by one; once all of them
 //! have, the egui editor goes away.
+mod develop;
 mod render;
 
 use crate::library::{App, QueryMap};
@@ -15,8 +16,7 @@ use gpui::{
     WindowOptions, actions, div, img, prelude::*, px, rgb, size, uniform_list,
 };
 use gpui_component::{
-    Root, Theme, ThemeMode, VirtualListScrollHandle, h_virtual_list,
-    slider::{Slider, SliderEvent, SliderState},
+    Root, Theme, ThemeMode, VirtualListScrollHandle, h_virtual_list, slider::SliderState,
 };
 use render::{Job, Rendered, Renderer};
 use serde_json::{Value as V, json};
@@ -37,99 +37,6 @@ const CELL: f32 = 168.;
 const STRIP: f32 = 92.;
 const LIBRARY_W: f32 = 200.;
 const EDITOR_W: f32 = 320.;
-
-/// One develop slider bound to an edit key.
-struct Control {
-    key: &'static str,
-    name: &'static str,
-    group: &'static str,
-    min: f32,
-    max: f32,
-    step: f32,
-}
-
-const CONTROLS: &[Control] = &[
-    Control {
-        key: "exposure",
-        name: "露光量",
-        group: "ライト",
-        min: -5.,
-        max: 5.,
-        step: 0.01,
-    },
-    Control {
-        key: "contrast",
-        name: "コントラスト",
-        group: "ライト",
-        min: -100.,
-        max: 100.,
-        step: 1.,
-    },
-    Control {
-        key: "highlights",
-        name: "ハイライト",
-        group: "ライト",
-        min: -100.,
-        max: 100.,
-        step: 1.,
-    },
-    Control {
-        key: "shadows",
-        name: "シャドウ",
-        group: "ライト",
-        min: -100.,
-        max: 100.,
-        step: 1.,
-    },
-    Control {
-        key: "whites",
-        name: "白レベル",
-        group: "ライト",
-        min: -100.,
-        max: 100.,
-        step: 1.,
-    },
-    Control {
-        key: "blacks",
-        name: "黒レベル",
-        group: "ライト",
-        min: -100.,
-        max: 100.,
-        step: 1.,
-    },
-    Control {
-        key: "temp",
-        name: "色温度",
-        group: "カラー",
-        min: -100.,
-        max: 100.,
-        step: 1.,
-    },
-    Control {
-        key: "tint",
-        name: "色かぶり補正",
-        group: "カラー",
-        min: -100.,
-        max: 100.,
-        step: 1.,
-    },
-    Control {
-        key: "vibrance",
-        name: "自然な彩度",
-        group: "カラー",
-        min: -100.,
-        max: 100.,
-        step: 1.,
-    },
-    Control {
-        key: "saturation",
-        name: "彩度",
-        group: "カラー",
-        min: -100.,
-        max: 100.,
-        step: 1.,
-    },
-];
 
 pub(crate) enum Msg {
     Status(Result<V>),
@@ -193,7 +100,13 @@ pub(crate) struct Lumen {
     live_size: f32,
     live_vote: i32,
     stage_px: f32,
-    sliders: Vec<Entity<SliderState>>,
+    sliders: HashMap<String, (Entity<SliderState>, f32, String)>,
+    sections: std::collections::HashSet<&'static str>,
+    open_list: Option<&'static str>,
+    color_band: usize,
+    grade_range: usize,
+    histogram: Option<[[u32; 256]; 3]>,
+    mean: Option<[f32; 3]>,
     gesture: Option<V>,
     undo: Vec<(String, V)>,
     redo: Vec<(String, V)>,
@@ -312,22 +225,6 @@ impl Lumen {
         })
         .detach();
 
-        let mut sliders = Vec::new();
-        for (i, c) in CONTROLS.iter().enumerate() {
-            let state = cx.new(|_| {
-                SliderState::new()
-                    .min(c.min)
-                    .max(c.max)
-                    .step(c.step)
-                    .default_value(0.)
-            });
-            cx.subscribe(&state, move |view: &mut Lumen, _, ev: &SliderEvent, cx| {
-                view.on_slider(i, ev, cx);
-            })
-            .detach();
-            sliders.push(state);
-        }
-
         let last = std::fs::read(s.home.join("native-ui.json"))
             .ok()
             .and_then(|b| serde_json::from_slice::<V>(&b).ok());
@@ -359,7 +256,13 @@ impl Lumen {
             live_size: 960.,
             live_vote: 0,
             stage_px: 1000.,
-            sliders,
+            sliders: HashMap::new(),
+            sections: ["light", "color"].into(),
+            open_list: None,
+            color_band: 0,
+            grade_range: 0,
+            histogram: None,
+            mean: None,
             gesture: None,
             undo: Vec::new(),
             redo: Vec::new(),
@@ -465,43 +368,6 @@ impl Lumen {
 
     // ----- editing -------------------------------------------------------
 
-    fn value(&self, key: &str) -> f32 {
-        self.photo
-            .as_ref()
-            .and_then(|p| p.edits[key].as_f64())
-            .unwrap_or(0.) as f32
-    }
-
-    fn on_slider(&mut self, i: usize, ev: &SliderEvent, cx: &mut Context<Self>) {
-        let c = &CONTROLS[i];
-        let (v, done) = match ev {
-            SliderEvent::Change(v) => (v.start(), false),
-            SliderEvent::Release(v) => (v.start(), true),
-        };
-        let Some(p) = &mut self.photo else { return };
-        if self.gesture.is_none() {
-            self.gesture = Some(p.edits.clone());
-        }
-        if !p.edits.is_object() {
-            p.edits = json!({});
-        }
-        let e = p.edits.as_object_mut().unwrap();
-        let rounded = (v / c.step).round() * c.step;
-        if rounded == 0. {
-            e.remove(c.key);
-        } else if c.step >= 1. {
-            e.insert(c.key.into(), json!(rounded as i64));
-        } else {
-            e.insert(c.key.into(), json!((rounded as f64 * 100.).round() / 100.));
-        }
-        if done {
-            self.commit(c.name);
-        } else {
-            self.send_render(Want::Live);
-        }
-        cx.notify();
-    }
-
     /// End of a change: one undo step, a save shortly, the sharp picture.
     fn commit(&mut self, name: &str) {
         let Some(p) = &self.photo else { return };
@@ -563,13 +429,6 @@ impl Lumen {
         p.edits = json!({});
         self.sync_sliders(window, cx);
         self.commit("すべてリセット");
-    }
-
-    fn sync_sliders(&self, window: &mut Window, cx: &mut Context<Self>) {
-        for (c, state) in CONTROLS.iter().zip(&self.sliders) {
-            let v = self.value(c.key);
-            state.update(cx, |s, cx| s.set_value(v, window, cx));
-        }
     }
 
     // ----- rendering -----------------------------------------------------
@@ -672,6 +531,8 @@ impl Lumen {
                 self.shown_seq = r.seq;
                 self.shown_exact = !r.live;
                 self.frame_size = f.size;
+                self.histogram = Some(f.histogram);
+                self.mean = Some(f.mean);
                 if let Some(old) = self.frame.replace(f.image) {
                     cx.drop_image(old, None);
                 }
@@ -1070,90 +931,6 @@ impl Lumen {
                     .py(px(4.))
                     .child(strip),
             )
-    }
-
-    fn editor(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut col = div()
-            .id("editor")
-            .w(px(EDITOR_W))
-            .flex_none()
-            .h_full()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .p_3()
-            .bg(rgb(PANEL))
-            .border_l_1()
-            .border_color(rgb(LINE))
-            .overflow_y_scroll();
-        if let Some(p) = &self.photo {
-            col = col.child(
-                div()
-                    .text_sm()
-                    .text_color(rgb(TEXT))
-                    .mb_2()
-                    .child(text(&p.v, "name")),
-            );
-        }
-        let mut group = "";
-        for (i, c) in CONTROLS.iter().enumerate() {
-            if c.group != group {
-                group = c.group;
-                col = col.child(
-                    div()
-                        .mt_3()
-                        .mb_1()
-                        .text_xs()
-                        .text_color(rgb(DIM))
-                        .child(group),
-                );
-            }
-            let v = self.value(c.key);
-            let shown = if c.step < 1. {
-                format!("{v:+.2}")
-            } else {
-                format!("{:+}", v.round() as i64)
-            };
-            col = col.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .py_1()
-                    .child(
-                        div()
-                            .id(SharedString::from(format!("label-{}", c.key)))
-                            .flex()
-                            .flex_row()
-                            .text_sm()
-                            .text_color(rgb(TEXT))
-                            .child(div().flex_1().child(c.name))
-                            .child(div().text_color(rgb(DIM)).child(shown))
-                            // Double-click the name to reset, as in the egui editor.
-                            .on_click(cx.listener(move |v, ev: &gpui::ClickEvent, window, cx| {
-                                if ev.click_count() < 2 {
-                                    return;
-                                }
-                                let Some(p) = &mut v.photo else { return };
-                                if p.edits.get(CONTROLS[i].key).is_none() {
-                                    return;
-                                }
-                                v.gesture = Some(p.edits.clone());
-                                if let Some(e) = p.edits.as_object_mut() {
-                                    e.remove(CONTROLS[i].key);
-                                }
-                                v.sync_sliders(window, cx);
-                                v.commit(CONTROLS[i].name);
-                                cx.notify();
-                            })),
-                    )
-                    .child(Slider::new(&self.sliders[i])),
-            );
-        }
-        col.child(div().h(px(12.))).child(
-            button("reset", "すべてリセット", false)
-                .on_click(cx.listener(|v, _, window, cx| v.reset_all(window, cx))),
-        )
     }
 }
 

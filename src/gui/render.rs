@@ -30,8 +30,9 @@ pub(crate) struct Rendered {
 pub(crate) struct Frame {
     pub image: Arc<RenderImage>,
     pub size: [u32; 2],
-    #[allow(dead_code)] // drawn once the histogram moves to GPUI
     pub histogram: [[u32; 256]; 3],
+    /// Mean red, green and blue (0–255), for the automatic white balance.
+    pub mean: [f32; 3],
 }
 
 #[derive(Default)]
@@ -95,25 +96,35 @@ pub(crate) fn bgra(rgb: &image::RgbImage) -> Arc<RenderImage> {
     )]))
 }
 
-fn histogram(rgb: &image::RgbImage) -> [[u32; 256]; 3] {
+fn histogram(rgb: &image::RgbImage) -> ([[u32; 256]; 3], [f32; 3]) {
     let mut bins = [[0u32; 256]; 3];
+    let mut sum = [0f64; 3];
+    let mut count = 0f64;
     let px = rgb.as_raw();
     let n = px.len() / 3;
     let step = (n / 200_000).max(1);
     for i in (0..n).step_by(step) {
         for c in 0..3 {
-            bins[c][px[i * 3 + c] as usize] += 1;
+            let v = px[i * 3 + c];
+            bins[c][v as usize] += 1;
+            sum[c] += v as f64;
         }
+        count += 1.;
     }
-    bins
+    let count = count.max(1.);
+    (bins, sum.map(|v| (v / count) as f32))
 }
 
 fn run_job(job: Job, s: &App, deliver: &Deliver) {
     let started = Instant::now();
-    let image = s.preview_rgb(&job.id, &job.data).map(|(rgb, _)| Frame {
-        size: [rgb.width(), rgb.height()],
-        histogram: histogram(&rgb),
-        image: bgra(&rgb),
+    let image = s.preview_rgb(&job.id, &job.data).map(|(rgb, _)| {
+        let (histogram, mean) = histogram(&rgb);
+        Frame {
+            size: [rgb.width(), rgb.height()],
+            histogram,
+            mean,
+            image: bgra(&rgb),
+        }
     });
     let took = started.elapsed();
     deliver(Rendered {
