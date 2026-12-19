@@ -4,6 +4,7 @@
 //! egui editor and the browser, so a photo edited in one shows the same in the
 //! others. Screens move here from `crate::ui` one by one; once all of them
 //! have, the egui editor goes away.
+mod curve;
 mod develop;
 mod render;
 
@@ -104,6 +105,9 @@ pub(crate) struct Lumen {
     sections: std::collections::HashSet<&'static str>,
     open_list: Option<&'static str>,
     color_band: usize,
+    curve_channel: &'static str,
+    curve_bounds: Rc<std::cell::Cell<Bounds<gpui::Pixels>>>,
+    curve_drag: Option<usize>,
     grade_range: usize,
     histogram: Option<[[u32; 256]; 3]>,
     mean: Option<[f32; 3]>,
@@ -260,6 +264,9 @@ impl Lumen {
             sections: ["light", "color"].into(),
             open_list: None,
             color_band: 0,
+            curve_channel: "curve",
+            curve_bounds: Rc::default(),
+            curve_drag: None,
             grade_range: 0,
             histogram: None,
             mean: None,
@@ -617,6 +624,7 @@ impl Lumen {
                             v,
                         });
                         if !same {
+                            self.curve_drag = None;
                             self.undo.clear();
                             self.redo.clear();
                             self.gesture = None;
@@ -972,6 +980,15 @@ impl Render for Lumen {
         }
         div()
             .key_context("Lumen")
+            .on_mouse_move(cx.listener(|v, ev: &gpui::MouseMoveEvent, _, cx| {
+                if v.curve_drag.is_some() {
+                    v.curve_move(ev.position, cx)
+                }
+            }))
+            .on_mouse_up(
+                gpui::MouseButton::Left,
+                cx.listener(|v, _, _, cx| v.curve_up(cx)),
+            )
             .track_focus(&self.focus)
             .on_action(cx.listener(|v, _: &Next, _, cx| {
                 v.step(1);

@@ -223,7 +223,7 @@ impl Lumen {
     }
 
     /// One complete change, such as a button press: one undo step.
-    fn patch(
+    pub(super) fn patch(
         &mut self,
         name: &str,
         window: &mut Window,
@@ -689,6 +689,7 @@ impl Lumen {
                     ] {
                         rows.push(me.slider(plain(k, n), cx));
                     }
+                    rows.extend(me.curve_view(cx));
                     rows
                 }),
                 "color" => self.group(id, title, cx, |me, cx| me.color(&v, cx)),
