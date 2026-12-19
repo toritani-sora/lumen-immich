@@ -153,6 +153,35 @@ fn samples(root: &Path, db: &Connection) -> Result<()> {
     }
     Ok(())
 }
+/// Earlier versions saved the curve editor's untouched straight line as an
+/// edit whenever a photo was shown, which marked it as edited. Remove those.
+fn strip_straight_curves(db: &Connection) -> Result<()> {
+    let rows: Vec<(String, String)> = db
+        .prepare("SELECT id, edits FROM photos WHERE edits LIKE '%urve\":[[0.0,0.0],[1.0,1.0]]%'")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    for (id, edits) in rows {
+        let Ok(mut edits) = serde_json::from_str::<V>(&edits) else {
+            continue;
+        };
+        let Some(map) = edits.as_object_mut() else {
+            continue;
+        };
+        let before = map.len();
+        map.retain(|k, v| {
+            !(matches!(k.as_str(), "curve" | "redCurve" | "greenCurve" | "blueCurve")
+                && lumen_engine::active_curve(v).is_none())
+        });
+        if map.len() != before {
+            db.execute(
+                "UPDATE photos SET edits=? WHERE id=?",
+                params![edits.to_string(), id],
+            )?;
+        }
+    }
+    Ok(())
+}
+
 impl Studio {
     pub fn init(root: PathBuf, home: PathBuf) -> Result<App> {
         let cache = home.join("cache");
@@ -170,6 +199,7 @@ impl Studio {
                 original TEXT NOT NULL, applied_hash TEXT NOT NULL
             );")?;
         samples(&root, &db)?;
+        strip_straight_curves(&db)?;
         let result = load_config(&home.join("connection.dat")).and_then(|cred| {
             cred.map(|(url, key)| ImmichClient::new(&url, &key))
                 .transpose()

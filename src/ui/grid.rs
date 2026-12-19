@@ -322,12 +322,17 @@ impl Lumen {
                 .position(|&i| self.items[i]["id"] == json!(cur))
         {
             let row = pos / cols;
-            scroll = scroll.vertical_scroll_offset(((row as f32) * (cell + gap) - 80.).max(0.));
+            // Only when the photo is out of view: a click must not move the grid.
+            let (first, last) = self.grid_rows;
+            if row <= first || row + 1 >= last {
+                scroll = scroll.vertical_scroll_offset(((row as f32) * (cell + gap) - 80.).max(0.));
+            }
             self.scroll_to_current = false;
         }
         let mut clicked: Option<(String, bool, bool)> = None;
         let mut near_end = false;
         scroll.show_rows(ui, cell + gap, rows, |ui, range| {
+            self.grid_rows = (range.start, range.end);
             ui.add_space(6.);
             for row in range.clone() {
                 ui.horizontal(|ui| {
@@ -516,6 +521,9 @@ impl Lumen {
         });
         if !self.grid {
             self.filmstrip(ui);
+        } else {
+            // Shown again later, the filmstrip starts at the current photo.
+            self.strip_view = (0., 0.);
         }
     }
 
@@ -527,25 +535,46 @@ impl Lumen {
         let mut scroll = egui::ScrollArea::horizontal()
             .id_salt("strip")
             .auto_shrink([false, true]);
+        if self.strip_view == (0., 0.) {
+            self.scroll_to_current = true;
+            self.strip_tries = 0;
+        }
         if self.scroll_to_current
             && let Some(cur) = &current
             && let Some(pos) = visible
                 .iter()
                 .position(|&i| self.items[i]["id"] == json!(cur))
         {
-            scroll = scroll.horizontal_scroll_offset(
-                (pos as f32 * (size + 4.) - ui.available_width() / 2.).max(0.),
-            );
-            self.scroll_to_current = false;
+            let x = pos as f32 * (size + 4.);
+            let (left, right) = self.strip_view;
+            // The strip's width settles a frame or two after it appears (the
+            // editor panel opens beside it), so check again on the next frames
+            // before calling the photo in view.
+            let out = x < left || x + size > right;
+            if self.strip_tries < 3 || (out && self.strip_tries < 8) {
+                self.strip_tries += 1;
+                if out {
+                    scroll = scroll
+                        .horizontal_scroll_offset((x - ui.available_width() / 2.).max(0.));
+                }
+                ui.ctx().request_repaint();
+            } else {
+                self.scroll_to_current = false;
+                self.strip_tries = 0;
+            }
         }
         let mut near_end = false;
         scroll.show_viewport(ui, |ui, view| {
+            self.strip_view = (view.left(), view.right());
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.;
                 for (k, &i) in visible.iter().enumerate() {
                     let x = k as f32 * (size + 4.);
                     if x + size < view.left() - 400. || x > view.right() + 400. {
-                        ui.add_space(size);
+                        // A placeholder of the same size: unlike add_space, it
+                        // counts toward the strip's width even after the last
+                        // drawn item, so scrolling can reach the end.
+                        ui.allocate_exact_size(vec2(size, size), Sense::hover());
                         continue;
                     }
                     let (rect, res) = ui.allocate_exact_size(vec2(size, size), Sense::click());

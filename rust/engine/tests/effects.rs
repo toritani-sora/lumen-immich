@@ -172,3 +172,13 @@ fn geometry_only_frames_match_the_float_route() -> Result<()> {
     assert!(!only_geometry(&json!({}), 0));
     Ok(())
 }
+
+#[test]
+fn straight_curves_change_nothing() {
+    use lumen_engine::{active_curve, only_geometry};
+    assert!(active_curve(&json!([[0.0, 0.0], [1.0, 1.0]])).is_none());
+    assert!(active_curve(&json!([[0, 0], [1, 1]])).is_none());
+    assert!(active_curve(&json!([])).is_none());
+    assert!(active_curve(&json!([[0.0, 0.0], [1.0, 0.9]])).is_some());
+    assert!(only_geometry(&json!({"curve":[[0.0,0.0],[1.0,1.0]]}), -1));
+}

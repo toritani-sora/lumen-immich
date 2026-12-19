@@ -634,7 +634,11 @@ impl Lumen {
         if ch.started {
             self.begin();
         }
+        // The editor draws an untouched curve as the straight line; that is
+        // no edit, and must not mark the photo as edited.
+        let untouched = before.len() < 2 && points == [[0., 0.], [1., 1.]];
         if points != before
+            && !untouched
             && let Some(p) = &mut self.photo
             && let Some(e) = p.edits.as_object_mut()
         {

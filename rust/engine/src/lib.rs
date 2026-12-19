@@ -15,7 +15,7 @@ mod output;
 mod settings;
 pub mod tone_curve;
 pub use effects::{
-    apply, apply_geometry8, apply_precise, apply_precise_with_node_thumbs, apply_with_node_thumbs, only_geometry,
+    active_curve, apply, apply_geometry8, apply_precise, apply_precise_with_node_thumbs, apply_with_node_thumbs, only_geometry,
 };
 pub use grading::validate_grade_graph;
 pub use native::{

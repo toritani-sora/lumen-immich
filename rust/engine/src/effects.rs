@@ -97,12 +97,23 @@ fn lookup(lut: &[f32], x: f32) -> f32 {
     lut[i] + (lut[i + 1] - lut[i]) * t
 }
 
+/// The points of a curve that changes something: not empty, and not the
+/// straight line from black to white that the curve editor starts from.
+pub fn active_curve(points: &Value) -> Option<&Vec<Value>> {
+    let points = points.as_array().filter(|p| !p.is_empty())?;
+    let at = |p: &Value| Some((p.get(0)?.as_f64()?, p.get(1)?.as_f64()?));
+    let straight = points.len() == 2
+        && at(&points[0]) == Some((0., 0.))
+        && at(&points[1]) == Some((1., 1.));
+    (!straight).then_some(points)
+}
+
 fn curves(img: &mut Work, settings: &Value) -> Result<()> {
     for (channel, key) in ["curve", "redCurve", "greenCurve", "blueCurve"]
         .into_iter()
         .enumerate()
     {
-        let Some(points) = settings[key].as_array().filter(|p| !p.is_empty()) else {
+        let Some(points) = active_curve(&settings[key]) else {
             continue;
         };
         let lut = curve_lut(points)?;
@@ -376,7 +387,7 @@ pub fn only_geometry(settings: &Value, inspect: i32) -> bool {
         && !settings["heal"].as_array().is_some_and(|s| !s.is_empty())
         && ["curve", "redCurve", "greenCurve", "blueCurve"]
             .iter()
-            .all(|k| !settings[*k].as_array().is_some_and(|p| !p.is_empty()))
+            .all(|k| active_curve(&settings[*k]).is_none())
         && percent(settings, "blur", 0.) <= 0.
         && percent(settings, "glow", 0.) == 0.
         && active_masks(settings, inspect).is_empty()

@@ -181,6 +181,10 @@ pub struct Lumen {
     pub(crate) grid_size: f32,
     pub(crate) show_library: bool,
     pub(crate) scroll_to_current: bool,
+    /// What the grid and the filmstrip showed last frame (rows; x range).
+    pub(crate) grid_rows: (usize, usize),
+    pub(crate) strip_view: (f32, f32),
+    pub(crate) strip_tries: u8,
 
     pub(crate) photo: Option<Photo>,
     photo_seq: u64,
@@ -362,6 +366,9 @@ impl Lumen {
             grid_size: 190.,
             show_library: true,
             scroll_to_current: false,
+            grid_rows: (0, 0),
+            strip_view: (0., 0.),
+            strip_tries: 0,
             photo: None,
             photo_seq: 0,
             undo: Vec::new(),
