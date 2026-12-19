@@ -231,7 +231,7 @@ impl Lumen {
     }
 
     /// Ratings, flags and labels are saved at once.
-    fn mark(&mut self, key: &str, value: Option<V>) {
+    pub(super) fn mark(&mut self, key: &str, value: Option<V>) {
         let Some(p) = &mut self.photo else { return };
         if !p.v["marks"].is_object() {
             p.v["marks"] = json!({});

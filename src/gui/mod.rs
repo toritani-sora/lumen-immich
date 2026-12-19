@@ -8,17 +8,18 @@ mod crop;
 mod curve;
 mod develop;
 mod grade;
+mod library;
 mod masks;
 mod render;
 mod tools;
 
-use crate::library::{App, QueryMap};
+use crate::library::App;
 use anyhow::Result;
 use futures::{StreamExt, channel::mpsc};
 use gpui::{
     AnyElement, App as Cx, Bounds, Context, Entity, FocusHandle, KeyBinding, ObjectFit,
     RenderImage, ScrollStrategy, SharedString, Size, UniformListScrollHandle, Window, WindowBounds,
-    WindowOptions, actions, div, img, prelude::*, px, rgb, size, uniform_list,
+    WindowOptions, actions, div, img, prelude::*, px, rgb, size,
 };
 use gpui_component::{
     Root, Theme, ThemeMode, VirtualListScrollHandle, h_virtual_list, slider::SliderState,
@@ -46,7 +47,9 @@ const EDITOR_W: f32 = 320.;
 
 pub(crate) enum Msg {
     Status(Result<V>),
+    Albums(Result<V>),
     Listed {
+        append: bool,
         seq: u64,
         result: Result<V>,
     },
@@ -139,6 +142,21 @@ pub(crate) struct Lumen {
     curve_bounds: Rc<std::cell::Cell<Bounds<gpui::Pixels>>>,
     curve_drag: Option<usize>,
     grade_range: usize,
+    album: String,
+    albums: Vec<V>,
+    query: String,
+    query_input: Entity<gpui_component::input::InputState>,
+    raw_only: bool,
+    favorite_only: bool,
+    min_stars: i32,
+    flag_filter: i32,
+    edited_only: bool,
+    sort: usize,
+    shown: Vec<usize>,
+    selected: std::collections::HashSet<String>,
+    next: Option<u64>,
+    grid_size: f32,
+    show_before: bool,
     grade_node: usize,
     grade_tab: usize,
     grade_hue: usize,
@@ -302,6 +320,22 @@ impl Lumen {
         if source.is_empty() {
             source = "sample".into();
         }
+        let album = last.as_ref().map(|l| text(l, "album")).unwrap_or_default();
+        let query_input = cx.new(|cx| {
+            gpui_component::input::InputState::new(window, cx).placeholder("検索（Enter）")
+        });
+        cx.subscribe_in(
+            &query_input,
+            window,
+            |v: &mut Lumen, input, ev: &gpui_component::input::InputEvent, _, cx| {
+                if let gpui_component::input::InputEvent::PressEnter { .. } = ev {
+                    v.query = input.read(cx).value().trim().to_owned();
+                    v.load_list(false);
+                    cx.notify();
+                }
+            },
+        )
+        .detach();
         let name_input = cx.new(|cx| gpui_component::input::InputState::new(window, cx));
         cx.subscribe_in(
             &name_input,
@@ -361,6 +395,21 @@ impl Lumen {
             curve_bounds: Rc::default(),
             curve_drag: None,
             grade_range: 0,
+            album,
+            albums: Vec::new(),
+            query: String::new(),
+            query_input,
+            raw_only: false,
+            favorite_only: false,
+            min_stars: 0,
+            flag_filter: 0,
+            edited_only: false,
+            sort: 0,
+            shown: Vec::new(),
+            selected: Default::default(),
+            next: None,
+            grid_size: CELL,
+            show_before: false,
             grade_node: 0,
             grade_tab: 0,
             grade_hue: 0,
@@ -379,7 +428,7 @@ impl Lumen {
         view.job(move || Msg::Status(s.status()));
         let s = view.s.clone();
         view.job(move || Msg::Presets(s.presets(None)));
-        view.load_list();
+        view.load_list(false);
         view
     }
 
@@ -396,44 +445,20 @@ impl Lumen {
 
     // ----- library -------------------------------------------------------
 
-    fn load_list(&mut self) {
-        self.flush_save();
-        self.list_seq += 1;
-        let seq = self.list_seq;
-        let mut q = QueryMap::new();
-        q.insert("source".into(), self.source.clone());
-        q.insert("page".into(), "1".into());
-        self.listing = true;
-        let s = self.s.clone();
-        self.job(move || Msg::Listed {
-            seq,
-            result: s.list(&q),
-        });
-    }
-
-    fn set_source(&mut self, source: &str) {
-        if self.source == source && !self.items.is_empty() {
-            return;
-        }
-        self.source = source.into();
-        self.items.clear();
-        self.photo = None;
-        self.frame = None;
-        self.load_list();
-        self.remember();
-    }
-
     fn remember(&self) {
         let _ = std::fs::write(
             self.s.home.join("native-ui.json"),
-            json!({"source": self.source, "album": "", "id": self.photo.as_ref().map(|p| p.id.clone())})
+            json!({"source": self.source, "album": self.album, "id": self.photo.as_ref().map(|p| p.id.clone())})
                 .to_string(),
         );
     }
 
+    /// Where the open photo is among the shown items.
     fn position(&self) -> Option<usize> {
         let id = &self.photo.as_ref()?.id;
-        self.items.iter().position(|i| i["id"].as_str() == Some(id))
+        self.shown
+            .iter()
+            .position(|&i| self.items[i]["id"].as_str() == Some(id))
     }
 
     fn open(&mut self, id: &str) {
@@ -451,10 +476,11 @@ impl Lumen {
     fn step(&mut self, delta: i64) {
         let Some(pos) = self.position() else { return };
         let to = pos as i64 + delta;
-        if to < 0 || to >= self.items.len() as i64 {
+        if to < 0 || to >= self.shown.len() as i64 {
             return;
         }
-        let id = text(&self.items[to as usize], "id");
+        let id = text(&self.items[self.shown[to as usize]], "id");
+        self.selected = [id.clone()].into();
         self.open(&id);
     }
 
@@ -553,10 +579,18 @@ impl Lumen {
     }
 
     fn send_render(&mut self, want: Want) {
+        // Any edit ends the before view.
+        if self.show_before && want != Want::Exact {
+            self.show_before = false;
+        }
         let Some(p) = &self.photo else { return };
-        let mut edits = p.edits.clone();
+        let mut edits = if self.show_before {
+            json!({})
+        } else {
+            p.edits.clone()
+        };
         // The crop tool shows the whole frame.
-        let cropping = self.tool == Tool::Crop;
+        let cropping = self.tool == Tool::Crop || self.show_before;
         if cropping && let Some(o) = edits.as_object_mut() {
             o.remove("crop");
             o.remove("masks");
@@ -678,13 +712,27 @@ impl Lumen {
                 Ok(v) => {
                     let connected = v["connected"] == true;
                     self.status = v;
-                    if !connected && self.source == "cloud" {
-                        self.set_source("sample");
+                    if connected {
+                        let s = self.s.clone();
+                        self.job(move || Msg::Albums(s.cloud().and_then(|c| c.albums())));
+                    } else {
+                        self.albums.clear();
+                        if self.source == "cloud" {
+                            self.set_source("sample", "");
+                        }
                     }
                 }
                 Err(e) => self.toast(e.to_string()),
             },
-            Msg::Listed { seq, result } => {
+            Msg::Albums(r) => match r {
+                Ok(v) => self.albums = v.as_array().cloned().unwrap_or_default(),
+                Err(e) => self.toast(e.to_string()),
+            },
+            Msg::Listed {
+                seq,
+                append,
+                result,
+            } => {
                 if seq != self.list_seq {
                     return;
                 }
@@ -692,17 +740,43 @@ impl Lumen {
                 match result {
                     Ok(mut v) => {
                         let new = v["items"].take();
-                        self.items = new.as_array().cloned().unwrap_or_default();
+                        let new = new.as_array().cloned().unwrap_or_default();
+                        if append {
+                            let known: std::collections::HashSet<V> =
+                                self.items.iter().map(|i| i["id"].clone()).collect();
+                            self.items
+                                .extend(new.into_iter().filter(|i| !known.contains(&i["id"])));
+                        } else {
+                            self.items = new;
+                            self.selected.clear();
+                        }
+                        self.next = v["next"].as_u64();
                         self.total = v["total"].as_u64().unwrap_or(self.items.len() as u64);
-                        let last = std::fs::read(self.s.home.join("native-ui.json"))
-                            .ok()
-                            .and_then(|b| serde_json::from_slice::<V>(&b).ok())
-                            .map(|l| text(&l, "id"));
-                        let pick = last
-                            .filter(|id| self.items.iter().any(|i| i["id"] == json!(id)))
-                            .or_else(|| self.items.first().map(|i| text(i, "id")));
-                        if let Some(id) = pick {
-                            self.open(&id);
+                        self.refresh_shown();
+                        if !append {
+                            let last = std::fs::read(self.s.home.join("native-ui.json"))
+                                .ok()
+                                .and_then(|b| serde_json::from_slice::<V>(&b).ok())
+                                .map(|l| text(&l, "id"));
+                            let shown: Vec<String> = self
+                                .shown
+                                .iter()
+                                .map(|&i| text(&self.items[i], "id"))
+                                .collect();
+                            let pick = last
+                                .filter(|id| shown.contains(id))
+                                .or_else(|| shown.first().cloned());
+                            match pick {
+                                Some(id) => {
+                                    self.selected = [id.clone()].into();
+                                    self.follow = true;
+                                    self.open(&id);
+                                }
+                                None => {
+                                    self.photo = None;
+                                    self.frame = None;
+                                }
+                            }
                         }
                     }
                     Err(e) => self.toast(e.to_string()),
@@ -729,6 +803,8 @@ impl Lumen {
                             v,
                         });
                         if !same {
+                            self.show_before = false;
+                            self.grade_node = 0;
                             self.curve_drag = None;
                             self.crop_draft = None;
                             self.crop_drag = None;
@@ -877,153 +953,6 @@ impl Lumen {
         bar
     }
 
-    fn library(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
-        let connected = self.status["connected"] == true;
-        let mut sources = vec![("sample", "サンプル"), ("local", "このコンピュータ")];
-        if connected {
-            sources.push(("cloud", "Immich"));
-        }
-        let mut col = div()
-            .w(px(LIBRARY_W))
-            .flex_none()
-            .h_full()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .p_2()
-            .bg(rgb(PANEL))
-            .border_r_1()
-            .border_color(rgb(LINE))
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(rgb(DIM))
-                    .mb_1()
-                    .child("ライブラリ"),
-            );
-        for (key, name) in sources {
-            let on = self.source == key;
-            col = col.child(
-                div()
-                    .id(SharedString::from(format!("src-{key}")))
-                    .px_2()
-                    .py_1()
-                    .rounded_md()
-                    .text_sm()
-                    .cursor_pointer()
-                    .text_color(rgb(if on { TEXT } else { DIM }))
-                    .when(on, |d| d.bg(rgb(0x2f2f34)))
-                    .hover(|s| s.bg(rgb(0x2a2a2e)))
-                    .child(name)
-                    .on_click(cx.listener(move |v, _, _, cx| {
-                        v.set_source(key);
-                        cx.notify();
-                    })),
-            );
-        }
-        col.child(div().flex_1()).child(
-            div()
-                .text_xs()
-                .text_color(rgb(DIM))
-                .child(format!("{} 枚", self.total.max(self.items.len() as u64))),
-        )
-    }
-
-    fn thumb_cell(&mut self, ix: usize, edge: f32, cx: &mut Context<Self>) -> AnyElement {
-        let item = &self.items[ix];
-        let id = text(item, "id");
-        let current = self.photo.as_ref().is_some_and(|p| p.id == id);
-        let edited = item["edited"] == true;
-        self.want_thumb(&id);
-        let picture: AnyElement = match self.thumbs.get(&id) {
-            Some(Thumb::Ready(t)) => img(t.clone())
-                .size_full()
-                .object_fit(ObjectFit::Contain)
-                .into_any_element(),
-            Some(Thumb::Failed(_)) => div()
-                .text_xs()
-                .text_color(rgb(DIM))
-                .child("表示できません")
-                .into_any_element(),
-            _ => div().into_any_element(),
-        };
-        let open_id = id.clone();
-        div()
-            .id(SharedString::from(format!("t-{id}")))
-            .w(px(edge))
-            .h(px(edge))
-            .flex_none()
-            .p(px(4.))
-            .child(
-                div()
-                    .size_full()
-                    .rounded_md()
-                    .bg(rgb(0x1e1e21))
-                    .border_2()
-                    .border_color(rgb(if current { ACCENT } else { 0x1e1e21 }))
-                    .p(px(4.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .relative()
-                    .child(picture)
-                    .when(edited, |d| {
-                        d.child(
-                            div()
-                                .absolute()
-                                .top(px(4.))
-                                .right(px(4.))
-                                .size(px(7.))
-                                .rounded_full()
-                                .bg(rgb(ACCENT)),
-                        )
-                    }),
-            )
-            .cursor_pointer()
-            .on_click(cx.listener(move |v, ev: &gpui::ClickEvent, _, cx| {
-                if ev.click_count() >= 2 {
-                    v.grid = false;
-                    v.follow = true;
-                }
-                v.open(&open_id);
-                cx.notify();
-            }))
-            .into_any_element()
-    }
-
-    fn grid_view(&mut self, width: f32, cx: &mut Context<Self>) -> impl IntoElement {
-        let per_row = ((width - 16.) / CELL).floor().max(1.) as usize;
-        let rows = self.items.len().div_ceil(per_row);
-        if self.follow
-            && let Some(pos) = self.position()
-        {
-            self.grid_scroll
-                .scroll_to_item(pos / per_row, ScrollStrategy::Nearest);
-            self.follow = false;
-        }
-        uniform_list(
-            "grid",
-            rows,
-            cx.processor(
-                move |view: &mut Lumen, range: std::ops::Range<usize>, _, cx| {
-                    range
-                        .map(|row| {
-                            let start = row * per_row;
-                            let end = (start + per_row).min(view.items.len());
-                            div()
-                                .flex()
-                                .flex_row()
-                                .px_2()
-                                .children((start..end).map(|ix| view.thumb_cell(ix, CELL, cx)))
-                        })
-                        .collect::<Vec<_>>()
-                },
-            ),
-        )
-        .track_scroll(&self.grid_scroll)
-        .size_full()
-    }
-
     fn stage(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         if self.follow
             && let Some(pos) = self.position()
@@ -1046,7 +975,7 @@ impl Lumen {
                 })
                 .into_any_element(),
         };
-        let sizes = Rc::new(vec![Size::new(px(STRIP), px(STRIP)); self.items.len()]);
+        let sizes = Rc::new(vec![Size::new(px(STRIP), px(STRIP)); self.shown.len()]);
         let strip = h_virtual_list(
             cx.entity(),
             "strip",
@@ -1102,6 +1031,7 @@ impl Lumen {
                         |d, overlay| d.child(overlay),
                     ),
             )
+            .child(self.bottom_bar(cx))
             .child(
                 div()
                     .h(px(STRIP + 8.))
@@ -1126,7 +1056,10 @@ impl Render for Lumen {
                 .flex_1()
                 .min_w_0()
                 .h_full()
-                .child(self.grid_view(center, cx))
+                .flex()
+                .flex_col()
+                .child(div().flex_1().min_h_0().child(self.grid_view(center, cx)))
+                .child(self.bottom_bar(cx))
                 .into_any_element()
         } else {
             div()
@@ -1153,9 +1086,11 @@ impl Render for Lumen {
                 self.note = None;
             }
         }
+        let typing =
+            gpui::Focusable::focus_handle(self.query_input.read(cx), cx).is_focused(window);
         div()
             // While a name is typed, letters and Enter go to the field.
-            .key_context(if self.naming.is_some() {
+            .key_context(if self.naming.is_some() || typing {
                 "LumenTyping"
             } else {
                 "Lumen"
