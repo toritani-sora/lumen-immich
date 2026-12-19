@@ -129,7 +129,7 @@ fn next_node_id(g: &V) -> u64 {
 }
 
 impl Lumen {
-    fn graph(&self) -> V {
+    pub(super) fn graph(&self) -> V {
         self.photo
             .as_ref()
             .map(|p| p.edits["gradeGraph"].clone())
@@ -139,7 +139,7 @@ impl Lumen {
 
     /// Edits the graph in place. It is stored only when it differs from the
     /// empty single node, so an untouched photo stays untouched.
-    fn graph_edit(&mut self, f: impl FnOnce(&mut V)) {
+    pub(super) fn graph_edit(&mut self, f: impl FnOnce(&mut V)) {
         let mut g = self.graph();
         f(&mut g);
         let blank = g == default_graph();
@@ -156,7 +156,7 @@ impl Lumen {
         }
     }
 
-    fn node_index(&self, g: &V) -> usize {
+    pub(super) fn node_index(&self, g: &V) -> usize {
         self.grade_node.min(
             g["nodes"]
                 .as_array()
@@ -195,6 +195,9 @@ impl Lumen {
         let Some((param, sub)) = parse_grade_key(key) else {
             return 0.;
         };
+        if param == "@mix" {
+            return self.node_mix();
+        }
         let p = self.grade_param(param);
         let stored = if let Some(base) = array_base(param) {
             let i: usize = sub.and_then(|s| s.parse().ok()).unwrap_or(0);
@@ -215,6 +218,10 @@ impl Lumen {
         let Some((param, sub)) = parse_grade_key(key) else {
             return;
         };
+        if param == "@mix" {
+            self.set_node_mix(shown);
+            return;
+        }
         let (mul, offset) = scale(param, sub);
         let v = ((shown - offset) / mul * 1e6).round() / 1e6;
         if let Some(base) = array_base(param) {
@@ -247,7 +254,7 @@ impl Lumen {
         self.grade_param_set(key, (o != *def).then_some(o));
     }
 
-    fn grade_change(
+    pub(super) fn grade_change(
         &mut self,
         name: &str,
         window: &mut Window,
@@ -541,6 +548,7 @@ impl Lumen {
                     .into_any_element(),
             );
         }
+        rows.extend(self.grade_view_rows(cx));
         rows.push(
             div()
                 .h(px(1.))
@@ -569,6 +577,7 @@ impl Lumen {
             4 => self.qualifier(&mut rows, cx),
             _ => self.window_tab(&mut rows, cx),
         }
+        rows.extend(self.grade_library_rows(cx));
         rows
     }
 

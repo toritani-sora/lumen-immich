@@ -275,8 +275,9 @@ impl Lumen {
             p.edits = json!({});
         }
         if super::grade::parse_grade_key(&s.key).is_some() {
-            // In f64, so 79.7 is stored as 79.7 and not 79.700005.
-            let step = s.step as f64;
+            // In f64 with the step's own decimals, so 69.7 is stored as 69.7
+            // and not 69.700001 (0.1 as f32 is 0.100000001).
+            let step = (s.step as f64 * 1e6).round() / 1e6;
             self.grade_put(&s.key, (v as f64 / step).round() * step);
             if done {
                 self.commit(s.name);

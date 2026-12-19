@@ -23,7 +23,7 @@ const DENSITIES: [(u8, &str, f32); 4] = [
     (3, "広め", 8.),
 ];
 
-const KEYS: [(&str, &str); 27] = [
+const KEYS: [(&str, &str); 28] = [
     ("グリッド / 詳細", "G / D"),
     ("編集 / 切り抜き", "E / C"),
     ("削除 / マスク", "H / M"),
@@ -50,6 +50,7 @@ const KEYS: [(&str, &str); 27] = [
     ("プリセット", "R"),
     ("バージョンと履歴", "B"),
     ("切り抜きの確定", "Enter"),
+    ("カラー：全ノード オフ / キー表示", "Shift + D / H"),
     ("ダイアログを閉じる", "Esc"),
 ];
 
@@ -345,6 +346,8 @@ impl Lumen {
         let key = k.key.as_str();
         let has = self.photo.is_some();
         match key {
+            "d" if m.shift && self.tool == Tool::Grade && has => self.toggle_grade_view(false),
+            "h" if m.shift && self.tool == Tool::Grade && has => self.toggle_grade_view(true),
             "d" if has => {
                 self.grid = false;
                 self.follow = true;

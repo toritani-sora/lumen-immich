@@ -123,8 +123,11 @@ impl Lumen {
             self.crop_draft = None;
             self.crop_drag = None;
         }
+        let grade_view = self.grade_bypass || self.grade_matte;
+        self.grade_bypass = false;
+        self.grade_matte = false;
         self.tool = tool;
-        if redraw {
+        if redraw || grade_view {
             self.send_render(Want::Exact);
         }
     }

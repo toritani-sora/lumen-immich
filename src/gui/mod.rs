@@ -13,6 +13,7 @@ mod export_presets;
 mod filter_model;
 mod filters;
 mod grade;
+mod grade_extra;
 mod library;
 mod masks;
 mod meta;
@@ -200,6 +201,10 @@ pub(crate) struct Lumen {
     scope: bool,
     /// Which of `scopes::SCOPES` is shown.
     scope_mode: usize,
+    /// Colour page preview: all nodes off, or the selected node's key.
+    grade_bypass: bool,
+    grade_matte: bool,
+    stills: Vec<grade_extra::Still>,
     picker: bool,
     zoom: bool,
     pan: [f32; 2],
@@ -527,6 +532,9 @@ impl Lumen {
             clip_hi: false,
             scope: false,
             scope_mode: 0,
+            grade_bypass: false,
+            grade_matte: false,
+            stills: Vec::new(),
             picker: false,
             zoom: false,
             pan: [0., 0.],
@@ -757,6 +765,8 @@ impl Lumen {
         } else {
             p.edits.clone()
         };
+        // Previews only: never kept as the library thumbnail.
+        let temporary = !self.show_before && self.grade_preview(&mut edits);
         // The crop tool shows the whole frame.
         let cropping = self.tool == Tool::Crop || self.show_before;
         if cropping && let Some(o) = edits.as_object_mut() {
@@ -774,7 +784,7 @@ impl Lumen {
             "edge": edge,
             "live": live,
             "liveEdge": if live || ai { 0 } else { self.live_edge(full) },
-            "thumbnail": !live && !cropping,
+            "thumbnail": !live && !cropping && !temporary,
             "inspect": if self.tool == Tool::Mask && self.inspect { self.mask_sel as i64 } else { -1 },
         });
         let job = Job {
@@ -991,6 +1001,8 @@ impl Lumen {
                             self.crop_draft = None;
                             self.crop_drag = None;
                             self.mask_sel = 0;
+                            self.grade_bypass = false;
+                            self.grade_matte = false;
                             self.mask_new = false;
                             self.inspect = false;
                             self.stroke.clear();
