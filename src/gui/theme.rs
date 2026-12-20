@@ -22,14 +22,79 @@ static COLORS: [AtomicU32; 8] = [
 fn get(i: usize) -> u32 {
     COLORS[i].load(Relaxed)
 }
+
+/// UI styles: the shape and material of the panels, as the browser's
+/// `static/ui-styles.css`. Colours stay the theme's.
+pub(crate) const UI_STYLES: [(&str, &str); 4] = [
+    ("standard", "標準"),
+    ("glass", "Glass（ガラス）"),
+    ("dial", "Dial（ダイヤル）"),
+    ("spatial", "Spatial（空間）"),
+];
+pub(crate) const GLASS: usize = 1;
+pub(crate) const DIAL: usize = 2;
+pub(crate) const SPATIAL: usize = 3;
+static STYLE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+pub(crate) fn STYLE_NOW() -> usize {
+    STYLE.load(Relaxed)
+}
+
+pub(super) fn set_style(i: usize) {
+    STYLE.store(i.min(UI_STYLES.len() - 1), Relaxed);
+}
+
 pub(crate) fn PANEL() -> u32 {
-    get(0)
+    match STYLE_NOW() {
+        DIAL => mix(get(0), 0, 0.75),
+        SPATIAL => mix(get(0), 0xffffff, 0.035),
+        _ => get(0),
+    }
 }
 pub(crate) fn BG() -> u32 {
-    get(1)
+    match STYLE_NOW() {
+        DIAL => 0x000000,
+        SPATIAL => mix(get(1), 0x0d0e11, 0.45),
+        GLASS => mix(get(1), 0x0b0c10, 0.5),
+        _ => get(1),
+    }
 }
 pub(crate) fn LINE() -> u32 {
-    get(3)
+    match STYLE_NOW() {
+        DIAL => mix(get(3), 0, 0.55),
+        _ => get(3),
+    }
+}
+
+/// The fill of a floating panel: see-through in Glass.
+pub(crate) fn SURFACE() -> gpui::Rgba {
+    let alpha = if STYLE_NOW() == GLASS { 0xa8 } else { 0xff };
+    gpui::rgba((PANEL() << 8) | alpha)
+}
+
+/// Whether panels float apart as cards.
+pub(crate) fn floating() -> bool {
+    matches!(STYLE_NOW(), GLASS | SPATIAL)
+}
+
+/// Rounds, outlines and lifts a panel in the Glass and Spatial styles.
+pub(crate) fn card<E: gpui::Styled>(e: E) -> E {
+    use gpui::{px, rgba};
+    match STYLE_NOW() {
+        GLASS => e
+            .rounded(px(18.))
+            .border_1()
+            .border_color(rgba(0xffffff24))
+            .shadow_lg()
+            .overflow_hidden(),
+        SPATIAL => e
+            .rounded(px(14.))
+            .border_1()
+            .border_color(rgba(0xffffff17))
+            .shadow_lg()
+            .overflow_hidden(),
+        _ => e,
+    }
 }
 pub(crate) fn TEXT() -> u32 {
     get(4)

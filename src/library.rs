@@ -250,7 +250,7 @@ impl Studio {
         )?;
         Ok(
             json!({"connected":c.is_some(),"url":c.as_ref().map(|c|&*c.url).unwrap_or(""),"local":n,
-            "ai":lumen_ai::status(),"lens":self.root.join("native/lensfun/SOURCE.txt").is_file(),"warning":warning,"engine":"Rust","originalRecovery":true,"gradeGraph":1}),
+            "ai":lumen_ai::status(),"lens":self.root.join("native/lensfun/SOURCE.txt").is_file(),"warning":warning,"engine":"Rust","originalRecovery":true,"gradeGraph":1,"version":env!("CARGO_PKG_VERSION")}),
         )
     }
     pub fn connect(&self, data: &V) -> Result<V> {

@@ -2,7 +2,7 @@
 //! search, the grid with its badges and multi-select, paging, and the bar
 //! under the photos (rating, flags, favourite, grid size, before/after).
 use super::tools::icon;
-use super::{ACCENT, DIM, LIBRARY_W, LINE, Lumen, Msg, PANEL, TEXT, Thumb, Want, button, text};
+use super::{ACCENT, DIM, LIBRARY_W, LINE, Lumen, Msg, TEXT, Thumb, Want, button, text};
 use crate::library::QueryMap;
 use gpui::{
     AnyElement, ClickEvent, Context, ObjectFit, ScrollStrategy, SharedString, div, img, prelude::*,
@@ -317,7 +317,7 @@ impl Lumen {
             .flex_col()
             .gap(px(2.))
             .p_2()
-            .bg(rgb(PANEL()))
+            .bg(super::theme::SURFACE())
             .border_r_1()
             .border_color(rgb(LINE()))
             .overflow_y_scroll()
@@ -699,7 +699,7 @@ impl Lumen {
             .items_center()
             .gap_1()
             .px_3()
-            .bg(rgb(PANEL()))
+            .bg(super::theme::SURFACE())
             .border_t_1()
             .border_color(rgb(LINE()))
             .text_sm();

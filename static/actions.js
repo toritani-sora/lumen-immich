@@ -58,7 +58,7 @@ function preferences(){
  <div class="between">Android 版 ${btn('mobileSettings','smartphone','Android 版と接続',false,'接続設定','','outline')}</div><hr>
  <div class="between">キャッシュ <span id="cacheSize"></span>${btn('cacheClear','trash-2','キャッシュを削除',false,'消去')}</div>
  <div class="note">Immich から取得した原本と AI の結果を消去します。編集設定と追加した写真は残ります。</div>
- <p class="small">Lumen 1.2.0　·　LightCraft 0.22.0　·　${esc(S.server.ai.device)}　·　${esc(S.server.ai.model)}</p>`,
+ <p class="small">Lumen ${esc(S.server.version||"")}　·　LightCraft 0.22.0　·　${esc(S.server.ai.device)}　·　${esc(S.server.ai.model)}</p>`,
  '適用',()=>{readThemeFields();Object.assign(prefs,{background:$('#bg').value,density:+$('#density').value,width:+$('#width').value,filmSize:+$('#filmSize').value,hist:$('#histOn').checked,solo:$('#solo').checked});if(prefs.solo)S.sections=new Set(['light']);setOpts();drawPanel()});
  api('cache').then(x=>{if($('#cacheSize'))$('#cacheSize').textContent=(x.size/1048576).toFixed(1)+' MB'}).catch(failed)
 }

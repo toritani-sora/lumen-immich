@@ -8,6 +8,7 @@ function setControl(c,value,instant=false){
  }
  c.parent[c.key]=v;
  $$('[data-key="'+c.key+'"]').forEach(el=>{if(el!==document.activeElement||el.type==='range')el.value=c.step<1?v.toFixed(c.step<.1?2:1):Math.round(v)});
+ $$('[data-dial="'+c.key+'"]').forEach(el=>el.style.setProperty('--v',dialTurn(v,c.min,c.max)));
  if(c.parent===S)return;
  if(S.tool==='mask'&&['temp','tint','saturation','vibrance','contrast','exposure','highlights','shadows','whites','blacks','glow','opacity'].includes(c.key)){
   S.inspect=false;$('[data-do=inspect]')?.classList.remove('on')
@@ -241,6 +242,8 @@ stage.addEventListener('wheel',e=>{
 document.addEventListener('keydown',e=>{
  if(document.querySelector('dialog[open]')||e.target.matches('input,textarea,select,[contenteditable]'))return;
  const k=e.key.toLowerCase(),ctrl=e.ctrlKey||e.metaKey;
+ // Ctrl+K: the search field, as the Spatial style's command bar.
+ if(ctrl&&k==='k'&&!e.shiftKey&&!e.altKey&&$('#query')){e.preventDefault();$('#query').focus();$('#query').select();return}
  if(k==='escape'){
   if(S.compare)compare(0);
   else if(document.body.classList.contains('clean'))document.body.classList.remove('clean');

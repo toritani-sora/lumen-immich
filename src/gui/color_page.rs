@@ -6,7 +6,7 @@ use super::grade::WHEELS;
 use super::render::bgra_rgba;
 use super::scopes::SCOPES;
 use super::tools::{Tool, icon};
-use super::{BTN, BTN_HOVER, DIM, LINE, Lumen, PANEL, TEXT, Want};
+use super::{BTN, BTN_HOVER, DIM, LINE, Lumen, TEXT, Want};
 use gpui::{
     AnyElement, Bounds, ClickEvent, Context, MouseButton, MouseDownEvent, ObjectFit, PathBuilder,
     Pixels, Point, RenderImage, SharedString, Window, canvas, div, img, point, prelude::*, px,
@@ -209,12 +209,15 @@ impl Lumen {
             self.wheel_img = Some(wheel_image(280));
         }
         let width = f32::from(window.viewport_size().width);
+        let gap = super::theme::floating();
+        let card = super::theme::card::<gpui::Div>;
         let upper = div()
             .flex_1()
             .min_h_0()
             .flex()
             .flex_row()
-            .child(
+            .when(gap, |d| d.gap_2())
+            .child(card(
                 div()
                     .flex_1()
                     .min_w_0()
@@ -223,11 +226,16 @@ impl Lumen {
                     .flex_col()
                     .child(self.view_bar(cx))
                     .child(self.viewer(cx)),
-            )
+            ))
             .when(self.cp_nodes, |d| {
-                d.child(self.node_panel(self.node_panel_width(width), cx))
+                d.child(card(
+                    div()
+                        .h_full()
+                        .flex()
+                        .child(self.node_panel(self.node_panel_width(width), cx)),
+                ))
             })
-            .child(self.rail(cx));
+            .child(card(div().h_full().flex().child(self.rail(cx))));
         let corrector = {
             let g = self.graph();
             g["nodes"][self.node_index(&g)]["type"] == "corrector"
@@ -267,12 +275,19 @@ impl Lumen {
             .h_full()
             .flex()
             .flex_col()
+            .when(gap, |d| d.gap_2())
             .child(upper)
             .when(self.cp_clips && self.strip, |d| {
-                d.child(self.strip_view(cx))
+                d.child(card(div().flex_none().child(self.strip_view(cx))))
             })
-            .child(self.tab_row(corrector, cx))
-            .child(bottom)
+            .child(card(
+                div()
+                    .flex_none()
+                    .flex()
+                    .flex_col()
+                    .child(self.tab_row(corrector, cx))
+                    .child(bottom),
+            ))
             .into_any_element()
     }
 
@@ -311,7 +326,7 @@ impl Lumen {
             .items_center()
             .gap_1()
             .px_2()
-            .bg(rgb(PANEL()))
+            .bg(super::theme::SURFACE())
             .border_b_1()
             .border_color(rgb(LINE()))
             .child(
@@ -550,7 +565,7 @@ impl Lumen {
             .h_full()
             .flex()
             .flex_col()
-            .bg(rgb(PANEL()))
+            .bg(super::theme::SURFACE())
             .border_l_1()
             .border_color(rgb(LINE()))
             .child(
@@ -639,7 +654,7 @@ impl Lumen {
             .items_center()
             .gap_1()
             .px_2()
-            .bg(rgb(PANEL()))
+            .bg(super::theme::SURFACE())
             .border_t_1()
             .border_color(rgb(LINE()))
             .child(self.bar_button("cp-tab-primary", "aperture", "プライマリー", corrector));
@@ -874,7 +889,7 @@ impl Lumen {
             .h_full()
             .flex()
             .flex_col()
-            .bg(rgb(PANEL()))
+            .bg(super::theme::SURFACE())
             .child(self.panel_head("プライマリー ・ カラーホイール".into(), Some(reset)))
             .child(top)
             .child(wheels)
@@ -1103,7 +1118,7 @@ impl Lumen {
             .h_full()
             .flex()
             .flex_col()
-            .bg(rgb(PANEL()))
+            .bg(super::theme::SURFACE())
             .border_l_1()
             .border_color(rgb(LINE()))
             .child(self.panel_head(format!("{name} ・ カスタム"), None))
@@ -1214,7 +1229,7 @@ impl Lumen {
             .h_full()
             .flex()
             .flex_col()
-            .bg(rgb(PANEL()))
+            .bg(super::theme::SURFACE())
             .border_l_1()
             .border_color(rgb(LINE()))
             .child(self.panel_head("スコープ".into(), Some(modes.into_any_element())))

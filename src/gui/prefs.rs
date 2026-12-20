@@ -71,6 +71,8 @@ pub(super) struct Prefs {
     /// UI colours: a theme of themes.json and any colour changed by hand.
     pub theme: usize,
     pub colors: [Option<u32>; 8],
+    /// UI style: an index of `theme::UI_STYLES`.
+    pub style: usize,
 }
 
 impl Default for Prefs {
@@ -85,6 +87,7 @@ impl Default for Prefs {
             density: 0,
             theme: 0,
             colors: [None; 8],
+            style: 0,
         }
     }
 }
@@ -113,6 +116,10 @@ impl Prefs {
                 .position(|t| t["id"] == v["theme"])
                 .unwrap_or(0),
             colors: theme::FIELDS.map(|f| v["colors"][f].as_str().and_then(theme::parse_hex)),
+            style: theme::UI_STYLES
+                .iter()
+                .position(|s| v["uiStyle"] == s.0)
+                .unwrap_or(0),
         }
     }
 
@@ -123,6 +130,7 @@ impl Prefs {
                 "hist": self.hist, "solo": self.solo, "advance": self.advance,
                 "width": self.width, "density": self.density,
                 "theme": theme::themes().get(self.theme).map(|t| t["id"].clone()),
+                "uiStyle": theme::UI_STYLES[self.style.min(3)].0,
                 "colors": theme::FIELDS.iter().zip(self.colors).filter_map(|(f, c)| Some((f.to_string(), json!(theme::hex(c?))))).collect::<serde_json::Map<_, _>>()})
             .to_string(),
         );
@@ -245,6 +253,7 @@ impl Lumen {
         self.prefs = p;
         p.save(&self.s.home);
         theme::apply(p.theme, &p.colors);
+        theme::set_style(p.style);
         cx.notify();
     }
 
@@ -283,6 +292,14 @@ impl Lumen {
                 chip(format!("density-{d}"), name, p.density == d)
                     .on_click(cx.listener(move |v, _, _, cx| v.set_prefs(cx, |p| p.density = d))),
             );
+        }
+        let mut styles = div().flex().flex_row().flex_wrap().gap_1();
+        for (i, (_, name)) in theme::UI_STYLES.iter().enumerate() {
+            styles =
+                styles
+                    .child(chip(format!("ui-style-{i}"), name, p.style == i).on_click(
+                        cx.listener(move |v, _, _, cx| v.set_prefs(cx, |p| p.style = i)),
+                    ));
         }
         let list = theme::themes();
         let mut themes = div().flex().flex_row().flex_wrap().gap_1();
@@ -329,6 +346,8 @@ impl Lumen {
             );
         }
         vec![
+            label("UI スタイル").into_any_element(),
+            styles.into_any_element(),
             label("UI の色").into_any_element(),
             themes.into_any_element(),
             div().text_xs().text_color(rgb(DIM())).child(basis).into_any_element(),
@@ -473,6 +492,14 @@ impl Lumen {
         let m = k.modifiers;
         if m.secondary(cx) && m.shift && k.key == "e" {
             self.open_export(window, cx);
+            return;
+        }
+        // Ctrl+K: the search field, as in the browser.
+        if m.secondary(cx) && !m.shift && !m.alt && k.key == "k" {
+            self.show_library = true;
+            self.query_input
+                .update(cx, |input, cx| input.focus(window, cx));
+            cx.notify();
             return;
         }
         if m.control || m.platform || m.alt || m.function {

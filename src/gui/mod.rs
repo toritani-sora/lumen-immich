@@ -513,6 +513,7 @@ impl Lumen {
         }
         let prefs = prefs::Prefs::load(&s.home);
         theme::apply(prefs.theme, &prefs.colors);
+        theme::set_style(prefs.style);
         let album = last.as_ref().map(|l| text(l, "album")).unwrap_or_default();
         let query_input = cx.new(|cx| {
             gpui_component::input::InputState::new(window, cx).placeholder("検索（Enter）")
@@ -1270,7 +1271,7 @@ impl Lumen {
             .items_center()
             .gap_2()
             .px_3()
-            .bg(rgb(PANEL()))
+            .bg(theme::SURFACE())
             .border_b_1()
             .border_color(rgb(LINE()))
             .child(
@@ -1505,7 +1506,7 @@ impl Lumen {
             .h(px(strip_edge + 8.))
             .w_full()
             .flex_none()
-            .bg(rgb(PANEL()))
+            .bg(theme::SURFACE())
             .border_t_1()
             .border_color(rgb(LINE()))
             .py(px(4.))
@@ -1551,28 +1552,43 @@ impl Render for Lumen {
         let body: AnyElement = if page {
             self.color_page(window, cx)
         } else if self.grid {
-            div()
-                .flex_1()
-                .min_w_0()
-                .h_full()
-                .flex()
-                .flex_col()
-                .child(div().flex_1().min_h_0().child(self.grid_view(center, cx)))
-                .child(self.bottom_bar(cx))
-                .into_any_element()
+            theme::card(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .flex()
+                    .flex_col()
+                    .child(div().flex_1().min_h_0().child(self.grid_view(center, cx)))
+                    .child(self.bottom_bar(cx)),
+            )
+            .into_any_element()
         } else {
+            let gap = theme::floating() && !self.clean;
             div()
                 .flex_1()
                 .min_w_0()
                 .h_full()
                 .flex()
                 .flex_row()
-                .child(self.stage(cx))
+                .when(gap, |d| d.gap_2())
+                .child(theme::card(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .flex()
+                        .child(self.stage(cx)),
+                ))
                 .when(!self.cull && !self.clean, |d| {
-                    d.child(self.rail(cx)).child(self.tool_panel(cx))
+                    d.child(theme::card(div().h_full().flex().child(self.rail(cx))))
+                        .child(theme::card(
+                            div().h_full().flex().child(self.tool_panel(cx)),
+                        ))
                 })
                 .into_any_element()
         };
+        let floating = theme::floating() && !self.clean;
         // Redraw once the note should disappear.
         if let Some((_, at)) = &self.note {
             let left = Duration::from_secs(4).saturating_sub(at.elapsed());
@@ -1695,16 +1711,32 @@ impl Render for Lumen {
             .flex_col()
             .bg(rgb(BG()))
             .text_color(rgb(TEXT()))
-            .child(self.top_bar(cx))
+            // Glass: the photo glows faintly through the see-through panels.
+            .when_some(
+                self.frame
+                    .clone()
+                    .filter(|_| theme::STYLE_NOW() == theme::GLASS && !self.clean),
+                |d, f| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .opacity(0.32)
+                            .child(img(f).size_full().object_fit(ObjectFit::Cover)),
+                    )
+                },
+            )
+            .child(theme::card(div().when(floating, |d| d.mx_2().mt_2())).child(self.top_bar(cx)))
             .child(
                 div()
                     .flex_1()
                     .flex()
                     .flex_row()
                     .overflow_hidden()
+                    .when(floating, |d| d.p_2().gap_2())
                     .when(
                         self.show_library && !self.cull && !self.clean && !page,
-                        |d| d.child(self.library(cx)),
+                        |d| d.child(theme::card(div().h_full().flex().child(self.library(cx)))),
                     )
                     .child(body),
             )
