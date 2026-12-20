@@ -14,14 +14,20 @@ pub(crate) struct Job {
     pub id: String,
     pub data: V,
     pub live: bool,
+    /// When the control changed, for the latency trace (LUMEN_TRACE).
+    pub sent: Instant,
 }
 
 pub(crate) struct Rendered {
     pub seq: u64,
     pub id: String,
     pub live: bool,
-    /// Time a quick live frame took; zero for sharp and exact ones.
+    /// Time a quick live frame took, everything up to the screen image
+    /// included; zero for sharp and exact ones.
     pub took: Duration,
+    /// When the control changed and when the job started.
+    pub sent: Instant,
+    pub started: Instant,
     pub image: anyhow::Result<Frame>,
 }
 
@@ -44,6 +50,8 @@ pub(crate) struct Renderer {
     pub exact: Mutex<Option<(Job, Instant)>>,
     pub exact_wake: Condvar,
     pub last_live: Mutex<Option<Instant>>,
+    /// Set when the control is let go, cleared by the next moving frame.
+    pub released: std::sync::atomic::AtomicBool,
 }
 
 pub(crate) type Deliver = Arc<dyn Fn(Rendered) + Send + Sync>;
@@ -76,8 +84,16 @@ pub(crate) fn start(s: &App, deliver: Deliver) -> Arc<Renderer> {
 
 impl Renderer {
     pub fn live(&self, job: Job) {
+        if job.data["sharp"] != true {
+            self.released.store(false, std::sync::atomic::Ordering::SeqCst);
+        }
         *self.live.lock().unwrap() = Some(job);
         self.live_wake.notify_one();
+    }
+    /// The control was let go: the exact render need not wait for quiet.
+    pub fn released(&self) {
+        self.released.store(true, std::sync::atomic::Ordering::SeqCst);
+        self.exact_wake.notify_one();
     }
     pub fn exact(&self, job: Job, delay: Duration) {
         *self.exact.lock().unwrap() = Some((job, Instant::now() + delay));
@@ -85,13 +101,22 @@ impl Renderer {
     }
 }
 
-/// RGB pixels as the BGRA image GPUI uploads.
+/// RGB pixels as the BGRA image GPUI uploads. Rows in parallel: a live
+/// frame is several megapixels and this sits between the develop and the screen.
 pub(crate) fn bgra(rgb: &image::RgbImage) -> Arc<RenderImage> {
+    use rayon::prelude::*;
     let (w, h) = rgb.dimensions();
-    let mut out = Vec::with_capacity(w as usize * h as usize * 4);
-    for p in rgb.as_raw().as_chunks::<3>().0 {
-        out.extend_from_slice(&[p[2], p[1], p[0], 255]);
-    }
+    let mut out = vec![255u8; w as usize * h as usize * 4];
+    let row = (w as usize * 3).max(1);
+    out.par_chunks_mut(w as usize * 4)
+        .zip(rgb.as_raw().par_chunks(row))
+        .for_each(|(dst, src)| {
+            for (d, p) in dst.chunks_exact_mut(4).zip(src.chunks_exact(3)) {
+                d[0] = p[2];
+                d[1] = p[1];
+                d[2] = p[0];
+            }
+        });
     let buffer = image::RgbaImage::from_raw(w, h, out).expect("same size");
     Arc::new(RenderImage::new(smallvec::smallvec![image::Frame::new(
         buffer
@@ -151,6 +176,8 @@ fn run_job(job: Job, s: &App, deliver: &Deliver) {
         } else {
             Duration::ZERO
         },
+        sent: job.sent,
+        started,
         image,
     });
 }
@@ -166,9 +193,16 @@ fn live_loop(r: &Renderer, s: &App, deliver: &Deliver) {
                 slot = r.live_wake.wait(slot).unwrap();
             }
         };
-        *r.last_live.lock().unwrap() = Some(Instant::now());
+        // Only frames of a moving control hold the exact render back; the
+        // full-size frame sent on release does not.
+        let moving = job.data["sharp"] != true;
+        if moving {
+            *r.last_live.lock().unwrap() = Some(Instant::now());
+        }
         run_job(job, s, deliver);
-        *r.last_live.lock().unwrap() = Some(Instant::now());
+        if moving {
+            *r.last_live.lock().unwrap() = Some(Instant::now());
+        }
     }
 }
 
@@ -182,12 +216,13 @@ fn exact_loop(r: &Renderer, s: &App, deliver: &Deliver) {
         let now = Instant::now();
         // Wait while a control still moves: the exact render would take the
         // cores from the live frames and be out of date at once.
-        let moving = r
-            .last_live
-            .lock()
-            .unwrap()
-            .is_some_and(|t| t.elapsed() < Duration::from_millis(250))
-            || r.live.lock().unwrap().is_some();
+        let moving = !r.released.load(std::sync::atomic::Ordering::SeqCst)
+            && (r
+                .last_live
+                .lock()
+                .unwrap()
+                .is_some_and(|t| t.elapsed() < Duration::from_millis(250))
+                || r.live.lock().unwrap().is_some());
         if now < *at || moving {
             let wait = at
                 .saturating_duration_since(now)

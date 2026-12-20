@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "Lumen"
-version = "1.8.0"
+version = "1.8.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -24,6 +24,7 @@ dependencies = [
  "if-addrs",
  "image",
  "jpeg-encoder 0.7.1",
+ "jxl-oxide",
  "lumen-ai",
  "lumen-engine",
  "lumen-immich",
@@ -4228,6 +4229,8 @@ version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "25f15eb830aa77a7f21148d72e153562a26bfe570139bd4922eab1908dd499d3"
 dependencies = [
+ "rayon",
+ "rayon-core",
  "tracing",
 ]
 

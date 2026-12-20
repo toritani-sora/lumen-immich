@@ -263,9 +263,11 @@ fn thumbnail_rejects_active_content() {
     let (c, worker) = mock(vec![
         Reply(200, b"<html>not an image</html>".to_vec()),
         Reply(200, b"RIFFxxxxWEBP".to_vec()),
+        Reply(200, b"\xff\x0a\x01".to_vec()),
     ]);
     assert!(c.thumbnail("img", false).is_err());
     assert_eq!(c.thumbnail("img", true).unwrap().1, "image/webp");
+    assert_eq!(c.thumbnail("img", true).unwrap().1, "image/jxl");
     assert_eq!(
         worker.join().unwrap()[1].route,
         "GET /api/assets/img/thumbnail?size=preview&edited=false"

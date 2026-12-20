@@ -339,8 +339,14 @@ pub fn run(s: App, web: &str, check: bool, pairing: crate::mobile::Pairing) -> R
             ]);
             cx.on_window_closed(|cx, _| cx.quit()).detach();
             let bounds = Bounds::centered(None, size(px(1440.), px(900.)), cx);
+            // LUMEN_CHECK_MAXIMIZED: measure at the size people edit at.
+            let window_bounds = if std::env::var_os("LUMEN_CHECK_MAXIMIZED").is_some() {
+                WindowBounds::Maximized(bounds)
+            } else {
+                WindowBounds::Windowed(bounds)
+            };
             let options = WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                window_bounds: Some(window_bounds),
                 titlebar: Some(gpui::TitlebarOptions {
                     title: Some("Lumen".into()),
                     ..Default::default()
@@ -411,6 +417,12 @@ fn platform() -> Rc<dyn gpui::Platform> {
 
 fn text(v: &V, k: &str) -> String {
     v[k].as_str().unwrap_or_default().to_owned()
+}
+
+/// LUMEN_TRACE set: timings go to stderr.
+fn trace() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("LUMEN_TRACE").is_some())
 }
 
 fn decode(bytes: &[u8]) -> Result<Arc<RenderImage>> {
@@ -873,12 +885,13 @@ impl Lumen {
             id: p.id.clone(),
             data,
             live,
+            sent: Instant::now(),
         };
         if live {
             self.renderer.live(job);
             return;
         }
-        let mut delay = Duration::ZERO;
+        let delay = Duration::ZERO;
         if !ai {
             // A full-size live frame at once; the exact render once things settle.
             let mut sharp = job.data.clone();
@@ -891,9 +904,12 @@ impl Lumen {
                 id: job.id.clone(),
                 data: sharp,
                 live: true,
+                sent: job.sent,
             });
+            // On release the exact render starts at once: the control has
+            // stopped, so it no longer competes with live frames.
             if want == Want::Sharp {
-                delay = Duration::from_millis(350);
+                self.renderer.released();
             }
         }
         self.renderer.exact(job, delay);
@@ -904,16 +920,29 @@ impl Lumen {
         if !r.live && r.seq == self.render_seq {
             self.busy = None;
         }
+        if trace() {
+            eprintln!(
+                "frame {} edge={} wait={:?} work={:?} total={:?}",
+                if r.took > Duration::ZERO { "live" } else if r.live { "sharp" } else { "exact" },
+                r.image.as_ref().map(|f| f.size[0].max(f.size[1])).unwrap_or(0),
+                r.started.duration_since(r.sent),
+                r.started.elapsed(),
+                r.sent.elapsed(),
+            );
+        }
         if r.live && r.took > Duration::ZERO {
-            // As large as the machine allows at 25–40 ms a frame.
-            let ms = r.took.as_millis();
+            // As large as the machine allows while a frame still reaches the
+            // screen within about one refresh of the control moving (8–14 ms
+            // from the change, hand-off to the UI thread included). The sharp
+            // full-size frame follows as soon as the control is let go.
+            let ms = r.sent.elapsed().as_millis();
             let i = LIVE_STEPS
                 .iter()
                 .position(|&v| v >= self.live_size)
                 .unwrap_or(LIVE_STEPS.len() - 1);
-            if ms > 40 {
+            if ms > 14 {
                 self.live_vote = self.live_vote.min(0) - 1;
-            } else if ms < 25 {
+            } else if ms < 8 {
                 self.live_vote = self.live_vote.max(0) + 1;
             } else {
                 self.live_vote = 0;
@@ -930,6 +959,11 @@ impl Lumen {
             r.seq < self.shown_seq || (r.seq == self.shown_seq && (r.live || self.shown_exact));
         if !current || stale || (!r.live && r.seq != self.render_seq) {
             return;
+        }
+        if r.took > Duration::ZERO
+            && let (Ok(f), Some(d)) = (&r.image, self.check.as_mut().and_then(|c| c.drag.as_mut()))
+        {
+            d.shown.push((r.sent.elapsed(), f.size[0].max(f.size[1])));
         }
         match r.image {
             Ok(f) => {

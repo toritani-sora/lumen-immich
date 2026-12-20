@@ -296,6 +296,7 @@ pub fn gpu_name() -> Option<String> {
 /// Let renders still inside the graphics driver finish before the process exits.
 pub fn gpu_shutdown() {
     *LIVE.lock().unwrap_or_else(|p| p.into_inner()) = None;
+    *LIVE_BIG.lock().unwrap_or_else(|p| p.into_inner()) = None;
     *EXACT.lock().unwrap_or_else(|p| p.into_inner()) = None;
     lightcraft_engine::gpu::begin_shutdown();
     lightcraft_engine::gpu::wait_idle(std::time::Duration::from_secs(2));
@@ -310,6 +311,11 @@ struct Live {
     frames: u32,
 }
 static LIVE: Mutex<Option<Live>> = Mutex::new(None);
+/// Full-size frames (shown when a control is let go) keep their own session:
+/// LightCraft holds the source scaled for the last size asked for, and one
+/// shared session would scale back and forth at the start of every drag.
+static LIVE_BIG: Mutex<Option<Live>> = Mutex::new(None);
+const BIG: u32 = 2048;
 // The undo history of a session grows with every frame; start a new one now and then.
 const LIVE_FRAMES: u32 = 2000;
 
@@ -387,17 +393,29 @@ impl Live {
 }
 
 fn develop_live(path: &Path, edits: &Value, size: u32) -> Result<Rgb16Image> {
-    with_live(path, |l| l.preview(edits, size))
+    with_live(path, size, |l| l.preview(edits, size))
 }
 
-fn with_live<T>(path: &Path, frame: impl FnOnce(&mut Live) -> Result<T>) -> Result<T> {
-    let mut live = LIVE.lock().unwrap_or_else(|p| p.into_inner());
+fn with_live<T>(
+    path: &Path,
+    size: u32,
+    frame: impl FnOnce(&mut Live) -> Result<T>,
+) -> Result<T> {
+    let slot = if size == 0 || size > BIG { &LIVE_BIG } else { &LIVE };
+    let mut live = slot.lock().unwrap_or_else(|p| p.into_inner());
     let now = stamp(path)?;
     let reuse = live
         .as_ref()
         .is_some_and(|l| l.path == path && l.stamp == now && l.frames < LIVE_FRAMES);
     if !reuse {
         *live = None;
+        // Another photo: the other slot's session is of no use any more.
+        let other = if std::ptr::eq(slot, &LIVE) { &LIVE_BIG } else { &LIVE };
+        if let Ok(mut o) = other.try_lock()
+            && o.as_ref().is_some_and(|l| l.path != path)
+        {
+            *o = None;
+        }
         *live = Some(Live::start(path)?);
     }
     let Some(session) = live.as_mut() else { bail!(UNREADABLE) };
@@ -433,7 +451,7 @@ pub fn render_live(path: &Path, settings: &Value, size: u32) -> Result<Rgb16Imag
 /// this skips widening to 16 bits and the float stages that only round back.
 pub fn render_live8(path: &Path, settings: &Value, size: u32) -> Result<image::RgbImage> {
     let (path, edits) = live_edits(path, settings)?;
-    match with_live(&path, |l| l.preview8(&edits, size)) {
+    match with_live(&path, size, |l| l.preview8(&edits, size)) {
         Ok(image) => Ok(image),
         Err(_) => Ok(crate::dither8_from16(&process(&path, &edits, size)?)),
     }
@@ -456,6 +474,7 @@ pub fn warm_live(path: &Path, settings: &Value, size: u32) {
 /// Release the editing session, e.g. when the cache is cleared.
 pub fn close_live() {
     *LIVE.lock().unwrap_or_else(|p| p.into_inner()) = None;
+    *LIVE_BIG.lock().unwrap_or_else(|p| p.into_inner()) = None;
     *EXACT.lock().unwrap_or_else(|p| p.into_inner()) = None;
 }
 
