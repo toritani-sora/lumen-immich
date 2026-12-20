@@ -46,7 +46,7 @@ fn warp_pair(p: &V, i: usize) -> [f64; 2] {
         p[i][1].as_f64().unwrap_or(0.).clamp(-1., 1.),
     ]
 }
-const WHEELS: [(&str, &str); 4] = [
+pub(super) const WHEELS: [(&str, &str); 4] = [
     ("lift", "リフト"),
     ("gamma", "ガンマ"),
     ("gain", "ゲイン"),
@@ -291,7 +291,7 @@ impl Lumen {
             .into_any_element()
     }
 
-    fn heading(&self, text: &'static str) -> AnyElement {
+    pub(super) fn heading(&self, text: &'static str) -> AnyElement {
         div()
             .mt_2()
             .text_sm()
@@ -301,7 +301,7 @@ impl Lumen {
             .into_any_element()
     }
 
-    fn tabs(
+    pub(super) fn tabs(
         &self,
         id: &'static str,
         names: &[&'static str],
@@ -526,11 +526,11 @@ impl Lumen {
         }
     }
 
-    fn grade_curves(&mut self, rows: &mut Vec<AnyElement>, cx: &mut Context<Self>) {
+    pub(super) fn grade_curves(&mut self, rows: &mut Vec<AnyElement>, cx: &mut Context<Self>) {
         rows.extend(self.curve_view(cx));
     }
 
-    fn hue_curves(&mut self, rows: &mut Vec<AnyElement>, cx: &mut Context<Self>) {
+    pub(super) fn hue_curves(&mut self, rows: &mut Vec<AnyElement>, cx: &mut Context<Self>) {
         let names: Vec<&'static str> = HUES.iter().map(|h| h.1).collect();
         rows.push(self.tabs("grade-hue", &names, self.grade_hue, cx, |v, i| {
             v.grade_hue = i
@@ -548,7 +548,7 @@ impl Lumen {
 
     /// Hue and saturation shifts at twelve points of the colour wheel, as the
     /// browser's warper sets them with its number fields.
-    fn warper(&mut self, rows: &mut Vec<AnyElement>, cx: &mut Context<Self>) {
+    pub(super) fn warper(&mut self, rows: &mut Vec<AnyElement>, cx: &mut Context<Self>) {
         let p = self.grade_param("warp");
         let mut points = div().flex().flex_row().flex_wrap().gap_1();
         for i in 0..12 {
@@ -592,7 +592,7 @@ impl Lumen {
         rows.push(self.reset_keys(&["warp"], "カラーワーパー", "warp", cx));
     }
 
-    fn rgb_mixer(&mut self, rows: &mut Vec<AnyElement>, cx: &mut Context<Self>) {
+    pub(super) fn rgb_mixer(&mut self, rows: &mut Vec<AnyElement>, cx: &mut Context<Self>) {
         for (row, out) in ["レッド出力", "グリーン出力", "ブルー出力"]
             .iter()
             .enumerate()
@@ -616,7 +616,7 @@ impl Lumen {
         rows.push(self.reset_keys(&["rgbMix"], "RGB ミキサー", "mix", cx));
     }
 
-    fn qualifier(&mut self, rows: &mut Vec<AnyElement>, cx: &mut Context<Self>) {
+    pub(super) fn qualifier(&mut self, rows: &mut Vec<AnyElement>, cx: &mut Context<Self>) {
         rows.push(
             div()
                 .flex()
@@ -641,7 +641,7 @@ impl Lumen {
         rows.push(self.reset_keys(&["qualifier"], "クオリファイアー", "qual", cx));
     }
 
-    fn window_tab(&mut self, rows: &mut Vec<AnyElement>, cx: &mut Context<Self>) {
+    pub(super) fn window_tab(&mut self, rows: &mut Vec<AnyElement>, cx: &mut Context<Self>) {
         rows.push(
             div()
                 .flex()

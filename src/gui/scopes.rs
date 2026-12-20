@@ -132,6 +132,7 @@ impl Lumen {
         };
         take(&mut self.overlay, cx);
         take(&mut self.scope_image, cx);
+        take(&mut self.page_scope_image, cx);
         let Some(rgb) = self.last_rgb.clone() else {
             return;
         };
@@ -139,6 +140,12 @@ impl Lumen {
             self.overlay = Some(peak_image(&rgb));
         } else if clip {
             self.overlay = Some(clip_image(&rgb, self.clip_lo, self.clip_hi));
+        }
+        if self.color_page_on() {
+            self.page_scope_image = match SCOPES[self.page_scope].1 {
+                None => Some(vector_image(&rgb)),
+                Some(mode) => color_scope_image(&rgb, mode),
+            };
         }
         if self.scope {
             self.scope_image = match SCOPES[self.scope_mode].1 {

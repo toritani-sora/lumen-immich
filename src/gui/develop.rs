@@ -147,7 +147,7 @@ fn group_keys(id: &str) -> Vec<String> {
 }
 
 /// Places after the decimal point that a step shows.
-fn decimals(step: f32) -> usize {
+pub(super) fn decimals(step: f32) -> usize {
     if step >= 1. {
         0
     } else if step >= 0.1 {
@@ -359,9 +359,15 @@ impl Lumen {
         cx.notify();
     }
 
-    pub(super) fn slider(&mut self, s: Spec, cx: &mut Context<Self>) -> AnyElement {
+    /// The slider alone, with no name or value above it.
+    pub(super) fn bare_slider(&mut self, s: Spec, cx: &mut Context<Self>) -> AnyElement {
+        let state = self.slider_state(&s, cx);
+        Slider::new(&state).into_any_element()
+    }
+
+    fn slider_state(&mut self, s: &Spec, cx: &mut Context<Self>) -> gpui::Entity<SliderState> {
         let id = format!("{}|{}", s.key, s.def);
-        let state = match self.sliders.get(&id) {
+        match self.sliders.get(&id) {
             Some((state, _, _)) => state.clone(),
             None => {
                 let v = self.value(&s.key, s.def);
@@ -381,7 +387,12 @@ impl Lumen {
                     .insert(id.clone(), (state.clone(), s.def, s.key.clone()));
                 state
             }
-        };
+        }
+    }
+
+    pub(super) fn slider(&mut self, s: Spec, cx: &mut Context<Self>) -> AnyElement {
+        let id = format!("{}|{}", s.key, s.def);
+        let state = self.slider_state(&s, cx);
         let v = self.value(&s.key, s.def);
         let shown = match decimals(s.step) {
             0 if s.min < 0. => format!("{:+}", v.round() as i64),

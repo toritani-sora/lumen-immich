@@ -421,7 +421,7 @@ async function loadPreview(p,plain=false){
 // smaller size while the photo is fitted to the window. Releasing the control
 // shows a full-size frame from the same session at once, then the 16-bit render
 // that exports use.
-let shownSeq=0,queuedPaint=null,liveOnScreen=false;
+let shownSeq=0,queuedPaint=null,liveOnScreen=false,liveRunning=false,exactRunning=0;
 function schedule(delay=100,force=false,live=false){
  if(S.cull||rawLocked()&&!force)return;
  const seq=++renderSeq;
@@ -444,7 +444,11 @@ function liveTook(ms){
 }
 async function paint(seq,live=false){
  if(seq!==renderSeq||S.grid||!S.photo||S.cull)return;
- if(rendering){queuedPaint={seq,live};return}
+ // One live frame at a time, but a slider never waits for a slow full render
+ // (a phone downloading the original): that render is outdated and its result
+ // is dropped when it ends.
+ if(live?liveRunning:rendering){queuedPaint={seq,live};return}
+ if(live){liveRunning=true;busy()}else exactRunning++;
  rendering=true;
  const p=S.photo,settings=actualEdits(),tool=rawLocked()?photoIssue.tool:S.tool;
  // A live frame is still newer than the image on screen when the slider has moved on.
@@ -477,7 +481,10 @@ async function paint(seq,live=false){
   if(seq===renderSeq&&p===S.photo&&!S.grid&&!S.cull){preview.style.filter='';showPhotoIssue(p,e)}
   return
  }finally{
-  if(pendingUrl)URL.revokeObjectURL(pendingUrl);rendering=false;if(!live)busy();
+  if(pendingUrl)URL.revokeObjectURL(pendingUrl);
+  if(live)liveRunning=false;else exactRunning--;
+  rendering=liveRunning||exactRunning>0;
+  if(!live&&!exactRunning)busy();
   const next=queuedPaint;queuedPaint=null;
   if(next&&next.seq===renderSeq)setTimeout(()=>paint(next.seq,next.live).catch(failed));
   else if(live==='sharp'&&seq===renderSeq)setTimeout(()=>schedule(0))

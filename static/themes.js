@@ -10,7 +10,9 @@ function themeBase(id=prefs.theme){
 function applyTheme(){
  const t=themeBase();if(!t)return;
  const c={...t.colors,...(prefs.themeColors||{})};
- for(const [k,v] of Object.entries(themeVar))if(/^#[0-9a-f]{6}$/i.test(c[k]||''))document.documentElement.style.setProperty(v,c[k]);
+ const saved={};
+ for(const [k,v] of Object.entries(themeVar))if(/^#[0-9a-f]{6}$/i.test(c[k]||'')){document.documentElement.style.setProperty(v,c[k]);saved[v]=c[k]}
+ try{localStorage.setItem('lumen-theme-vars',JSON.stringify(saved))}catch{}
 }
 fetch('/static/themes.json').then(r=>r.json()).then(t=>{themeList=t;applyTheme()}).catch(()=>{});
 function themeFields(){
