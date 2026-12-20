@@ -77,6 +77,11 @@ pub(crate) fn SURFACE() -> gpui::Rgba {
     gpui::rgba((PANEL() << 8) | 0xff)
 }
 
+/// A Glass dialog: nearly opaque, so text stays readable over the dimmed app.
+pub(crate) fn glass_sheet() -> gpui::Rgba {
+    gpui::rgba((mix(get(0), 0x101014, 0.4) << 8) | 0xf2)
+}
+
 /// The text on a Glass control that is switched on (a white pill).
 pub(crate) const GLASS_INK: u32 = 0x121214;
 
@@ -196,6 +201,15 @@ pub(super) fn base(theme: usize) -> [u32; 8] {
             .unwrap_or_else(|| get(i));
     }
     out
+}
+
+/// A colour set of `palettes.json` (my colours), in `FIELDS` order.
+pub(super) fn palette_colors(v: &V) -> Option<[u32; 8]> {
+    let mut out = [0; 8];
+    for (i, f) in FIELDS.iter().enumerate() {
+        out[i] = parse_hex(&v[*f].as_str()?.to_lowercase())?;
+    }
+    Some(out)
 }
 
 pub(super) fn apply(theme: usize, custom: &[Option<u32>; 8]) {

@@ -4,7 +4,7 @@
 use super::develop::spec;
 use super::dialogs::Dialog;
 use super::tools::{Naming, Tool, icon};
-use super::{ACCENT, DIM, LINE, Lumen, Msg, PANEL, TEXT, Want, button, text};
+use super::{DIM, LINE, Lumen, Msg, PANEL, TEXT, Want, button, text};
 use anyhow::Result;
 use gpui::{
     AnyElement, Context, PathPromptOptions, SharedString, Window, div, prelude::*, px, rgb,

@@ -4,7 +4,7 @@ use super::dialogs::Dialog;
 use super::filter_model::{
     Adv, FACETS, MULTI, RANGES, TEXT_FIELDS, TEXT_MODES, TRIS, facet_name, values_of,
 };
-use super::{ACCENT, DIM, Lumen, TEXT, button, text};
+use super::{DIM, Lumen, TEXT, button, text};
 use gpui::{AnyElement, Context, Entity, SharedString, Window, div, prelude::*, px, rgb};
 use gpui_component::input::{Input, InputEvent, InputState};
 use serde_json::{Value as V, json};

@@ -5,7 +5,7 @@
 //! chosen from lists.
 
 use super::tools::{Naming, icon};
-use super::{ACCENT, DIM, Lumen, TEXT, button};
+use super::{DIM, Lumen, TEXT, button};
 use gpui::{AnyElement, Context, SharedString, Window, div, prelude::*, px, rgb};
 use serde_json::{Value as V, json};
 

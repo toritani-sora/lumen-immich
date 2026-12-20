@@ -2,7 +2,7 @@
 //! the browser: clipping markers, focus peaking, the
 //! vectorscope and the white-balance eyedropper.
 use super::tools::Tool;
-use super::{ACCENT, Lumen, Want, render::bgra_rgba};
+use super::{Lumen, Want, render::bgra_rgba};
 use gpui::{
     AnyElement, Context, MouseDownEvent, ObjectFit, RenderImage, Window, div, img, prelude::*, px,
     rgb,

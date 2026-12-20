@@ -3,7 +3,7 @@
 //! and lists registered phones. The invitation stays in this dialog only.
 use super::dialogs::Dialog;
 use super::render::bgra;
-use super::{ACCENT, DIM, LINE, Lumen, Msg, TEXT, button, text};
+use super::{DIM, LINE, Lumen, Msg, TEXT, button, text};
 use anyhow::Result;
 use gpui::{
     AnyElement, ClipboardItem, Context, Entity, RenderImage, Window, div, img, prelude::*, px, rgb,
