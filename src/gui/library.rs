@@ -5,8 +5,8 @@ use super::tools::icon;
 use super::{ACCENT, DIM, LIBRARY_W, LINE, Lumen, Msg, TEXT, Thumb, Want, button, text};
 use crate::library::QueryMap;
 use gpui::{
-    AnyElement, ClickEvent, Context, ObjectFit, ScrollStrategy, SharedString, div, img, prelude::*,
-    px, rgb, uniform_list,
+    AnyElement, ClickEvent, Context, ObjectFit, ScrollStrategy, SharedString, canvas, div, img,
+    prelude::*, px, rgb, uniform_list,
 };
 use gpui_component::Sizable as _;
 use serde_json::{Value as V, json};
@@ -281,8 +281,12 @@ impl Lumen {
                     .rounded_md()
                     .text_xs()
                     .cursor_pointer()
-                    .bg(rgb(if on { ACCENT() } else { super::BTN() }))
-                    .hover(|s| s.bg(rgb(if on { ACCENT() } else { super::BTN_HOVER() })))
+                    .bg(super::theme::control_colors(on).0)
+                    .hover(move |s| s.bg(super::theme::control_colors(on).1))
+                    .when(super::theme::STYLE_NOW() == super::theme::GLASS, |d| {
+                        d.rounded_full()
+                            .text_color(rgb(super::theme::control_colors(on).2))
+                    })
                     .child(name)
                     .on_click(cx.listener(move |view, _, _, cx| {
                         set(view, v);
@@ -319,7 +323,7 @@ impl Lumen {
             .p_2()
             .bg(super::theme::SURFACE())
             .border_r_1()
-            .border_color(rgb(LINE()))
+            .border_color(super::theme::PANEL_EDGE())
             .overflow_y_scroll()
             .child(self.heading_row("ライブラリ").mt_0())
             .child(
@@ -541,16 +545,32 @@ impl Lumen {
             .child(
                 div()
                     .size_full()
-                    .rounded_md()
-                    .bg(rgb(super::BG()))
-                    .border_2()
-                    .border_color(rgb(if current {
-                        super::theme::HIGHLIGHT()
-                    } else if selected {
-                        ACCENT()
-                    } else {
-                        super::BG()
-                    }))
+                    .map(|d| {
+                        if super::theme::STYLE_NOW() == super::theme::GLASS {
+                            // Glass: a soft tile; the open photo gets a white ring.
+                            d.rounded(px(12.))
+                                .bg(gpui::rgba(0xffffff0d))
+                                .border_2()
+                                .border_color(if current {
+                                    gpui::rgba(0xf5f5f7ff)
+                                } else if selected {
+                                    gpui::rgba(0xf5f5f799)
+                                } else {
+                                    gpui::rgba(0x00000000)
+                                })
+                        } else {
+                            d.rounded_md()
+                                .bg(rgb(super::BG()))
+                                .border_2()
+                                .border_color(rgb(if current {
+                                    super::theme::HIGHLIGHT()
+                                } else if selected {
+                                    ACCENT()
+                                } else {
+                                    super::BG()
+                                }))
+                        }
+                    })
                     .p(px(4.))
                     .flex()
                     .items_center()
@@ -634,6 +654,10 @@ impl Lumen {
                 })
                 .into_any_element();
         }
+        // The width the grid really has, once laid out: panels and the gaps
+        // of a floating style take their share.
+        let measured = self.grid_w.get();
+        let width = if measured > 0. { measured } else { width - 24. };
         let usable = width - 16.;
         let per_row = (usable / self.grid_size).floor().max(1.) as usize;
         let cell = usable / per_row as f32;
@@ -645,7 +669,7 @@ impl Lumen {
                 .scroll_to_item(pos / per_row, ScrollStrategy::Nearest);
             self.follow = false;
         }
-        uniform_list(
+        let list = uniform_list(
             "grid",
             rows,
             cx.processor(
@@ -669,8 +693,147 @@ impl Lumen {
             ),
         )
         .track_scroll(&self.grid_scroll)
-        .size_full()
-        .into_any_element()
+        .size_full();
+        let cell_w = self.grid_w.clone();
+        div()
+            .size_full()
+            .relative()
+            .flex()
+            .flex_row()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .relative()
+                    .child(
+                        canvas(
+                            move |b, _, _| cell_w.set(f32::from(b.size.width)),
+                            |_, _, _, _| {},
+                        )
+                        .absolute()
+                        .inset_0(),
+                    )
+                    .child(list),
+            )
+            .child(self.grid_scrubber(rows, per_row, cx))
+            .into_any_element()
+    }
+
+    /// Where the grid is scrolled, 0 (top) to 1 (bottom).
+    fn grid_place(&self) -> f32 {
+        let h = &self.grid_scroll.0.borrow().base_handle;
+        let max = f32::from(h.max_offset().y);
+        if max <= 0. {
+            0.
+        } else {
+            (-f32::from(h.offset().y) / max).clamp(0., 1.)
+        }
+    }
+
+    pub(super) fn grid_scrub_to(&mut self, y: gpui::Pixels, cx: &mut Context<Self>) {
+        let b = self.grid_track.get();
+        let h = f32::from(b.size.height).max(1.);
+        let t = (f32::from(y - b.origin.y) / h).clamp(0., 1.);
+        let handle = self.grid_scroll.0.borrow().base_handle.clone();
+        let max = f32::from(handle.max_offset().y);
+        handle.set_offset(gpui::point(px(0.), px(-t * max)));
+        // Near the end the next page of photos loads.
+        if t > 0.97 && self.next.is_some() && !self.listing {
+            self.load_list(true);
+        }
+        cx.notify();
+    }
+
+    /// A slider beside the grid: drag it to go straight to photos further down,
+    /// with the month of the photos there.
+    fn grid_scrubber(&mut self, rows: usize, per_row: usize, cx: &mut Context<Self>) -> AnyElement {
+        let overflow = f32::from(self.grid_scroll.0.borrow().base_handle.max_offset().y) > 1.;
+        if rows < 3 || !overflow {
+            // Still reserve the space, so the grid keeps its width.
+            return div().w(px(22.)).flex_none().into_any_element();
+        }
+        let t = self.grid_place();
+        let ix = ((t * rows as f32) as usize * per_row).min(self.shown.len().saturating_sub(1));
+        let date = self
+            .shown
+            .get(ix)
+            .and_then(|&i| self.items.get(i))
+            .map(|v| month_label(&text(v, "date")))
+            .unwrap_or_default();
+        let cell = self.grid_track.clone();
+        let active = self.grid_scrub;
+        let glass = super::theme::STYLE_NOW() == super::theme::GLASS;
+        let knob = if glass {
+            0xf5f5f7
+        } else {
+            super::theme::HIGHLIGHT()
+        };
+        div()
+            .id("grid-scrub")
+            .w(px(22.))
+            .h_full()
+            .flex_none()
+            .py_3()
+            .cursor_ns_resize()
+            .child(
+                div()
+                    .size_full()
+                    .relative()
+                    .flex()
+                    .justify_center()
+                    .child(
+                        canvas(move |b, _, _| cell.set(b), |_, _, _, _| {})
+                            .absolute()
+                            .inset_0(),
+                    )
+                    .child(
+                        div()
+                            .w(px(3.))
+                            .h_full()
+                            .rounded_full()
+                            .bg(gpui::rgba(0xffffff1f)),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .top(gpui::relative(t))
+                            .mt(px(-14.))
+                            .w(px(8.))
+                            .h(px(28.))
+                            .rounded_full()
+                            .bg(rgb(knob))
+                            .shadow_md(),
+                    )
+                    .when((active || t > 0.) && !date.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .absolute()
+                                .top(gpui::relative(t))
+                                .mt(px(-12.))
+                                .right(px(18.))
+                                .px_2()
+                                .py(px(3.))
+                                .rounded_full()
+                                .whitespace_nowrap()
+                                .text_xs()
+                                .bg(gpui::rgba(0x18181ce6))
+                                .border_1()
+                                .border_color(gpui::rgba(0xffffff26))
+                                .text_color(rgb(0xf5f5f7))
+                                .when(!active, |d| d.opacity(0.0))
+                                .child(date),
+                        )
+                    }),
+            )
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(|v, ev: &gpui::MouseDownEvent, _, cx| {
+                    v.grid_scrub = true;
+                    v.grid_scrub_to(ev.position.y, cx);
+                }),
+            )
+            .into_any_element()
     }
 
     /// Rating, flags and favourite of the open photo, and the view controls.
@@ -701,7 +864,7 @@ impl Lumen {
             .px_3()
             .bg(super::theme::SURFACE())
             .border_t_1()
-            .border_color(rgb(LINE()))
+            .border_color(super::theme::PANEL_EDGE())
             .text_sm();
         for n in 1..=5i64 {
             let on = n <= rating;
@@ -811,5 +974,31 @@ impl Lumen {
                 );
         }
         bar.into_any_element()
+    }
+}
+
+/// "2024年5月" from an EXIF ("2024:05:01 10:00:00") or ISO date.
+fn month_label(date: &str) -> String {
+    let d: Vec<&str> = date
+        .get(..10)
+        .unwrap_or("")
+        .split([':', '-'])
+        .collect();
+    match (
+        d.first().and_then(|y| y.parse::<u32>().ok()),
+        d.get(1).and_then(|m| m.parse::<u32>().ok()),
+    ) {
+        (Some(y), Some(m)) if (1..=12).contains(&m) => format!("{y}年{m}月"),
+        _ => String::new(),
+    }
+}
+
+#[cfg(test)]
+mod month_tests {
+    #[test]
+    fn months_read_exif_and_iso_dates() {
+        assert_eq!(super::month_label("2024:05:01 10:00:00"), "2024年5月");
+        assert_eq!(super::month_label("2023-12-31T23:00:00.000Z"), "2023年12月");
+        assert_eq!(super::month_label(""), "");
     }
 }

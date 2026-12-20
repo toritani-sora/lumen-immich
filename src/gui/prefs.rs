@@ -169,16 +169,16 @@ fn chip(id: impl Into<SharedString>, name: &'static str, on: bool) -> gpui::Stat
         .id(id.into())
         .px_2()
         .py(px(3.))
-        .rounded_md()
         .text_xs()
         .cursor_pointer()
-        .bg(rgb(if on { super::ACCENT() } else { super::BTN() }))
-        .hover(|s| {
-            s.bg(rgb(if on {
-                super::ACCENT()
+        .map(|d| {
+            let (fill, hover, ink) = theme::control_colors(on);
+            let d = if theme::STYLE_NOW() == theme::GLASS {
+                d.rounded_full().px(px(10.))
             } else {
-                super::BTN_HOVER()
-            }))
+                d.rounded_md()
+            };
+            d.bg(fill).text_color(rgb(ink)).hover(move |s| s.bg(hover))
         })
         .child(name)
 }
@@ -191,7 +191,113 @@ impl Lumen {
             .map(|v| size_text(&v))
             .unwrap_or_default();
         let colors = self.color_inputs(window, cx);
-        self.dialog = Some(Dialog::Prefs { cache, colors });
+        let palettes = self.load_palettes(None);
+        let my_name = cx.new(|cx| InputState::new(window, cx).placeholder("マイカラーの名前"));
+        self.dialog = Some(Dialog::Prefs {
+            cache,
+            colors,
+            palettes,
+            my_name,
+        });
+    }
+
+    /// My colours from the server; with a body, saves or deletes one first.
+    fn load_palettes(&mut self, body: Option<serde_json::Value>) -> Vec<serde_json::Value> {
+        match self.s.palettes(body.as_ref()) {
+            Ok(v) => v.as_array().cloned().unwrap_or_default(),
+            Err(e) => {
+                self.toast(e.to_string());
+                Vec::new()
+            }
+        }
+    }
+
+    /// The colours in use, in `theme::FIELDS` order.
+    fn colors_now(&self) -> [u32; 8] {
+        let base = theme::base(self.prefs.theme);
+        std::array::from_fn(|i| self.prefs.colors[i].unwrap_or(base[i]))
+    }
+
+    fn use_palette(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(Dialog::Prefs {
+            palettes, my_name, ..
+        }) = &self.dialog
+        else {
+            return;
+        };
+        let (Some(pc), name) = (
+            palettes
+                .get(i)
+                .and_then(|p| theme::palette_colors(&p["colors"])),
+            palettes.get(i).map(|p| text(p, "name").to_owned()),
+        ) else {
+            return;
+        };
+        let my_name = my_name.clone();
+        my_name.update(cx, |s, cx| {
+            s.set_value(name.unwrap_or_default(), window, cx)
+        });
+        let base = theme::base(self.prefs.theme);
+        self.set_prefs(cx, |p| {
+            p.colors = std::array::from_fn(|i| (pc[i] != base[i]).then_some(pc[i]))
+        });
+        let fresh = self.color_inputs(window, cx);
+        if let Some(Dialog::Prefs { colors, .. }) = &mut self.dialog {
+            *colors = fresh;
+        }
+    }
+
+    /// Saves the colours typed in the fields under the typed name, or
+    /// deletes the named (or else the matching) entry.
+    fn save_palette(&mut self, delete: bool, cx: &mut Context<Self>) {
+        if !delete && !self.apply_colors(cx) {
+            return;
+        }
+        let Some(Dialog::Prefs {
+            palettes, my_name, ..
+        }) = &self.dialog
+        else {
+            return;
+        };
+        let typed = my_name.read(cx).value().trim().to_owned();
+        let now = self.colors_now();
+        let name = if delete && !palettes.iter().any(|p| text(p, "name") == typed) {
+            palettes
+                .iter()
+                .find(|p| theme::palette_colors(&p["colors"]) == Some(now))
+                .map(|p| text(p, "name").to_owned())
+                .unwrap_or_default()
+        } else {
+            typed
+        };
+        if name.is_empty() {
+            self.toast(if delete {
+                "削除するマイカラーを選んでください"
+            } else {
+                "マイカラーの名前を入力してください"
+            });
+            cx.notify();
+            return;
+        }
+        let colors: serde_json::Map<String, serde_json::Value> = theme::FIELDS
+            .iter()
+            .zip(now)
+            .map(|(f, c)| (f.to_string(), json!(theme::hex(c))))
+            .collect();
+        let body = if delete {
+            json!({"name": name, "delete": true})
+        } else {
+            json!({"name": name, "colors": colors})
+        };
+        let fresh = self.load_palettes(Some(body));
+        if let Some(Dialog::Prefs { palettes, .. }) = &mut self.dialog {
+            *palettes = fresh;
+        }
+        self.toast(format!(
+            "マイカラー「{name}」を{}しました",
+            if delete { "削除" } else { "保存" }
+        ));
+        cx.notify();
     }
 
     /// Hex fields showing the colours in use.
@@ -221,9 +327,10 @@ impl Lumen {
     }
 
     /// Reads the hex fields; a colour equal to the theme's is not kept.
-    fn apply_colors(&mut self, cx: &mut Context<Self>) {
+    /// False when a field is not a colour.
+    fn apply_colors(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(Dialog::Prefs { colors, .. }) = &self.dialog else {
-            return;
+            return false;
         };
         let typed: Vec<String> = colors
             .iter()
@@ -237,11 +344,12 @@ impl Lumen {
                 Some(_) => {}
                 None => {
                     self.toast(format!("色は #1a2b3c の形で入力してください（{t}）"));
-                    return;
+                    return false;
                 }
             }
         }
         self.set_prefs(cx, |p| p.colors = out);
+        true
     }
 
     fn set_prefs(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut Prefs)) {
@@ -258,10 +366,21 @@ impl Lumen {
     }
 
     pub(super) fn prefs_body(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let Some(Dialog::Prefs { cache, colors }) = &self.dialog else {
+        let Some(Dialog::Prefs {
+            cache,
+            colors,
+            palettes,
+            my_name,
+        }) = &self.dialog
+        else {
             return Vec::new();
         };
-        let (cache, inputs) = (cache.clone(), colors.clone());
+        let (cache, inputs, palettes, my_name) = (
+            cache.clone(),
+            colors.clone(),
+            palettes.clone(),
+            my_name.clone(),
+        );
         let p = self.prefs;
         let label = |t: &'static str| div().text_xs().text_color(rgb(DIM())).mt_2().child(t);
         let mut bg = div().flex().flex_row().flex_wrap().gap_1();
@@ -302,13 +421,72 @@ impl Lumen {
                     ));
         }
         let list = theme::themes();
-        let mut themes = div().flex().flex_row().flex_wrap().gap_1();
+        // Grouped as in the browser: standard, museums in Japan, abroad.
+        let mut themes = div().flex().flex_col().gap_1();
+        let mut group = String::new();
+        let mut row = div().flex().flex_row().flex_wrap().gap_1();
         for (i, t) in list.iter().enumerate() {
+            let g = text(t, "group").to_owned();
+            if g != group {
+                themes = themes.child(row);
+                row = div().flex().flex_row().flex_wrap().gap_1();
+                themes = themes.child(div().text_xs().text_color(rgb(DIM())).mt_1().child(
+                    match g.as_str() {
+                        "Lumen" => "標準".to_owned(),
+                        "日本" => "美術館（日本）".to_owned(),
+                        "海外" => "美術館（海外）".to_owned(),
+                        _ => g.clone(),
+                    },
+                ));
+                group = g;
+            }
             let name: SharedString = text(t, "name").into();
-            themes = themes.child(
+            row = row.child(
                 chip(format!("theme-{i}"), "", p.theme == i)
+                    .flex()
+                    .items_center()
                     .child(name)
                     .on_click(cx.listener(move |v, _, window, cx| v.set_theme(i, window, cx))),
+            );
+        }
+        themes = themes.child(row);
+        let now = self.colors_now();
+        let mut mine = div().flex().flex_row().flex_wrap().gap_1();
+        for (i, pal) in palettes.iter().enumerate() {
+            let pc = theme::palette_colors(&pal["colors"]).unwrap_or(now);
+            let name: SharedString = text(pal, "name").to_owned().into();
+            mine = mine.child(
+                chip(format!("my-{i}"), "", pc == now)
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_1()
+                    .child(
+                        div()
+                            .size(px(13.))
+                            .rounded_full()
+                            .border_1()
+                            .border_color(gpui::rgba(0xffffff55))
+                            .bg(rgb(pc[0]))
+                            .child(
+                                div()
+                                    .size(px(6.))
+                                    .ml(px(5.))
+                                    .mt(px(5.))
+                                    .rounded_full()
+                                    .bg(rgb(pc[6])),
+                            ),
+                    )
+                    .child(name)
+                    .on_click(cx.listener(move |v, _, window, cx| v.use_palette(i, window, cx))),
+            );
+        }
+        if palettes.is_empty() {
+            mine = mine.child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(DIM()))
+                    .child("まだありません。下の色を変えて名前を付けて保存すると、ここに並びます（ブラウザ版と共有）。"),
             );
         }
         let basis = list
@@ -351,13 +529,31 @@ impl Lumen {
             label("UI の色").into_any_element(),
             themes.into_any_element(),
             div().text_xs().text_color(rgb(DIM())).child(basis).into_any_element(),
+            label("マイカラー").into_any_element(),
+            mine.into_any_element(),
+            label("カスタムカラー（色を個別に変更）").into_any_element(),
             grid.into_any_element(),
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .child(div().flex_1().child(Input::new(&my_name).small()))
+                .child(button("my-save", "マイカラーに保存", false).on_click(cx.listener(
+                    |v, _, _, cx| v.save_palette(false, cx),
+                )))
+                .child(button("my-delete", "削除", false).on_click(cx.listener(
+                    |v, _, _, cx| v.save_palette(true, cx),
+                )))
+                .into_any_element(),
             div()
                 .flex()
                 .flex_row()
                 .gap_2()
                 .child(button("theme-apply", "色を適用", false).on_click(cx.listener(
-                    |v, _, _, cx| v.apply_colors(cx),
+                    |v, _, _, cx| {
+                        v.apply_colors(cx);
+                    },
                 )))
                 .child(button("theme-reset", "テーマの色に戻す", false).on_click(cx.listener(
                     |v, _, window, cx| {

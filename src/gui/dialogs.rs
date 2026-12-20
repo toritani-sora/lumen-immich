@@ -2,7 +2,7 @@
 //! from files or by dropping them on the window. Options and texts follow
 //! the browser.
 use super::develop::spec;
-use super::{ACCENT, DIM, LINE, Lumen, Msg, PANEL, TEXT, button, text};
+use super::{DIM, LINE, Lumen, Msg, PANEL, TEXT, button, text};
 use crate::photo::Export;
 use anyhow::{Result, ensure};
 use gpui::{
@@ -93,6 +93,9 @@ pub(super) enum Dialog {
         cache: String,
         /// Hex fields for the UI colours, in theme::FIELDS order.
         colors: Vec<Entity<InputState>>,
+        /// My colours (マイカラー), shared with the browser via the server.
+        palettes: Vec<serde_json::Value>,
+        my_name: Entity<InputState>,
     },
     Help,
     Filter,
@@ -112,8 +115,12 @@ fn option_row(
         .rounded_md()
         .text_xs()
         .cursor_pointer()
-        .bg(rgb(if on { ACCENT() } else { super::BTN() }))
-        .hover(|s| s.bg(rgb(if on { ACCENT() } else { super::BTN_HOVER() })))
+        .bg(super::theme::control_colors(on).0)
+        .hover(move |s| s.bg(super::theme::control_colors(on).1))
+        .when(super::theme::STYLE_NOW() == super::theme::GLASS, |d| {
+            d.rounded_full()
+                .text_color(rgb(super::theme::control_colors(on).2))
+        })
         .child(name.into())
 }
 
@@ -864,6 +871,17 @@ impl Lumen {
                         .bg(rgb(PANEL()))
                         .border_1()
                         .border_color(rgb(LINE()))
+                        // Glass: a rounded smoked-glass sheet like the panels.
+                        .map(|d| {
+                            if super::theme::STYLE_NOW() == super::theme::GLASS {
+                                super::theme::card(d)
+                                    .rounded(px(26.))
+                                    .p_5()
+                                    .bg(super::theme::glass_sheet())
+                            } else {
+                                d
+                            }
+                        })
                         .text_color(rgb(TEXT()))
                         .flex()
                         .flex_col()

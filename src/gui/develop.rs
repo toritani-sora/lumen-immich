@@ -182,6 +182,16 @@ fn dial_gauge(turn: f32) -> impl IntoElement {
     .flex_none()
 }
 
+/// A slider in the current style: Glass has a white bar and knob.
+fn styled_slider(state: &gpui::Entity<SliderState>) -> Slider {
+    let s = Slider::new(state);
+    if super::theme::STYLE_NOW() == super::theme::GLASS {
+        s.bg(gpui::rgba(0xf5f5f7e6)).text_color(gpui::rgb(0xffffff))
+    } else {
+        s
+    }
+}
+
 pub(super) fn decimals(step: f32) -> usize {
     if step >= 1. {
         0
@@ -397,7 +407,7 @@ impl Lumen {
     /// The slider alone, with no name or value above it.
     pub(super) fn bare_slider(&mut self, s: Spec, cx: &mut Context<Self>) -> AnyElement {
         let state = self.slider_state(&s, cx);
-        Slider::new(&state).into_any_element()
+        styled_slider(&state).into_any_element()
     }
 
     fn slider_state(&mut self, s: &Spec, cx: &mut Context<Self>) -> gpui::Entity<SliderState> {
@@ -495,7 +505,7 @@ impl Lumen {
                         });
                     })),
             )
-            .child(Slider::new(&state))
+            .child(styled_slider(&state))
             .into_any_element()
     }
 
@@ -815,7 +825,7 @@ impl Lumen {
             .p_3()
             .bg(super::theme::SURFACE())
             .border_l_1()
-            .border_color(rgb(LINE()))
+            .border_color(super::theme::PANEL_EDGE())
             .overflow_y_scroll()
             .when(self.prefs.hist, |d| {
                 d.child(match self.scope_view() {

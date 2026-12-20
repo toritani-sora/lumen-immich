@@ -13,6 +13,7 @@ mod dialogs;
 mod export_presets;
 mod filter_model;
 mod filters;
+mod glass;
 mod grade;
 mod grade_extra;
 mod layers;
@@ -295,6 +296,12 @@ pub(crate) struct Lumen {
     undo: Vec<(String, V)>,
     redo: Vec<(String, V)>,
     grid_scroll: UniformListScrollHandle,
+    /// The grid's measured width and its scroll slider: track place, dragging.
+    grid_w: Rc<std::cell::Cell<f32>>,
+    grid_track: Rc<std::cell::Cell<Bounds<gpui::Pixels>>>,
+    grid_scrub: bool,
+    /// Glass: the blurred photo behind the panels.
+    backdrop: Option<Arc<RenderImage>>,
     strip_scroll: VirtualListScrollHandle,
     follow: bool,
     note: Option<(String, Instant)>,
@@ -671,6 +678,10 @@ impl Lumen {
             undo: Vec::new(),
             redo: Vec::new(),
             grid_scroll: UniformListScrollHandle::new(),
+            grid_w: Rc::default(),
+            grid_track: Rc::default(),
+            grid_scrub: false,
+            backdrop: None,
             strip_scroll: VirtualListScrollHandle::new(),
             follow: false,
             note: None,
@@ -1014,6 +1025,7 @@ impl Lumen {
                 }
                 if !r.live {
                     self.last_rgb = f.rgb;
+                    self.refresh_backdrop(cx);
                     if self.peaking
                         || self.clip_lo
                         || self.clip_hi
@@ -1248,17 +1260,21 @@ fn button(
     on: bool,
 ) -> gpui::Stateful<gpui::Div> {
     let id: SharedString = id.into();
+    let (fill, hover, ink) = theme::control_colors(on);
+    let glass = theme::STYLE_NOW() == theme::GLASS;
     div()
         .id(id)
         .flex_none()
         .px_3()
         .py_1()
-        .rounded_md()
+        .when(glass, |d| d.rounded_full().px(px(14.)))
+        .when(!glass, |d| d.rounded_md())
         .text_sm()
         .cursor_pointer()
-        .bg(rgb(if on { ACCENT() } else { BTN() }))
-        .text_color(rgb(TEXT()))
-        .hover(|s| s.bg(rgb(if on { ACCENT() } else { BTN_HOVER() })))
+        .bg(fill)
+        .text_color(rgb(ink))
+        .when(glass && on, |d| d.font_weight(gpui::FontWeight::SEMIBOLD))
+        .hover(move |s| s.bg(hover))
         .child(label.into())
 }
 
@@ -1273,7 +1289,7 @@ impl Lumen {
             .px_3()
             .bg(theme::SURFACE())
             .border_b_1()
-            .border_color(rgb(LINE()))
+            .border_color(theme::PANEL_EDGE())
             .child(
                 div()
                     .text_color(rgb(TEXT()))
@@ -1436,7 +1452,18 @@ impl Lumen {
             .id("stage")
             .flex_1()
             .min_h_0()
-            .bg(rgb(self.prefs.stage_color()))
+            .when(theme::STYLE_NOW() != theme::GLASS, |d| {
+                d.bg(rgb(self.prefs.stage_color()))
+            })
+            // Spatial: the stage fills its card, so it takes the card's
+            // corners (children are clipped to a rectangle).
+            .when(theme::STYLE_NOW() == theme::SPATIAL, |d| {
+                if self.strip && !self.clean {
+                    d.rounded_t(px(14.))
+                } else {
+                    d.rounded(px(14.))
+                }
+            })
             .relative()
             .overflow_hidden()
             .on_mouse_down(
@@ -1508,7 +1535,7 @@ impl Lumen {
             .flex_none()
             .bg(theme::SURFACE())
             .border_t_1()
-            .border_color(rgb(LINE()))
+            .border_color(theme::PANEL_EDGE())
             .py(px(4.))
             .child(strip)
             .into_any_element()
@@ -1549,8 +1576,11 @@ impl Render for Lumen {
                 self.prefs.panel_width() + 44.
             };
         self.stage_px = center.max(f32::from(viewport.height) - 160.);
+        let glass = self.glass_on();
         let body: AnyElement = if page {
             self.color_page(window, cx)
+        } else if glass && !self.grid {
+            self.glass_develop(cx)
         } else if self.grid {
             theme::card(
                 div()
@@ -1589,6 +1619,11 @@ impl Render for Lumen {
                 .into_any_element()
         };
         let floating = theme::floating() && !self.clean;
+        let (glass_body, plain_body) = if glass {
+            (Some(self.glass_body(body, page, window, cx)), None)
+        } else {
+            (None, Some(body))
+        };
         // Redraw once the note should disappear.
         if let Some((_, at)) = &self.note {
             let left = Duration::from_secs(4).saturating_sub(at.elapsed());
@@ -1630,6 +1665,9 @@ impl Render for Lumen {
                 if v.scrub.is_some() {
                     v.scrub_move(ev.position, ev.modifiers.shift, cx)
                 }
+                if v.grid_scrub {
+                    v.grid_scrub_to(ev.position.y, cx)
+                }
                 v.pointer = Some(ev.position);
                 if !v.stroke.is_empty() || v.mask_drag || v.sel_box.is_some() || !v.lasso.is_empty()
                 {
@@ -1647,6 +1685,10 @@ impl Render for Lumen {
                     v.crop_up(cx);
                     v.mask_up(window, cx);
                     v.wheel_up(window, cx);
+                    if v.grid_scrub {
+                        v.grid_scrub = false;
+                        cx.notify();
+                    }
                     v.scrub_up(window, cx);
                 }),
             )
@@ -1711,35 +1753,27 @@ impl Render for Lumen {
             .flex_col()
             .bg(rgb(BG()))
             .text_color(rgb(TEXT()))
-            // Glass: the photo glows faintly through the see-through panels.
-            .when_some(
-                self.frame
-                    .clone()
-                    .filter(|_| theme::STYLE_NOW() == theme::GLASS && !self.clean),
-                |d, f| {
-                    d.child(
-                        div()
-                            .absolute()
-                            .inset_0()
-                            .opacity(0.32)
-                            .child(img(f).size_full().object_fit(ObjectFit::Cover)),
-                    )
-                },
-            )
-            .child(theme::card(div().when(floating, |d| d.mx_2().mt_2())).child(self.top_bar(cx)))
-            .child(
-                div()
-                    .flex_1()
-                    .flex()
-                    .flex_row()
-                    .overflow_hidden()
-                    .when(floating, |d| d.p_2().gap_2())
-                    .when(
-                        self.show_library && !self.cull && !self.clean && !page,
-                        |d| d.child(theme::card(div().h_full().flex().child(self.library(cx)))),
-                    )
-                    .child(body),
-            )
+            .when_some(glass_body, |d, b| d.child(b))
+            .when(!glass, |d| {
+                d.child(
+                    theme::card(div().when(floating, |d| d.mx_2().mt_2())).child(self.top_bar(cx)),
+                )
+            })
+            .when(!glass, |d| {
+                d.child(
+                    div()
+                        .flex_1()
+                        .flex()
+                        .flex_row()
+                        .overflow_hidden()
+                        .when(floating, |d| d.p_2().gap_2())
+                        .when(
+                            self.show_library && !self.cull && !self.clean && !page,
+                            |d| d.child(theme::card(div().h_full().flex().child(self.library(cx)))),
+                        )
+                        .children(plain_body),
+                )
+            })
             .children(self.ops_menu(cx))
             .children(self.dialog_layer(cx))
     }

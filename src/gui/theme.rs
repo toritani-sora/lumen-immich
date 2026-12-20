@@ -62,14 +62,64 @@ pub(crate) fn BG() -> u32 {
 pub(crate) fn LINE() -> u32 {
     match STYLE_NOW() {
         DIAL => mix(get(3), 0, 0.55),
+        // Glass: a faint light line, like white at 12% over the panel.
+        GLASS => mix(get(0), 0xffffff, 0.12),
         _ => get(3),
     }
 }
 
-/// The fill of a floating panel: see-through in Glass.
+/// The fill of a panel's content. In the floating styles the card around
+/// it paints the fill instead (see `card`): GPUI clips children to a
+/// rectangle, so a filled child would show square corners inside the
+/// card's rounded ones.
 pub(crate) fn SURFACE() -> gpui::Rgba {
-    let alpha = if STYLE_NOW() == GLASS { 0xa8 } else { 0xff };
-    gpui::rgba((PANEL() << 8) | alpha)
+    if floating() {
+        return gpui::rgba(0);
+    }
+    gpui::rgba((PANEL() << 8) | 0xff)
+}
+
+/// The line between panels; none inside a floating card, which has its own
+/// rounded border.
+pub(crate) fn PANEL_EDGE() -> gpui::Rgba {
+    if floating() {
+        return gpui::rgba(0);
+    }
+    gpui::rgba((LINE() << 8) | 0xff)
+}
+
+/// The fill of a floating card.
+pub(crate) fn CARD_FILL() -> gpui::Rgba {
+    if STYLE_NOW() == GLASS {
+        // Smoked glass over the blurred photo: the panel colour, darkened.
+        return gpui::rgba((mix(get(0), 0x101014, 0.55) << 8) | 0x9e);
+    }
+    gpui::rgba((PANEL() << 8) | 0xff)
+}
+
+/// A Glass dialog: nearly opaque, so text stays readable over the dimmed app.
+pub(crate) fn glass_sheet() -> gpui::Rgba {
+    gpui::rgba((mix(get(0), 0x101014, 0.4) << 8) | 0xf2)
+}
+
+/// The text on a Glass control that is switched on (a white pill).
+pub(crate) const GLASS_INK: u32 = 0x121214;
+
+/// A button or chip in the current style: (fill, hover fill, text).
+pub(crate) fn control_colors(on: bool) -> (gpui::Rgba, gpui::Rgba, u32) {
+    use gpui::{rgb, rgba};
+    if STYLE_NOW() == GLASS {
+        return if on {
+            (rgba(0xf5f5f7eb), rgba(0xffffffff), GLASS_INK)
+        } else {
+            (rgba(0xffffff17), rgba(0xffffff2b), 0xf5f5f7)
+        };
+    }
+    if on {
+        (rgb(ACCENT()), rgb(ACCENT()), TEXT())
+    } else {
+        (rgb(BTN()), rgb(BTN_HOVER()), TEXT())
+    }
 }
 
 /// Whether panels float apart as cards.
@@ -82,12 +132,29 @@ pub(crate) fn card<E: gpui::Styled>(e: E) -> E {
     use gpui::{px, rgba};
     match STYLE_NOW() {
         GLASS => e
-            .rounded(px(18.))
+            .bg(CARD_FILL())
+            .rounded(px(22.))
             .border_1()
-            .border_color(rgba(0xffffff24))
-            .shadow_lg()
+            .border_color(rgba(0xffffff26))
+            .shadow(vec![
+                gpui::BoxShadow {
+                    color: gpui::hsla(0., 0., 0., 0.38),
+                    offset: gpui::point(px(0.), px(18.)),
+                    blur_radius: px(48.),
+                    spread_radius: px(-6.),
+                    inset: false,
+                },
+                gpui::BoxShadow {
+                    color: gpui::hsla(0., 0., 1., 0.10),
+                    offset: gpui::point(px(0.), px(1.)),
+                    blur_radius: px(0.),
+                    spread_radius: px(0.),
+                    inset: true,
+                },
+            ])
             .overflow_hidden(),
         SPATIAL => e
+            .bg(CARD_FILL())
             .rounded(px(14.))
             .border_1()
             .border_color(rgba(0xffffff17))
@@ -156,6 +223,15 @@ pub(super) fn base(theme: usize) -> [u32; 8] {
             .unwrap_or_else(|| get(i));
     }
     out
+}
+
+/// A colour set of `palettes.json` (my colours), in `FIELDS` order.
+pub(super) fn palette_colors(v: &V) -> Option<[u32; 8]> {
+    let mut out = [0; 8];
+    for (i, f) in FIELDS.iter().enumerate() {
+        out[i] = parse_hex(&v[*f].as_str()?.to_lowercase())?;
+    }
+    Some(out)
 }
 
 pub(super) fn apply(theme: usize, custom: &[Option<u32>; 8]) {

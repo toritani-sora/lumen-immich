@@ -1,4 +1,5 @@
 mod facets;
+mod palettes;
 mod paste;
 mod recovery;
 mod workspaces;

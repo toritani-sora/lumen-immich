@@ -243,3 +243,20 @@ body.clean #workspace{height:100dvh;background:#111}
 .layerpick img{width:100%;aspect-ratio:4/3;object-fit:cover;border:2px solid transparent;border-radius:4px;display:block}
 .layerpick input:checked+img{border-color:var(--blue)}
 .layerpick input:focus-visible+img{outline:2px solid var(--blue)}
+/* Grid scroll slider (scrubber.js) */
+#stage.scrubbing #collection{padding-right:30px;scrollbar-width:none}
+#stage.scrubbing #collection::-webkit-scrollbar{display:none}
+#gridScrub{position:absolute;top:8px;bottom:10px;right:4px;width:18px;z-index:4;cursor:pointer;touch-action:none}
+#gridScrub:before{content:"";position:absolute;left:8px;top:0;bottom:0;width:2px;border-radius:2px;background:#ffffff1c;transition:background .2s}
+#gridScrub:hover:before,#gridScrub.live:before{background:#ffffff33}
+#gridScrub .knob{position:absolute;left:3px;top:0;width:12px;height:36px;border-radius:6px;background:#d8d8d8;box-shadow:0 2px 8px #0009;transition:background .15s,width .15s,left .15s}
+#gridScrub:hover .knob,#gridScrub.drag .knob{background:#fff;left:1px;width:16px}
+#gridScrub .bubble{position:absolute;right:24px;top:0;margin-top:-15px;height:30px;line-height:30px;padding:0 13px;border-radius:15px;background:#111d;border:1px solid #ffffff26;color:#fff;font-size:13px;font-weight:600;white-space:nowrap;pointer-events:none;opacity:0;transition:opacity .25s;backdrop-filter:blur(12px)}
+#gridScrub .bubble:empty{display:none}
+#gridScrub.live .bubble,#gridScrub:hover .bubble{opacity:1}
+/* My colours (themes.js) */
+.myColors{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 8px}
+.myColor{height:30px;border:1px solid var(--line);border-radius:15px;padding:0 11px 0 5px;gap:7px;font-size:12px}
+.myColor i{width:20px;height:20px;border-radius:50%;border:1px solid #ffffff40;flex:none}
+.myColor.on{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 18%,transparent)}
+#themeColors .row input[type=text]{flex:1}

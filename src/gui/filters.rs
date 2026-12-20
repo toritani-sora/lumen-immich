@@ -4,7 +4,7 @@ use super::dialogs::Dialog;
 use super::filter_model::{
     Adv, FACETS, MULTI, RANGES, TEXT_FIELDS, TEXT_MODES, TRIS, facet_name, values_of,
 };
-use super::{ACCENT, DIM, Lumen, TEXT, button, text};
+use super::{DIM, Lumen, TEXT, button, text};
 use gpui::{AnyElement, Context, Entity, SharedString, Window, div, prelude::*, px, rgb};
 use gpui_component::input::{Input, InputEvent, InputState};
 use serde_json::{Value as V, json};
@@ -22,8 +22,12 @@ fn chip(
         .rounded_md()
         .text_xs()
         .cursor_pointer()
-        .bg(rgb(if on { ACCENT() } else { super::BTN() }))
-        .hover(|s| s.bg(rgb(if on { ACCENT() } else { super::BTN_HOVER() })))
+        .bg(super::theme::control_colors(on).0)
+        .hover(move |s| s.bg(super::theme::control_colors(on).1))
+        .when(super::theme::STYLE_NOW() == super::theme::GLASS, |d| {
+            d.rounded_full()
+                .text_color(rgb(super::theme::control_colors(on).2))
+        })
         .child(name.into())
 }
 
