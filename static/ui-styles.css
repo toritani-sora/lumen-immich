@@ -1,0 +1,62 @@
+/* UI styles (環境設定 → UI スタイル). They change the shape and material of
+   the panels; colours always come from the chosen theme, so museum themes
+   and colours changed by hand keep working. "標準" uses none of this. */
+.control .dial{display:none}
+
+/* ----- Glass: floating translucent panels over a soft light ----------- */
+html[data-ui=glass]{--glass:color-mix(in srgb,var(--panel) 60%,transparent);--glass-line:#ffffff1f}
+html[data-ui=glass] body{background:radial-gradient(130% 110% at 12% -10%,color-mix(in srgb,var(--accent) 20%,#1d2028),#0b0c10 64%)}
+html[data-ui=glass] #header,html[data-ui=glass] #library,html[data-ui=glass] #editor,html[data-ui=glass] #rail,html[data-ui=glass] #filmstrip,html[data-ui=glass] dialog{background:var(--glass);border:1px solid var(--glass-line);backdrop-filter:blur(26px) saturate(1.7);-webkit-backdrop-filter:blur(26px) saturate(1.7);box-shadow:0 18px 50px #0008,inset 0 1px 0 #ffffff14}
+html[data-ui=glass]:not(.phone) #header{margin:10px 12px 0;height:calc(var(--bar) - 4px);border-radius:24px}
+html[data-ui=glass]:not(.phone) #workspace{height:calc(100dvh - var(--bar) - 6px);padding:10px 12px 12px;gap:10px}
+html[data-ui=glass]:not(.phone) #library,html[data-ui=glass]:not(.phone) #editor,html[data-ui=glass]:not(.phone) #rail{border-radius:22px;overflow:auto}
+html[data-ui=glass]:not(.phone) #workspace-main{border-radius:22px;overflow:hidden;background:#00000047;border:1px solid #ffffff12}
+html[data-ui=glass]:not(.phone) #filmstrip{margin:0 10px 10px;border-radius:18px}
+html[data-ui=glass] #toolbar,html[data-ui=glass] #pathbar{background:transparent}
+html[data-ui=glass] dialog{border-radius:22px}
+html[data-ui=glass] :is(#header,#toolbar,#pathbar,#rail,#editor,dialog) button{border-radius:12px}
+html[data-ui=glass] .primary{border-radius:999px;box-shadow:0 6px 18px color-mix(in srgb,var(--blue) 45%,transparent)}
+html[data-ui=glass] #search{background:#ffffff10;border-color:#ffffff22}
+html[data-ui=glass] details.group{border-top-color:#ffffff12}
+html[data-ui=glass] input[type=range]::-webkit-slider-runnable-track{height:4px}
+html[data-ui=glass] input[type=range]::-webkit-slider-thumb{width:15px;height:15px;background:#fff;border:0;margin-top:-6px;box-shadow:0 2px 8px #0009}
+
+/* ----- Dial: black, borderless, a gauge beside every value ------------ */
+html[data-ui=dial]{--dial-panel:color-mix(in srgb,var(--panel) 25%,#000);--dial-line:color-mix(in srgb,var(--line) 45%,#000)}
+html[data-ui=dial] body{background:#000}
+html[data-ui=dial] #header,html[data-ui=dial] #library,html[data-ui=dial] #editor,html[data-ui=dial] #rail,html[data-ui=dial] #filmstrip,html[data-ui=dial] #toolbar,html[data-ui=dial] #pathbar,html[data-ui=dial] dialog{background:var(--dial-panel);border-color:var(--dial-line)}
+html[data-ui=dial] #stage{background:#000}
+html[data-ui=dial] details.group{border-top-color:var(--dial-line)}
+html[data-ui=dial] details.group>summary{text-transform:uppercase;letter-spacing:1.4px;font-size:12px}
+html[data-ui=dial] :is(#header,#toolbar,#pathbar,#rail,#editor,dialog) button{border-radius:999px}
+html[data-ui=dial] #search{background:#0d0d0d;border-color:var(--dial-line)}
+html[data-ui=dial] .control{height:calc(var(--density) + 6px)}
+html[data-ui=dial] .control .cap{height:25px}
+html[data-ui=dial] .control .dial{display:block;width:22px;height:22px;margin:0 2px 0 auto;border-radius:50%;flex:none;
+ background:conic-gradient(from 225deg,var(--accent) calc(var(--v,0)*270deg),#2c2c2c 0 270deg,transparent 0);
+ -webkit-mask:radial-gradient(circle,transparent 7px,#000 7.5px);mask:radial-gradient(circle,transparent 7px,#000 7.5px)}
+html[data-ui=dial] .control input[type=number]{color:var(--accent);font-weight:600}
+html[data-ui=dial] input[type=range]::-webkit-slider-runnable-track{height:2px;background:#333}
+html[data-ui=dial] input[type=range]::-webkit-slider-thumb{width:14px;height:14px;background:#000;border:2px solid var(--accent);margin-top:-6px;box-shadow:0 0 10px color-mix(in srgb,var(--accent) 50%,transparent)}
+html[data-ui=dial] input[type=range]::-moz-range-thumb{background:#000;border-color:var(--accent)}
+
+/* ----- Spatial: graphite cards with depth and a command bar ----------- */
+html[data-ui=spatial]{--card:color-mix(in srgb,var(--panel) 92%,#fff);--card-line:#ffffff14}
+html[data-ui=spatial] body{background:linear-gradient(180deg,color-mix(in srgb,var(--panel) 55%,#1a1c22),color-mix(in srgb,var(--edge) 70%,#0d0e11))}
+html[data-ui=spatial] #header{background:transparent;border-bottom:0}
+html[data-ui=spatial] #search{max-width:640px;height:36px;border-radius:12px;background:var(--card);border-color:var(--card-line);box-shadow:0 8px 24px #0006}
+html[data-ui=spatial]:not(.phone) #search::after{content:"Ctrl K";font-size:11px;color:var(--dim);border:1px solid var(--card-line);border-radius:6px;padding:1px 6px;flex:none}
+html[data-ui=spatial]:not(.phone) #workspace{padding:4px 10px 10px;gap:10px}
+html[data-ui=spatial] #library,html[data-ui=spatial] #editor,html[data-ui=spatial] #rail,html[data-ui=spatial] dialog{background:var(--card);border:1px solid var(--card-line);box-shadow:0 14px 36px #0007,inset 0 1px 0 #ffffff0d}
+html[data-ui=spatial]:not(.phone) #library,html[data-ui=spatial]:not(.phone) #editor,html[data-ui=spatial]:not(.phone) #rail{border-radius:16px;overflow:auto}
+html[data-ui=spatial]:not(.phone) #editor{background:transparent;border:0;box-shadow:none;padding:0 2px}
+html[data-ui=spatial]:not(.phone) #editor>details.group+details.group{border-top:1px solid var(--card-line)}
+html[data-ui=spatial]:not(.phone) #editor>details.group{background:var(--card);border:1px solid var(--card-line);border-radius:14px;margin:0 0 10px;box-shadow:0 10px 26px #0006,inset 0 1px 0 #ffffff0d}
+html[data-ui=spatial]:not(.phone) #workspace-main{border-radius:18px;overflow:hidden;background:color-mix(in srgb,var(--edge) 80%,#000);border:1px solid var(--card-line);box-shadow:0 24px 60px #000a}
+html[data-ui=spatial] #toolbar,html[data-ui=spatial] #pathbar,html[data-ui=spatial] #filmstrip{background:transparent}
+html[data-ui=spatial] #filmstrip img,html[data-ui=spatial] #filmstrip .shot{border-radius:9px}
+html[data-ui=spatial] dialog{border-radius:18px}
+html[data-ui=spatial] :is(#header,#toolbar,#pathbar,#rail,#editor,dialog) button{border-radius:9px}
+html[data-ui=spatial] .primary{border-radius:10px}
+html[data-ui=spatial] input[type=range]::-webkit-slider-runnable-track{height:6px;border-radius:6px}
+html[data-ui=spatial] input[type=range]::-webkit-slider-thumb{width:6px;height:16px;border-radius:3px;background:#fff;border:0;margin-top:-5px}

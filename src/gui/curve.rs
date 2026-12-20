@@ -232,7 +232,13 @@ impl Lumen {
             .unwrap_or(0xebebeb);
         let points = self.curve_points();
         let cell = self.curve_bounds.clone();
-        let edge = px(self.prefs.panel_width() - 26.);
+        // A Spatial-style card is padded on both sides.
+        let inset = if super::theme::STYLE_NOW() == super::theme::SPATIAL {
+            52.
+        } else {
+            26.
+        };
+        let edge = px(self.curve_edge.unwrap_or(self.prefs.panel_width() - inset));
         let area = div()
             .id("curve")
             .w(edge)

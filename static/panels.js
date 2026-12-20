@@ -23,12 +23,14 @@ function drawRail(){
 function title(name,right=''){
  return `<div class="between title"><strong>${esc(name)}</strong><div class="row">${right}</div></div>`
 }
+// How far round a Dial-style gauge is: 0..1 over the slider's range.
+const dialTurn=(v,min,max)=>max>min?+clamp((v-min)/(max-min),0,1).toFixed(4):0;
 const slider=(key,name,min=-100,max=100,step=1,def=0,gradient='',parent=S.s)=>{
  const value=parent[key]??def;
  controls[key]={key,name,min,max,step,def,gradient,parent};
  const v=step<1?Number(value).toFixed(step<.1?2:1):Math.round(value);
  const attr=`min="${min}" max="${max}" step="${step}" value="${v}" data-key="${key}" aria-label="${name}"`;
- return `<div class="control" data-control="${key}"><div class="cap"><span>${name}</span><input type="number" ${attr}></div><input type="range" ${attr} ${gradient?'style="--track:linear-gradient(90deg,'+gradient+')"':''}></div>`
+ return `<div class="control" data-control="${key}"><div class="cap"><span>${name}</span><i class="dial" data-dial="${key}" style="--v:${dialTurn(value,min,max)}"></i><input type="number" ${attr}></div><input type="range" ${attr} ${gradient?'style="--track:linear-gradient(90deg,'+gradient+')"':''}></div>`
 };
 const check=(key,label,value=S.s[key])=>`<label class="check"><input type="checkbox" data-check="${key}" ${value?'checked':''}>${esc(label)}</label>`;
 function group(id,name,content){

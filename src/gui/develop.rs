@@ -1,7 +1,7 @@
 //! The develop panel of the GPUI editor: histogram, profile and the
 //! adjustment groups, each bound to the same edit keys as the browser
 //! and the browser.
-use super::{ACCENT, DIM, LINE, Lumen, PANEL, TEXT, Want, button, text};
+use super::{ACCENT, DIM, LINE, Lumen, TEXT, Want, button, text};
 use gpui::{
     AnyElement, ClickEvent, Context, PathBuilder, SharedString, Window, canvas, div, point,
     prelude::*, px, rgb, rgba,
@@ -147,7 +147,42 @@ fn group_keys(id: &str) -> Vec<String> {
 }
 
 /// Places after the decimal point that a step shows.
-fn decimals(step: f32) -> usize {
+/// The Dial style's gauge: a 270° ring filled to `turn` (0..1), as the
+/// browser's conic gauge in `static/ui-styles.css`.
+fn dial_gauge(turn: f32) -> impl IntoElement {
+    canvas(
+        |_, _, _| (),
+        move |b, _, window, _| {
+            let c = b.center();
+            let r = f32::from(b.size.width.min(b.size.height)) / 2. - 2.5;
+            let at = |deg: f32| {
+                let a = deg.to_radians();
+                point(c.x + px(r * a.sin()), c.y - px(r * a.cos()))
+            };
+            let arc = |from: f32, to: f32, color: u32, window: &mut Window| {
+                if to - from < 0.5 {
+                    return;
+                }
+                let mut path = PathBuilder::stroke(px(3.));
+                let steps = ((to - from) / 6.).ceil().max(1.) as usize;
+                path.move_to(at(from));
+                for k in 1..=steps {
+                    path.line_to(at(from + (to - from) * k as f32 / steps as f32));
+                }
+                if let Ok(path) = path.build() {
+                    window.paint_path(path, rgb(color));
+                }
+            };
+            arc(225., 495., 0x2c2c2c, window);
+            arc(225., 225. + 270. * turn, super::theme::HIGHLIGHT(), window);
+        },
+    )
+    .size(px(20.))
+    .mr_2()
+    .flex_none()
+}
+
+pub(super) fn decimals(step: f32) -> usize {
     if step >= 1. {
         0
     } else if step >= 0.1 {
@@ -359,9 +394,15 @@ impl Lumen {
         cx.notify();
     }
 
-    pub(super) fn slider(&mut self, s: Spec, cx: &mut Context<Self>) -> AnyElement {
+    /// The slider alone, with no name or value above it.
+    pub(super) fn bare_slider(&mut self, s: Spec, cx: &mut Context<Self>) -> AnyElement {
+        let state = self.slider_state(&s, cx);
+        Slider::new(&state).into_any_element()
+    }
+
+    fn slider_state(&mut self, s: &Spec, cx: &mut Context<Self>) -> gpui::Entity<SliderState> {
         let id = format!("{}|{}", s.key, s.def);
-        let state = match self.sliders.get(&id) {
+        match self.sliders.get(&id) {
             Some((state, _, _)) => state.clone(),
             None => {
                 let v = self.value(&s.key, s.def);
@@ -381,7 +422,12 @@ impl Lumen {
                     .insert(id.clone(), (state.clone(), s.def, s.key.clone()));
                 state
             }
-        };
+        }
+    }
+
+    pub(super) fn slider(&mut self, s: Spec, cx: &mut Context<Self>) -> AnyElement {
+        let id = format!("{}|{}", s.key, s.def);
+        let state = self.slider_state(&s, cx);
         let v = self.value(&s.key, s.def);
         let shown = match decimals(s.step) {
             0 if s.min < 0. => format!("{:+}", v.round() as i64),
@@ -403,7 +449,23 @@ impl Lumen {
                     .text_sm()
                     .text_color(rgb(TEXT()))
                     .child(div().flex_1().child(s.name))
-                    .child(div().text_color(rgb(DIM())).child(shown))
+                    .when(super::theme::STYLE_NOW() == super::theme::DIAL, |d| {
+                        let turn = if s.max > s.min {
+                            ((v - s.min) / (s.max - s.min)).clamp(0., 1.)
+                        } else {
+                            0.
+                        };
+                        d.child(dial_gauge(turn)).text_color(rgb(TEXT()))
+                    })
+                    .child(
+                        div()
+                            .text_color(rgb(if super::theme::STYLE_NOW() == super::theme::DIAL {
+                                super::theme::HIGHLIGHT()
+                            } else {
+                                DIM()
+                            }))
+                            .child(shown),
+                    )
                     // Double-click the name to reset, as in the browser.
                     .on_click(cx.listener(move |v, ev: &ClickEvent, window, cx| {
                         if ev.click_count() < 2 {
@@ -678,12 +740,22 @@ impl Lumen {
                         });
                     })),
             );
+        let spatial = super::theme::STYLE_NOW() == super::theme::SPATIAL;
         let mut col = div()
             .flex_none()
             .flex()
             .flex_col()
-            .border_b_1()
-            .border_color(rgb(LINE()))
+            .when(!spatial, |d| d.border_b_1().border_color(rgb(LINE())))
+            // Spatial: each panel is a card of its own.
+            .when(spatial, |d| {
+                d.my_1()
+                    .px_3()
+                    .rounded(px(12.))
+                    .border_1()
+                    .border_color(gpui::rgba(0xffffff17))
+                    .bg(rgb(super::theme::BTN()))
+                    .shadow_md()
+            })
             .child(header);
         if open {
             col = col.child(div().flex().flex_col().pb_2().children(body(self, cx)));
@@ -741,7 +813,7 @@ impl Lumen {
             .flex()
             .flex_col()
             .p_3()
-            .bg(rgb(PANEL()))
+            .bg(super::theme::SURFACE())
             .border_l_1()
             .border_color(rgb(LINE()))
             .overflow_y_scroll()

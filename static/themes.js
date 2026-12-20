@@ -10,18 +10,29 @@ function themeBase(id=prefs.theme){
 function applyTheme(){
  const t=themeBase();if(!t)return;
  const c={...t.colors,...(prefs.themeColors||{})};
- for(const [k,v] of Object.entries(themeVar))if(/^#[0-9a-f]{6}$/i.test(c[k]||''))document.documentElement.style.setProperty(v,c[k]);
+ const saved={};
+ for(const [k,v] of Object.entries(themeVar))if(/^#[0-9a-f]{6}$/i.test(c[k]||'')){document.documentElement.style.setProperty(v,c[k]);saved[v]=c[k]}
+ try{localStorage.setItem('lumen-theme-vars',JSON.stringify(saved))}catch{}
 }
 fetch('/static/themes.json').then(r=>r.json()).then(t=>{themeList=t;applyTheme()}).catch(()=>{});
+// UI styles: the shape and material of the panels. Colours stay the theme's.
+const uiStyles=[['standard','標準'],['glass','Glass（ガラス）'],['dial','Dial（ダイヤル）'],['spatial','Spatial（空間）']];
+function applyStyle(){
+ const id=uiStyles.some(s=>s[0]===prefs.uiStyle)?prefs.uiStyle:'standard';
+ document.documentElement.dataset.ui=id
+}
+applyStyle();
 function themeFields(){
- if(!themeList)return '';
+ const style=field('UI スタイル',panelSelect('uiStyle',uiStyles,prefs.uiStyle||'standard','UI スタイル'));
+ if(!themeList)return style;
  const t=themeBase(),c={...t.colors,...(prefs.themeColors||{})};
- return field('UI の色',panelSelect('theme',themeList.themes.map(x=>[x.id,x.name]),t.id,'UI の色'))+
+ return style+field('UI の色',panelSelect('theme',themeList.themes.map(x=>[x.id,x.name]),t.id,'UI の色'))+
  `<p class="note" id="themeBasis">${esc(t.basis)} ${esc(themeList.note)}</p>
  <details><summary>色を個別に変更</summary><div id="themeColors">${themeList.fields.map(([k,n])=>`<label class="between" style="margin:4px 0">${esc(n)}<input type="color" data-theme="${k}" value="${esc(c[k])}"></label>`).join('')}
  ${btn('themeReset','rotate-ccw','テーマの色に戻す',false,'テーマの色に戻す')}</div></details>`
 }
 function readThemeFields(){
+ const ui=$('#uiStyle');if(ui){prefs.uiStyle=ui.value;applyStyle()}
  const sel=$('#theme');if(!sel||!themeList)return;
  prefs.theme=sel.value;
  const base=themeBase(sel.value).colors,custom={};

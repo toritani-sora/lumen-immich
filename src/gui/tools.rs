@@ -1,6 +1,6 @@
 //! The tool rail and the panels other than develop: presets and info.
 use super::develop::PROFILES;
-use super::{ACCENT, DIM, LINE, Lumen, Msg, PANEL, TEXT, button, text};
+use super::{ACCENT, DIM, LINE, Lumen, Msg, TEXT, button, text};
 use gpui::{AnyElement, Context, SharedString, Svg, div, prelude::*, px, rgb, svg};
 use serde_json::{Value as V, json};
 
@@ -47,7 +47,7 @@ impl Lumen {
             .items_center()
             .gap_1()
             .py_2()
-            .bg(rgb(PANEL()))
+            .bg(super::theme::SURFACE())
             .border_l_1()
             .border_color(rgb(LINE()));
         for (i, (tool, glyph, _)) in RAIL.into_iter().enumerate() {
@@ -105,7 +105,7 @@ impl Lumen {
             .flex_col()
             .gap_1()
             .p_3()
-            .bg(rgb(PANEL()))
+            .bg(super::theme::SURFACE())
             .border_l_1()
             .border_color(rgb(LINE()))
             .overflow_y_scroll()

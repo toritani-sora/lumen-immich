@@ -4,6 +4,7 @@
 //! browser, so a photo edited in one shows the same in the other.
 mod actions;
 mod check;
+mod color_page;
 mod compare;
 mod crop;
 mod curve;
@@ -275,6 +276,19 @@ pub(crate) struct Lumen {
     grade_node: usize,
     grade_tab: usize,
     grade_hue: usize,
+    /// The colour page: the wheel picture, each wheel's place, a wheel or
+    /// number being dragged, the page's scope and which panels show.
+    wheel_img: Option<Arc<RenderImage>>,
+    wheel_bounds: [Rc<std::cell::Cell<Bounds<gpui::Pixels>>>; 4],
+    wheel_drag: Option<color_page::WheelDrag>,
+    scrub: Option<color_page::Scrub>,
+    page_scope: usize,
+    page_scope_image: Option<Arc<RenderImage>>,
+    cp_nodes: bool,
+    cp_clips: bool,
+    cp_scopes: bool,
+    /// The curve's edge when it is not as wide as the side panel.
+    curve_edge: Option<f32>,
     histogram: Option<[[u32; 256]; 3]>,
     mean: Option<[f32; 3]>,
     gesture: Option<V>,
@@ -499,6 +513,7 @@ impl Lumen {
         }
         let prefs = prefs::Prefs::load(&s.home);
         theme::apply(prefs.theme, &prefs.colors);
+        theme::set_style(prefs.style);
         let album = last.as_ref().map(|l| text(l, "album")).unwrap_or_default();
         let query_input = cx.new(|cx| {
             gpui_component::input::InputState::new(window, cx).placeholder("検索（Enter）")
@@ -640,6 +655,16 @@ impl Lumen {
             grade_node: 0,
             grade_tab: 0,
             grade_hue: 0,
+            wheel_img: None,
+            wheel_bounds: Default::default(),
+            wheel_drag: None,
+            scrub: None,
+            page_scope: 1,
+            page_scope_image: None,
+            cp_nodes: true,
+            cp_clips: true,
+            cp_scopes: true,
+            curve_edge: None,
             histogram: None,
             mean: None,
             gesture: None,
@@ -923,8 +948,17 @@ impl Lumen {
         if trace() {
             eprintln!(
                 "frame {} edge={} wait={:?} work={:?} total={:?}",
-                if r.took > Duration::ZERO { "live" } else if r.live { "sharp" } else { "exact" },
-                r.image.as_ref().map(|f| f.size[0].max(f.size[1])).unwrap_or(0),
+                if r.took > Duration::ZERO {
+                    "live"
+                } else if r.live {
+                    "sharp"
+                } else {
+                    "exact"
+                },
+                r.image
+                    .as_ref()
+                    .map(|f| f.size[0].max(f.size[1]))
+                    .unwrap_or(0),
                 r.started.duration_since(r.sent),
                 r.started.elapsed(),
                 r.sent.elapsed(),
@@ -980,7 +1014,12 @@ impl Lumen {
                 }
                 if !r.live {
                     self.last_rgb = f.rgb;
-                    if self.peaking || self.clip_lo || self.clip_hi || self.scope {
+                    if self.peaking
+                        || self.clip_lo
+                        || self.clip_hi
+                        || self.scope
+                        || self.color_page_on()
+                    {
                         self.refresh_overlay(cx);
                     }
                 }
@@ -1232,7 +1271,7 @@ impl Lumen {
             .items_center()
             .gap_2()
             .px_3()
-            .bg(rgb(PANEL()))
+            .bg(theme::SURFACE())
             .border_b_1()
             .border_color(rgb(LINE()))
             .child(
@@ -1356,7 +1395,8 @@ impl Lumen {
         )
     }
 
-    fn stage(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+    /// The picture with its overlays, without the bar and strip under it.
+    pub(super) fn viewer(&mut self, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         if self.follow
             && let Some(pos) = self.position()
         {
@@ -1392,6 +1432,60 @@ impl Lumen {
                 })
                 .into_any_element(),
         };
+        div()
+            .id("stage")
+            .flex_1()
+            .min_h_0()
+            .bg(rgb(self.prefs.stage_color()))
+            .relative()
+            .overflow_hidden()
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(|v, ev, window, cx| {
+                    if v.point_down(ev, window, cx) || v.picker_down(ev, window, cx) {
+                        cx.notify();
+                        return;
+                    }
+                    v.crop_down(ev, cx);
+                    v.mask_down(ev, cx);
+                    v.zoom_down(ev, cx);
+                }),
+            )
+            .child({
+                let cell = self.stage_bounds.clone();
+                gpui::canvas(move |b, _, _| cell.set(b), |_, _, _, _| {})
+                    .absolute()
+                    .inset_0()
+            })
+            .child(if zoomed {
+                picture
+            } else {
+                div()
+                    .absolute()
+                    .inset_0()
+                    // While comparing, the open photo takes the left half.
+                    .when(self.pair.is_some(), |d| d.right(gpui::relative(0.5)))
+                    .p_3()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(picture)
+                    .into_any_element()
+            })
+            .children(self.overlay_layer(zoomed))
+            .children(self.pair_side())
+            .children(self.issue_panel(cx))
+            .when(self.tool == Tool::Crop && self.frame.is_some(), |d| {
+                d.child(self.crop_overlay())
+            })
+            .when_some(
+                self.frame.as_ref().and_then(|_| self.mask_overlay()),
+                |d, overlay| d.child(overlay),
+            )
+    }
+
+    /// The filmstrip of the shown photos.
+    pub(super) fn strip_view(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let strip_edge = self.prefs.film_size();
         let sizes = Rc::new(vec![
             Size::new(px(strip_edge), px(strip_edge));
@@ -1409,76 +1503,27 @@ impl Lumen {
         )
         .track_scroll(&self.strip_scroll);
         div()
+            .h(px(strip_edge + 8.))
+            .w_full()
+            .flex_none()
+            .bg(theme::SURFACE())
+            .border_t_1()
+            .border_color(rgb(LINE()))
+            .py(px(4.))
+            .child(strip)
+            .into_any_element()
+    }
+
+    fn stage(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
             .flex_1()
             .min_w_0()
             .h_full()
             .flex()
             .flex_col()
-            .child(
-                div()
-                    .id("stage")
-                    .flex_1()
-                    .min_h_0()
-                    .bg(rgb(self.prefs.stage_color()))
-                    .relative()
-                    .overflow_hidden()
-                    .on_mouse_down(
-                        gpui::MouseButton::Left,
-                        cx.listener(|v, ev, window, cx| {
-                            if v.point_down(ev, window, cx) || v.picker_down(ev, window, cx) {
-                                cx.notify();
-                                return;
-                            }
-                            v.crop_down(ev, cx);
-                            v.mask_down(ev, cx);
-                            v.zoom_down(ev, cx);
-                        }),
-                    )
-                    .child({
-                        let cell = self.stage_bounds.clone();
-                        gpui::canvas(move |b, _, _| cell.set(b), |_, _, _, _| {})
-                            .absolute()
-                            .inset_0()
-                    })
-                    .child(if zoomed {
-                        picture
-                    } else {
-                        div()
-                            .absolute()
-                            .inset_0()
-                            // While comparing, the open photo takes the left half.
-                            .when(self.pair.is_some(), |d| d.right(gpui::relative(0.5)))
-                            .p_3()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(picture)
-                            .into_any_element()
-                    })
-                    .children(self.overlay_layer(zoomed))
-                    .children(self.pair_side())
-                    .children(self.issue_panel(cx))
-                    .when(self.tool == Tool::Crop && self.frame.is_some(), |d| {
-                        d.child(self.crop_overlay())
-                    })
-                    .when_some(
-                        self.frame.as_ref().and_then(|_| self.mask_overlay()),
-                        |d, overlay| d.child(overlay),
-                    ),
-            )
+            .child(self.viewer(cx))
             .when(!self.clean, |d| d.child(self.bottom_bar(cx)))
-            .when(self.strip && !self.clean, |d| {
-                d.child(
-                    div()
-                        .h(px(strip_edge + 8.))
-                        .w_full()
-                        .bg(rgb(PANEL()))
-                        .border_t_1()
-                        .border_color(rgb(LINE()))
-                        .py(px(4.))
-                        .child(strip),
-                )
-            })
+            .when(self.strip && !self.clean, |d| d.child(self.strip_view(cx)))
     }
 }
 
@@ -1486,41 +1531,64 @@ impl Render for Lumen {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let viewport = window.viewport_size();
         self.scale_factor = window.scale_factor();
+        let page = self.color_page_on();
         let center = f32::from(viewport.width)
-            - if self.show_library && !self.cull && !self.clean {
+            - if page {
+                self.page_side_width(f32::from(viewport.width))
+            } else {
+                0.
+            }
+            - if self.show_library && !self.cull && !self.clean && !page {
                 LIBRARY_W
             } else {
                 0.
             }
-            - if self.grid || self.cull || self.clean {
+            - if self.grid || self.cull || self.clean || page {
                 0.
             } else {
                 self.prefs.panel_width() + 44.
             };
         self.stage_px = center.max(f32::from(viewport.height) - 160.);
-        let body: AnyElement = if self.grid {
-            div()
-                .flex_1()
-                .min_w_0()
-                .h_full()
-                .flex()
-                .flex_col()
-                .child(div().flex_1().min_h_0().child(self.grid_view(center, cx)))
-                .child(self.bottom_bar(cx))
-                .into_any_element()
+        let body: AnyElement = if page {
+            self.color_page(window, cx)
+        } else if self.grid {
+            theme::card(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .flex()
+                    .flex_col()
+                    .child(div().flex_1().min_h_0().child(self.grid_view(center, cx)))
+                    .child(self.bottom_bar(cx)),
+            )
+            .into_any_element()
         } else {
+            let gap = theme::floating() && !self.clean;
             div()
                 .flex_1()
                 .min_w_0()
                 .h_full()
                 .flex()
                 .flex_row()
-                .child(self.stage(cx))
+                .when(gap, |d| d.gap_2())
+                .child(theme::card(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .flex()
+                        .child(self.stage(cx)),
+                ))
                 .when(!self.cull && !self.clean, |d| {
-                    d.child(self.rail(cx)).child(self.tool_panel(cx))
+                    d.child(theme::card(div().h_full().flex().child(self.rail(cx))))
+                        .child(theme::card(
+                            div().h_full().flex().child(self.tool_panel(cx)),
+                        ))
                 })
                 .into_any_element()
         };
+        let floating = theme::floating() && !self.clean;
         // Redraw once the note should disappear.
         if let Some((_, at)) = &self.note {
             let left = Duration::from_secs(4).saturating_sub(at.elapsed());
@@ -1556,6 +1624,12 @@ impl Render for Lumen {
                 if v.crop_drag.is_some() {
                     v.crop_move(ev.position, cx)
                 }
+                if v.wheel_drag.is_some() {
+                    v.wheel_move(ev.position, ev.modifiers.shift, cx)
+                }
+                if v.scrub.is_some() {
+                    v.scrub_move(ev.position, ev.modifiers.shift, cx)
+                }
                 v.pointer = Some(ev.position);
                 if !v.stroke.is_empty() || v.mask_drag || v.sel_box.is_some() || !v.lasso.is_empty()
                 {
@@ -1572,6 +1646,8 @@ impl Render for Lumen {
                     v.curve_up(cx);
                     v.crop_up(cx);
                     v.mask_up(window, cx);
+                    v.wheel_up(window, cx);
+                    v.scrub_up(window, cx);
                 }),
             )
             .on_action(cx.listener(|v, _: &Confirm, window, cx| {
@@ -1635,16 +1711,33 @@ impl Render for Lumen {
             .flex_col()
             .bg(rgb(BG()))
             .text_color(rgb(TEXT()))
-            .child(self.top_bar(cx))
+            // Glass: the photo glows faintly through the see-through panels.
+            .when_some(
+                self.frame
+                    .clone()
+                    .filter(|_| theme::STYLE_NOW() == theme::GLASS && !self.clean),
+                |d, f| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .opacity(0.32)
+                            .child(img(f).size_full().object_fit(ObjectFit::Cover)),
+                    )
+                },
+            )
+            .child(theme::card(div().when(floating, |d| d.mx_2().mt_2())).child(self.top_bar(cx)))
             .child(
                 div()
                     .flex_1()
                     .flex()
                     .flex_row()
                     .overflow_hidden()
-                    .when(self.show_library && !self.cull && !self.clean, |d| {
-                        d.child(self.library(cx))
-                    })
+                    .when(floating, |d| d.p_2().gap_2())
+                    .when(
+                        self.show_library && !self.cull && !self.clean && !page,
+                        |d| d.child(theme::card(div().h_full().flex().child(self.library(cx)))),
+                    )
                     .child(body),
             )
             .children(self.ops_menu(cx))
