@@ -122,3 +122,12 @@ html[data-ui=spatial] :is(#header,#toolbar,#pathbar,#rail,#editor,dialog) button
 html[data-ui=spatial] .primary{border-radius:10px}
 html[data-ui=spatial] input[type=range]::-webkit-slider-runnable-track{height:6px;border-radius:6px}
 html[data-ui=spatial] input[type=range]::-webkit-slider-thumb{width:6px;height:16px;border-radius:3px;background:#fff;border:0;margin-top:-5px}
+/* Glass on the phone: the bars meet the screen edges, so they lose the
+   side borders and round only the corners that face the photo. */
+html.phone[data-ui=glass] #header{border-width:0 0 1px;border-radius:0 0 22px 22px;box-shadow:0 12px 30px #0000006b,inset 0 -1px 0 #ffffff14}
+html.phone[data-ui=glass] #toolbar{border-width:1px 0 0;border-radius:22px 22px 0 0;box-shadow:0 -12px 30px #0000006b,inset 0 1px 0 #ffffff1f}
+html.phone[data-ui=glass] #rail{border:0;border-radius:0;box-shadow:none}
+html.phone[data-ui=glass] #filmstrip{border-width:0;border-radius:0;box-shadow:none}
+html.phone[data-ui=glass] #editor{border-width:1px 0 0;border-radius:22px 22px 0 0;box-shadow:0 -14px 34px #00000080,inset 0 1px 0 #ffffff1f}
+html.phone[data-ui=glass] #workspace:has(#editor:not([hidden])) #toolbar{border-radius:0;border-top-width:0;box-shadow:none}
+html.phone[data-ui=glass] dialog{border-radius:24px}

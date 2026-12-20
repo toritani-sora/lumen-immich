@@ -1289,7 +1289,7 @@ impl Lumen {
             .px_3()
             .bg(theme::SURFACE())
             .border_b_1()
-            .border_color(rgb(LINE()))
+            .border_color(theme::PANEL_EDGE())
             .child(
                 div()
                     .text_color(rgb(TEXT()))
@@ -1455,6 +1455,15 @@ impl Lumen {
             .when(theme::STYLE_NOW() != theme::GLASS, |d| {
                 d.bg(rgb(self.prefs.stage_color()))
             })
+            // Spatial: the stage fills its card, so it takes the card's
+            // corners (children are clipped to a rectangle).
+            .when(theme::STYLE_NOW() == theme::SPATIAL, |d| {
+                if self.strip && !self.clean {
+                    d.rounded_t(px(14.))
+                } else {
+                    d.rounded(px(14.))
+                }
+            })
             .relative()
             .overflow_hidden()
             .on_mouse_down(
@@ -1526,7 +1535,7 @@ impl Lumen {
             .flex_none()
             .bg(theme::SURFACE())
             .border_t_1()
-            .border_color(rgb(LINE()))
+            .border_color(theme::PANEL_EDGE())
             .py(px(4.))
             .child(strip)
             .into_any_element()

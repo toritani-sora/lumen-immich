@@ -331,7 +331,7 @@ impl Lumen {
             .px_2()
             .bg(super::theme::SURFACE())
             .border_b_1()
-            .border_color(rgb(LINE()))
+            .border_color(super::theme::PANEL_EDGE())
             .child(
                 self.bar_button("cp-bypass", "eye-off", "全ノード オフ", self.grade_bypass)
                     .on_click(cx.listener(|v, _, _, cx| {
@@ -570,7 +570,7 @@ impl Lumen {
             .flex_col()
             .bg(super::theme::SURFACE())
             .border_l_1()
-            .border_color(rgb(LINE()))
+            .border_color(super::theme::PANEL_EDGE())
             .child(
                 div()
                     .flex_none()
@@ -659,7 +659,7 @@ impl Lumen {
             .px_2()
             .bg(super::theme::SURFACE())
             .border_t_1()
-            .border_color(rgb(LINE()))
+            .border_color(super::theme::PANEL_EDGE())
             .child(self.bar_button("cp-tab-primary", "aperture", "プライマリー", corrector));
         for (tab, glyph, name) in SECOND {
             row = row.child(
@@ -1123,7 +1123,7 @@ impl Lumen {
             .flex_col()
             .bg(super::theme::SURFACE())
             .border_l_1()
-            .border_color(rgb(LINE()))
+            .border_color(super::theme::PANEL_EDGE())
             .child(self.panel_head(format!("{name} ・ カスタム"), None))
             .child(
                 div()
@@ -1234,7 +1234,7 @@ impl Lumen {
             .flex_col()
             .bg(super::theme::SURFACE())
             .border_l_1()
-            .border_color(rgb(LINE()))
+            .border_color(super::theme::PANEL_EDGE())
             .child(self.panel_head("スコープ".into(), Some(modes.into_any_element())))
             .child(
                 div()

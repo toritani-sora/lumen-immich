@@ -323,7 +323,7 @@ impl Lumen {
             .p_2()
             .bg(super::theme::SURFACE())
             .border_r_1()
-            .border_color(rgb(LINE()))
+            .border_color(super::theme::PANEL_EDGE())
             .overflow_y_scroll()
             .child(self.heading_row("ライブラリ").mt_0())
             .child(
@@ -864,7 +864,7 @@ impl Lumen {
             .px_3()
             .bg(super::theme::SURFACE())
             .border_t_1()
-            .border_color(rgb(LINE()))
+            .border_color(super::theme::PANEL_EDGE())
             .text_sm();
         for n in 1..=5i64 {
             let on = n <= rating;

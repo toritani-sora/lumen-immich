@@ -285,6 +285,7 @@ impl Lumen {
                     .w(px(LIBRARY_W))
                     .h_full()
                     .flex()
+                    .pb(px(14.))
                     .child(self.library(cx)),
             )
             .rounded(px(26.))
@@ -356,7 +357,10 @@ impl Lumen {
                         .self_center(),
                 )
                 .child(
-                    theme::card(div().h_full().flex().child(self.tool_panel(cx))).rounded(px(26.)),
+                    // Space under the scrolling panel keeps its square clip off
+                    // the card's rounded corners.
+                    theme::card(div().h_full().flex().pb(px(14.)).child(self.tool_panel(cx)))
+                        .rounded(px(26.)),
                 )
             })
             .into_any_element()

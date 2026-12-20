@@ -68,8 +68,28 @@ pub(crate) fn LINE() -> u32 {
     }
 }
 
-/// The fill of a floating panel: see-through in Glass.
+/// The fill of a panel's content. In the floating styles the card around
+/// it paints the fill instead (see `card`): GPUI clips children to a
+/// rectangle, so a filled child would show square corners inside the
+/// card's rounded ones.
 pub(crate) fn SURFACE() -> gpui::Rgba {
+    if floating() {
+        return gpui::rgba(0);
+    }
+    gpui::rgba((PANEL() << 8) | 0xff)
+}
+
+/// The line between panels; none inside a floating card, which has its own
+/// rounded border.
+pub(crate) fn PANEL_EDGE() -> gpui::Rgba {
+    if floating() {
+        return gpui::rgba(0);
+    }
+    gpui::rgba((LINE() << 8) | 0xff)
+}
+
+/// The fill of a floating card.
+pub(crate) fn CARD_FILL() -> gpui::Rgba {
     if STYLE_NOW() == GLASS {
         // Smoked glass over the blurred photo: the panel colour, darkened.
         return gpui::rgba((mix(get(0), 0x101014, 0.55) << 8) | 0x9e);
@@ -112,6 +132,7 @@ pub(crate) fn card<E: gpui::Styled>(e: E) -> E {
     use gpui::{px, rgba};
     match STYLE_NOW() {
         GLASS => e
+            .bg(CARD_FILL())
             .rounded(px(22.))
             .border_1()
             .border_color(rgba(0xffffff26))
@@ -133,6 +154,7 @@ pub(crate) fn card<E: gpui::Styled>(e: E) -> E {
             ])
             .overflow_hidden(),
         SPATIAL => e
+            .bg(CARD_FILL())
             .rounded(px(14.))
             .border_1()
             .border_color(rgba(0xffffff17))

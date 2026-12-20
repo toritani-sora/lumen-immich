@@ -825,7 +825,7 @@ impl Lumen {
             .p_3()
             .bg(super::theme::SURFACE())
             .border_l_1()
-            .border_color(rgb(LINE()))
+            .border_color(super::theme::PANEL_EDGE())
             .overflow_y_scroll()
             .when(self.prefs.hist, |d| {
                 d.child(match self.scope_view() {
