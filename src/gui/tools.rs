@@ -38,23 +38,50 @@ pub(super) fn icon(name: &str, size: f32) -> Svg {
 
 impl Lumen {
     pub(super) fn rail(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let glass = super::theme::STYLE_NOW() == super::theme::GLASS;
         let mut col = div()
-            .w(px(44.))
+            .w(px(if glass { 56. } else { 44. }))
             .flex_none()
-            .h_full()
+            .when(!glass, |d| {
+                d.h_full().border_l_1().border_color(rgb(LINE()))
+            })
             .flex()
             .flex_col()
             .items_center()
             .gap_1()
             .py_2()
-            .bg(super::theme::SURFACE())
-            .border_l_1()
-            .border_color(rgb(LINE()));
+            .when(glass, |d| d.gap(px(6.)).py(px(8.)))
+            .bg(super::theme::SURFACE());
         for (i, (tool, glyph, _)) in RAIL.into_iter().enumerate() {
             if i == 6 {
                 col = col.child(div().h(px(1.)).w(px(28.)).my_2().bg(rgb(LINE())));
             }
             let on = self.tool == tool;
+            if glass {
+                let ink = if on {
+                    super::theme::GLASS_INK
+                } else {
+                    0xe9e9ee
+                };
+                col = col.child(
+                    div()
+                        .id(SharedString::from(format!("tool-{i}")))
+                        .size(px(40.))
+                        .rounded(px(14.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .when(on, |d| d.bg(gpui::rgba(0xf5f5f7eb)))
+                        .when(!on, |d| d.hover(|s| s.bg(gpui::rgba(0xffffff1f))))
+                        .child(icon(glyph, 19.).text_color(rgb(ink)))
+                        .on_click(cx.listener(move |v, _, _, cx| {
+                            v.set_tool(tool);
+                            cx.notify();
+                        })),
+                );
+                continue;
+            }
             col = col.child(
                 div()
                     .id(SharedString::from(format!("tool-{i}")))

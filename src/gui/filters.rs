@@ -22,8 +22,12 @@ fn chip(
         .rounded_md()
         .text_xs()
         .cursor_pointer()
-        .bg(rgb(if on { ACCENT() } else { super::BTN() }))
-        .hover(|s| s.bg(rgb(if on { ACCENT() } else { super::BTN_HOVER() })))
+        .bg(super::theme::control_colors(on).0)
+        .hover(move |s| s.bg(super::theme::control_colors(on).1))
+        .when(super::theme::STYLE_NOW() == super::theme::GLASS, |d| {
+            d.rounded_full()
+                .text_color(rgb(super::theme::control_colors(on).2))
+        })
         .child(name.into())
 }
 
