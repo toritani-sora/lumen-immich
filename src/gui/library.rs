@@ -982,7 +982,7 @@ fn month_label(date: &str) -> String {
     let d: Vec<&str> = date
         .get(..10)
         .unwrap_or("")
-        .split(|c| c == ':' || c == '-')
+        .split([':', '-'])
         .collect();
     match (
         d.first().and_then(|y| y.parse::<u32>().ok()),

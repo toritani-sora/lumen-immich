@@ -15,6 +15,9 @@ use gpui::{
 use serde_json::{Value as V, json};
 use std::sync::Arc;
 
+/// A number field: key, label, and (min, max, step, default).
+type Field = (&'static str, &'static str, (f64, f64, f64, f64));
+
 /// The primaries' wheel axes on screen (y down), as `grade-tools.js`:
 /// red up, green lower left, blue lower right.
 const AXIS: [[f32; 2]; 3] = [[0., -1.], [-0.866_025_4, 0.5], [0.866_025_4, 0.5]];
@@ -793,7 +796,7 @@ impl Lumen {
     /// A row of named number fields.
     fn fields(
         &mut self,
-        list: &[(&'static str, &'static str, (f64, f64, f64, f64))],
+        list: &[Field],
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let mut row = div()
