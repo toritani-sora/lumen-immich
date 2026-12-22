@@ -15,7 +15,7 @@ use std::{
     fs,
     io::{BufReader, Read},
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, atomic::AtomicBool},
 };
 
 pub struct Studio {
@@ -29,6 +29,10 @@ pub struct Studio {
     /// Developed photos placed by image layers: key, frame.
     pub layer_sources: Mutex<Vec<(String, lumen_engine::Rgb16Image)>>,
     pub progress: Mutex<HashMap<String, u8>>,
+    /// The photo last cleaned of noise, small enough for live frames.
+    pub(crate) cleaned: Mutex<Option<crate::photo::Cleaned>>,
+    /// The photo whose noise is being removed for the editor, and its stop signal.
+    pub(crate) cleaning: Mutex<Option<(String, Arc<AtomicBool>)>>,
     pub(crate) downloads: Mutex<()>,
     db: Mutex<Connection>,
     connection: RwLock<(Option<ImmichClient>, String)>,
@@ -237,6 +241,8 @@ impl Studio {
             live_render: Mutex::default(),
             layer_sources: Mutex::default(),
             progress: Mutex::default(),
+            cleaned: Mutex::default(),
+            cleaning: Mutex::default(),
             downloads: Mutex::new(()),
             db: Mutex::new(db),
             connection: RwLock::new(connection),

@@ -1,11 +1,12 @@
 [package]
 name = "Lumen"
-version = "1.10.0"
+version = "1.11.0"
 edition = "2024"
 publish = false
 
 [dependencies]
 lumen-ai = {path="rust/ai"}
+lumen-denoise = {path="rust/denoise"}
 lumen-engine = {path="rust/engine"}
 lumen-immich = {path="rust/immich"}
 anyhow = "1"

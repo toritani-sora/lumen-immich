@@ -847,6 +847,7 @@ pub(crate) fn edit_groups() -> Vec<Group> {
             ]),
         ),
         ("ノイズ軽減", names(&["noise", "colorNoise"])),
+        ("ノイズ除去", names(&["denoise"])),
         ("AI ノイズ除去", names(&["ai"])),
         (
             "レンズ補正",

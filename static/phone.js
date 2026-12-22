@@ -205,7 +205,7 @@ function phoneConnection(){
   const online=S.server;
   modal('このスマホで現像',`<div class="serverCard">${ico('smartphone')}<div><b>単体モード</b>
   <div class="small">Immich ${online?.connected?'接続済み　·　'+esc(online.url||''):'未接続'}</div></div></div>
-  <p class="note">RAW 現像と書き出しをこのスマホで行います。AI ノイズ除去、AI マスク、AI 削除は、PC 版 Lumen と接続したときに使えます。</p>`+
+  <p class="note">RAW 現像と書き出しをこのスマホで行います。ノイズ除去もこのスマホだけで使えます。AI ノイズ除去、AI マスク、AI 削除は、PC 版 Lumen と接続したときに使えます。</p>`+
   btn('connect','cloud',online?.connected?'Immich の接続設定':'Immich に接続',false,'Immich の接続設定','','item')+
   btn('nativeSettings','monitor','PC と接続して AI を使う',false,'PC と接続','','item')+
   btn('phoneRefresh','refresh-cw','再読み込み',false,'ライブラリを再読み込み','','item')+
@@ -227,7 +227,7 @@ function phoneHelp(){
  modal('スマホでの操作',`<p>写真をタップして開き、下部のツールを選びます。左右スワイプで前後の写真、ピンチで拡大、長押しで編集前を表示します。</p>
  <p>「編集」と「カラー」で項目名・数値・スライダーをダブルタップすると、その項目だけが初期値に戻ります。</p>
  <p>選別ではプレビューを表示します。星やフラグでの自動送りを切り替えられます。グリッド右上のチェックから複数選択できます。</p>
- <p>AI ノイズ除去は「編集」内の「ディテール」で適用します。初回は原寸で処理するため、時間がかかります。</p>
+ <p>ノイズ除去と AI ノイズ除去は「編集」内の「ディテール」で適用します。初回は原寸で処理するため、時間がかかります。</p>
  <p>変更は${deviceLocal?'このスマホ':' PC '}のライブラリに自動保存されます。書き出し時にはスマホに保存するか、Immich に別画像として保存できます。</p>`+
  (deviceLocal?'<p>単体モードでは AI 機能を使えません。「接続」から PC と接続すると、AI ノイズ除去などを PC の GPU で処理できます。</p>':''))
 }
@@ -245,7 +245,7 @@ function phoneRail(){
  else if(S.cull)rail.innerHTML=tab('advance','arrow-right','自動送り',prefs.advance!==false)+tab('peaking','focus','輪郭',S.peaking)+tab('pairview','split-square-horizontal','比較')+tab('tool','sliders-horizontal','編集',false,'edit')+tab('grid','layout-grid','一覧',false,'1');
  else rail.innerHTML=tab('auto','wand-sparkles','自動')+
   [['presets','blend','プリセット'],['edit','sliders-horizontal','編集']].map(([key,icon,label])=>tab('tool',icon,label,S.tool===key,key)).join('')+
-  tab('gradePage','palette','カラー')+tab('mobileAI','sparkles','ノイズ除去',!!S.s.ai)+
+  tab('gradePage','palette','カラー')+tab('mobileAI','sparkles','ノイズ除去',!!(S.s.ai||S.s.denoise))+
   [['crop','crop','切り抜き'],['mask','circle-dashed','マスク'],['heal','eraser','削除']].map(([key,icon,label])=>tab('tool',icon,label,S.tool===key,key)).join('')+
   tab('tool','history','履歴',S.tool==='history','history')+tab('tool','info','情報',S.tool==='info','info')+tab('cull','flag','選別');
  rail.scrollLeft=old

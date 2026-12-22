@@ -7,6 +7,9 @@ function setControl(c,value,instant=false){
   if(c.key==='tempKelvin')delete S.s.temp;
  }
  c.parent[c.key]=v;
+ // One noise reduction at a time.
+ const other={ai:'denoise',denoise:'ai'}[c.key];
+ if(other&&c.parent===S.s&&v>0&&S.s[other])S.s[other]=0;
  $$('[data-key="'+c.key+'"]').forEach(el=>{if(el!==document.activeElement||el.type==='range')el.value=c.step<1?v.toFixed(c.step<.1?2:1):Math.round(v)});
  $$('[data-dial="'+c.key+'"]').forEach(el=>el.style.setProperty('--v',dialTurn(v,c.min,c.max)));
  if(c.parent===S)return;
@@ -26,7 +29,7 @@ editor.addEventListener('change',e=>{
  const el=e.target,key=el.dataset.key;
  if(key){
   const c=controls[key];if(c.parent===S)return;
-  setControl(c,Number(el.value)||0,true);commit(c.name,null,key==='ai');
+  setControl(c,Number(el.value)||0,true);commit(c.name,null,key==='ai'||key==='denoise');
   if(key==='ai'&&!S.server.ai.available)toast(S.server.ai.error);
  }else if(el.dataset.maskCheck){const prev=copy(S.s),m=curPart();if(m){m[el.dataset.maskCheck]=el.checked;commit('自動選択',prev,true)}}
  else if(el.dataset.layerName!==undefined){const prev=copy(S.s),l=curLayer();if(l){l.name=el.value.trim().slice(0,80);if(!l.name)delete l.name;commit('レイヤー名',prev,true)}}
@@ -272,14 +275,17 @@ document.addEventListener('keydown',e=>{
 });
 document.addEventListener('keyup',e=>{if(e.key==='\\'&&S.compare===2)compare(0)});
 window.onblur=()=>{if(S.compare===2)compare(0)};
+let beat;
+function pulse(){clearTimeout(beat);beat=setTimeout(heartbeat,900)}
 async function heartbeat(){
+ clearTimeout(beat);
  try{
   const result=await api('ping');if(pocket&&phoneOffline){phoneOffline=false;phoneStatus();retryThumbnails()}
   const n=result.progress[S.photo?.id];
-  if(n!==undefined&&$('#busy span'))$('#busy span').textContent='AI ノイズ除去中　'+n+'%';
-  if(n!==undefined&&$('#exProgress'))$('#exProgress').textContent='AI ノイズ除去中　'+n+'%'
+  if(n!==undefined&&$('#busy span'))$('#busy span').textContent='ノイズ除去中　'+n+'%';
+  if(n!==undefined&&$('#exProgress'))$('#exProgress').textContent='ノイズ除去中　'+n+'%'
  }catch{if(pocket){phoneOffline=true;phoneStatus()}}
- setTimeout(heartbeat,rendering||taskRunning?1200:12000)
+ clearTimeout(beat);beat=setTimeout(heartbeat,rendering||taskRunning?1200:12000)
 }
 async function start(){
  setOpts();heartbeat();

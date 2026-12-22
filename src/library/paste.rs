@@ -119,7 +119,7 @@ fn valid_setting(key: &str, value: Option<&V>) -> bool {
         | "tint" | "tempKelvin" | "saturation" | "vibrance" | "blending" | "balance"
         | "texture" | "clarity" | "dehaze" | "vignette" | "vignetteRoundness"
         | "vignetteMidpoint" | "vignetteFeather" | "grain" | "grainSize" | "grainRoughness"
-        | "glow" | "radius" | "ai" | "sharpen" | "sharpenRadius" | "sharpenDetail"
+        | "glow" | "radius" | "ai" | "denoise" | "sharpen" | "sharpenRadius" | "sharpenDetail"
         | "sharpenMasking" | "noise" | "colorNoise" | "distortion" | "vignetting" | "caRed"
         | "caBlue" | "blur" | "focus" | "lensBlur" | "bokeh" | "blurTransition" | "vertical"
         | "horizontal" | "aspect" | "scale" | "offsetX" | "offsetY" | "turn" | "angle"

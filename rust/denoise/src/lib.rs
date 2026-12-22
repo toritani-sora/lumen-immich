@@ -1,0 +1,309 @@
+//! Lumen's noise reduction.
+//!
+//! Like BM3D it works on groups of similar patches, but it replaces BM3D's
+//! fixed transforms and thresholds with filters fitted to each group, and its
+//! assumption of uniform white noise with a noise model measured from the photo:
+//!
+//! 1. **Noise model** ([`noise`]). Curves make the noise equally strong at
+//!    every brightness; its level is then measured for brightness and colour
+//!    separately, knowing how demosaicing spreads sensor noise.
+//! 2. **Twin filters** ([`group`]). Each group is filtered twice from the same
+//!    statistics: *across* its patches (ridge regression of every patch on the
+//!    others) and *inside* the patch (a Wiener filter with the group's
+//!    covariance). The two make different errors, so their mixture beats both.
+//! 3. **Feedback**. A first estimate guides the matching and the filters of the
+//!    next pass, which also gets back a share of the noisy photo.
+//! 4. **Scale fusion** ([`denoise`]). The same steps at half and quarter size
+//!    remove blotches wider than a patch; only the smooth part of the coarser
+//!    result is merged, so fine detail is never touched by it.
+//!
+//! No learned weights and no GPU are needed, so it runs the same everywhere.
+
+mod filter;
+mod noise;
+
+use filter::tile;
+use noise::{Curves, floor, levels};
+use rayon::prelude::*;
+use std::sync::{
+    Mutex,
+    atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed},
+};
+
+/// Side of a patch. Everything below is sized for it.
+const P: usize = 6;
+const PP: usize = P * P;
+/// Tiles are filtered independently, each with a margin, and cross-faded.
+const TILE: usize = 512;
+const PAD: usize = 32;
+const FADE: usize = 16;
+/// Colour noise above this level is filtered from half size on.
+const COARSE_COLOUR: f32 = 0.055;
+/// Noise below this level (half a step of an 8-bit picture) cannot be seen.
+const LEAST: f32 = 0.002;
+/// Full, half and quarter size.
+const SCALES: u32 = 3;
+
+/// A planar float image with one or three channels.
+#[derive(Clone, Debug)]
+pub struct Planes {
+    pub w: usize,
+    pub h: usize,
+    pub c: usize,
+    pub d: Vec<f32>,
+}
+
+/// Where a photo comes from, which decides what its noise looks like.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Source {
+    /// Developed from sensor data by Lumen: noise shaped by demosaicing alone.
+    Raw,
+    /// A finished picture, e.g. a camera JPEG, with noise already processed.
+    Finished,
+    /// Plain white noise with this standard deviation (0 to 1), for tests.
+    White(f32),
+}
+
+/// Tells the caller how far the work is, and the work whether to go on.
+struct Progress<'a> {
+    report: &'a (dyn Fn(f32) -> bool + Sync),
+    stopped: AtomicBool,
+}
+
+impl Progress<'_> {
+    /// `f` of the tiles of this scale are done. Each scale has a quarter of
+    /// the pixels of the one before.
+    fn done(&self, scale: u32, f: f32) {
+        let (before, share) = [(0., 0.76), (0.76, 0.19), (0.95, 0.05)][scale as usize];
+        if !(self.report)(before + f * share) {
+            self.stopped.store(true, Relaxed);
+        }
+    }
+    fn stopped(&self) -> bool {
+        self.stopped.load(Relaxed)
+    }
+}
+
+/// Remove the noise from an image with values from 0 to 1. `report` is called
+/// with 0 to 1 from worker threads. Once it returns false, the work stops and
+/// there is no result.
+pub fn denoise(mut z: Planes, source: Source, report: &(dyn Fn(f32) -> bool + Sync)) -> Option<Planes> {
+    assert!((z.c == 1 || z.c == 3) && z.d.len() == z.w * z.h * z.c, "invalid image");
+    if z.w.min(z.h) < 2 * P {
+        return Some(z);
+    }
+    let curves = (source == Source::Raw).then(|| Curves::measure(&z));
+    if let Some(c) = &curves {
+        c.forward(&mut z);
+    }
+    if z.c == 3 {
+        opponent(&mut z.d, false);
+    }
+    let level = match source {
+        Source::White(s) => vec![s; z.c],
+        Source::Raw => levels(&z, true),
+        Source::Finished => floor(levels(&z, false)),
+    };
+    let level: Vec<f32> = level.iter().map(|v| v.max(LEAST)).collect();
+    let progress = Progress { report, stopped: AtomicBool::new(false) };
+    let mut x = at_scale(&z, &level, source, 0, &progress);
+    if progress.stopped() {
+        return None;
+    }
+    drop(z);
+    if x.c == 3 {
+        opponent(&mut x.d, true);
+    }
+    if let Some(c) = &curves {
+        c.backward(&mut x);
+    }
+    Some(x)
+}
+
+/// [`denoise`] for interleaved 16-bit RGB.
+pub fn denoise_rgb16(
+    w: usize,
+    h: usize,
+    rgb: &[u16],
+    source: Source,
+    report: &(dyn Fn(f32) -> bool + Sync),
+) -> Option<Vec<u16>> {
+    let n = w * h;
+    assert_eq!(rgb.len(), n * 3, "invalid image");
+    let mut d = vec![0f32; n * 3];
+    d.par_chunks_mut(n.max(1)).enumerate().for_each(|(c, p)| {
+        for (v, s) in p.iter_mut().zip(rgb.as_chunks::<3>().0) {
+            *v = f32::from(s[c]) / 65535.;
+        }
+    });
+    let x = denoise(Planes { w, h, c: 3, d }, source, report)?;
+    let mut out = vec![0u16; n * 3];
+    out.par_chunks_mut(3).enumerate().for_each(|(i, o)| {
+        for (c, v) in o.iter_mut().enumerate() {
+            let y = x.d[c * n + i];
+            // A value that is not a number would have no meaning; keep the photo's.
+            *v = if y.is_finite() { (y * 65535. + 0.5).clamp(0., 65535.) as u16 } else { rgb[i * 3 + c] };
+        }
+    });
+    Some(out)
+}
+
+fn at_scale(z: &Planes, level: &[f32], source: Source, scale: u32, progress: &Progress) -> Planes {
+    if scale == 0 && source == Source::Raw && z.c == 3 && level[1] > COARSE_COLOUR && z.w.min(z.h) >= 128 {
+        return coarse_colour(z, level, source, progress);
+    }
+    let mut x = tiled(z, level, scale, progress);
+    if scale + 1 < SCALES && z.w.min(z.h) >= 128 {
+        let s = half(z);
+        let below: Vec<f32> = match source {
+            Source::White(_) => level.iter().map(|v| v * 0.5).collect(),
+            Source::Raw => raw_below(level),
+            Source::Finished => {
+                floor(levels(&s, false)).iter().zip(level).map(|(new, v)| new.clamp(0.5 * v, 0.6 * v)).collect()
+            }
+        };
+        let coarse = at_scale(&s, &below, source, scale + 1, progress);
+        drop(s);
+        merge(&mut x, coarse);
+    }
+    x
+}
+
+/// The noise level of a developed RAW at half the size. Colour noise is
+/// coarser than brightness noise, so it fades more slowly.
+fn raw_below(level: &[f32]) -> Vec<f32> {
+    level.iter().enumerate().map(|(c, v)| v * if c == 0 { 0.5 } else { 0.64 }).collect()
+}
+
+/// Bring the smooth part of a result at half the size into `x`.
+fn merge(x: &mut Planes, mut coarse: Planes) {
+    for (a, b) in coarse.d.iter_mut().zip(&half(x).d) {
+        *a -= b;
+    }
+    let mut low = Planes { d: vec![0.; coarse.d.len()], ..coarse };
+    add_double(&mut low, &half(&coarse));
+    add_double(x, &low);
+}
+
+/// Under heavy noise the finest colour detail is lost anyway: colour is then
+/// filtered from half size on, which is both cleaner and twice as fast.
+fn coarse_colour(z: &Planes, level: &[f32], source: Source, progress: &Progress) -> Planes {
+    let (w, h, n) = (z.w, z.h, z.w * z.h);
+    let light = Planes { w, h, c: 1, d: z.d[..n].to_vec() };
+    let mut x = tiled(&light, &level[..1], 0, progress);
+    drop(light);
+    let mut coarse = at_scale(&half(z), &raw_below(level), source, 1, progress);
+    let colour = Planes { c: 2, d: coarse.d.split_off(coarse.w * coarse.h), ..coarse };
+    coarse.c = 1;
+    merge(&mut x, coarse);
+    let mut wide = Planes { w, h, c: 2, d: vec![0.; 2 * n] };
+    add_double(&mut wide, &colour);
+    x.d.append(&mut wide.d);
+    x.c = 3;
+    x
+}
+
+fn tiled(z: &Planes, level: &[f32], scale: u32, progress: &Progress) -> Planes {
+    let (w, h, c) = (z.w, z.h, z.c);
+    let n = w * h;
+    let cuts = |n: usize| -> Vec<(usize, usize)> {
+        let k = n.div_ceil(TILE);
+        (0..k).map(|i| (i * n / k, (i + 1) * n / k)).collect()
+    };
+    let columns = cuts(w);
+    let jobs: Vec<_> = cuts(h).into_iter().flat_map(|y| columns.iter().map(move |&x| (x, y))).collect();
+    // How much a tile over a..b counts at `v`: neighbours cross-fade around their common edge.
+    let share = |v: usize, (a, b): (usize, usize), n: usize| {
+        let f = |d: isize| ((d as f32 + 0.5) / (2 * FADE) as f32 + 0.5).clamp(0., 1.);
+        let left = if a == 0 { 1. } else { f(v as isize - a as isize) };
+        let right = if b == n { 1. } else { f(b as isize - 1 - v as isize) };
+        left * right
+    };
+    let out = Mutex::new(vec![0f32; n * c]);
+    let finished = AtomicUsize::new(0);
+    jobs.par_iter().for_each(|&(tx, ty)| {
+        if progress.stopped() {
+            return;
+        }
+        let (x0, x1) = (tx.0.saturating_sub(PAD), (tx.1 + PAD).min(w));
+        let (y0, y1) = (ty.0.saturating_sub(PAD), (ty.1 + PAD).min(h));
+        let mut t = Planes { w: x1 - x0, h: y1 - y0, c, d: Vec::with_capacity((x1 - x0) * (y1 - y0) * c) };
+        for cc in 0..c {
+            for y in y0..y1 {
+                t.d.extend_from_slice(&z.d[cc * n + y * w + x0..cc * n + y * w + x1]);
+            }
+        }
+        let t = tile(&t, level);
+        let fx: Vec<f32> = (x0..x1).map(|x| share(x, tx, w)).collect();
+        let mut out = out.lock().unwrap_or_else(|p| p.into_inner());
+        for (cc, plane) in t.d.chunks_exact(t.w * t.h).enumerate() {
+            for (y, row) in (y0..y1).zip(plane.chunks_exact(t.w)) {
+                let fy = share(y, ty, h);
+                if fy > 0. {
+                    let at = cc * n + y * w + x0;
+                    for ((o, v), f) in out[at..at + t.w].iter_mut().zip(row).zip(&fx) {
+                        *o += v * f * fy;
+                    }
+                }
+            }
+        }
+        drop(out);
+        progress.done(scale, (finished.fetch_add(1, Relaxed) + 1) as f32 / jobs.len() as f32);
+    });
+    Planes { w, h, c, d: out.into_inner().unwrap_or_else(|p| p.into_inner()) }
+}
+
+/// Orthonormal brightness and colour axes, which keep white noise white.
+fn opponent(d: &mut [f32], inverse: bool) {
+    let n = d.len() / 3;
+    let (a, b, c) = (1. / 3f32.sqrt(), 1. / 2f32.sqrt(), 1. / 6f32.sqrt());
+    let (r, rest) = d.split_at_mut(n);
+    let (g, bl) = rest.split_at_mut(n);
+    let rows = 1 << 16;
+    r.par_chunks_mut(rows).zip(g.par_chunks_mut(rows)).zip(bl.par_chunks_mut(rows)).for_each(|((r, g), bl)| {
+        for ((r, g), bl) in r.iter_mut().zip(g).zip(bl) {
+            let (x, y, z) = (*r, *g, *bl);
+            (*r, *g, *bl) = if inverse {
+                (a * x + b * y + c * z, a * x - 2. * c * z, a * x - b * y + c * z)
+            } else {
+                (a * (x + y + z), b * (x - z), c * (x - 2. * y + z))
+            };
+        }
+    });
+}
+
+fn half(g: &Planes) -> Planes {
+    let (w, h, n) = (g.w / 2, g.h / 2, g.w * g.h);
+    let mut d = vec![0f32; w * h * g.c];
+    d.par_chunks_mut(w).enumerate().for_each(|(r, row)| {
+        let (c, y) = (r / h, r % h);
+        let (a, b) = (&g.d[c * n + 2 * y * g.w..], &g.d[c * n + (2 * y + 1) * g.w..]);
+        for (x, o) in row.iter_mut().enumerate() {
+            *o = 0.25 * (a[2 * x] + a[2 * x + 1] + b[2 * x] + b[2 * x + 1]);
+        }
+    });
+    Planes { w, h, c: g.c, d }
+}
+
+/// Add the smooth (bilinear) enlargement of `s` to `g`.
+fn add_double(g: &mut Planes, s: &Planes) {
+    let (h, m) = (g.h, s.w * s.h);
+    let at = |v: usize, k: usize| {
+        let u = ((v as f32 - 0.5) * 0.5).clamp(0., (k - 1) as f32);
+        let i = (u as usize).min(k.saturating_sub(2));
+        (i, u - i as f32)
+    };
+    let columns: Vec<_> = (0..g.w).map(|x| at(x, s.w)).collect();
+    g.d.par_chunks_mut(g.w).enumerate().for_each(|(r, row)| {
+        let (c, y) = (r / h, r % h);
+        let (yi, fy) = at(y, s.h);
+        let (a, b) = (&s.d[c * m + yi * s.w..], &s.d[c * m + (yi + 1) * s.w..]);
+        for (o, &(i, fx)) in row.iter_mut().zip(&columns) {
+            let (top, bottom) = (a[i] + fx * (a[i + 1] - a[i]), b[i] + fx * (b[i + 1] - b[i]));
+            *o += top + fy * (bottom - top);
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests;

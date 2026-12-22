@@ -320,8 +320,8 @@ function commit(name,old=editsAtDown,redraw=false){
  save();syncUndo();if(redraw)drawPanel();refresh()
 }
 // After an edit: a fast frame from the editing session, then the exact render.
-// AI denoising has no fast frame.
-function refresh(){schedule(0,false,S.s.ai>0?false:'sharp')}
+// Noise reduction works at full size and has no sharp fast frame.
+function refresh(){schedule(0,false,S.s.ai>0||S.s.denoise>0?false:'sharp')}
 function patch(values,name,redraw=true){
  const was=copy(S.s);
  Object.assign(S.s,values);
@@ -422,6 +422,8 @@ async function loadPreview(p,plain=false){
 // shows a full-size frame from the same session at once, then the 16-bit render
 // that exports use.
 let shownSeq=0,queuedPaint=null,liveOnScreen=false,liveRunning=false,exactRunning=0;
+// The photo whose noise is being removed; the next exact render need not wait for it.
+let cleaningId='';
 function schedule(delay=100,force=false,live=false){
  if(S.cull||rawLocked()&&!force)return;
  const seq=++renderSeq;
@@ -447,7 +449,11 @@ async function paint(seq,live=false){
  // One live frame at a time, but a slider never waits for a slow full render
  // (a phone downloading the original): that render is outdated and its result
  // is dropped when it ends.
- if(live?liveRunning:rendering){queuedPaint={seq,live};return}
+ if(live?liveRunning:rendering){
+  queuedPaint={seq,live};
+  if(!live&&cleaningId&&(cleaningId!==S.photo.id||!actualEdits().denoise)){api('stop/'+cleaningId,{}).catch(()=>{});cleaningId=''}
+  return
+ }
  if(live){liveRunning=true;busy()}else exactRunning++;
  rendering=true;
  const p=S.photo,settings=actualEdits(),tool=rawLocked()?photoIssue.tool:S.tool;
@@ -459,10 +465,11 @@ async function paint(seq,live=false){
  const gradeView=tool==='gradePage'&&GradePage.previewSettings(settings);
  let pendingUrl='';
  const img=new Image();
- if(!live)busy(settings.ai?'AI ノイズ除去中':p.source==='cloud'?'オリジナルを現像中':'現像中',450);
+ if(!live)busy(settings.ai||settings.denoise?'ノイズ除去中':p.source==='cloud'?'オリジナルを現像中':'現像中',450);
  try{
   const nodeThumbs=tool==='gradePage'&&!!settings.gradeGraph?.nodes?.length;
   const started=performance.now();
+  if(!live){cleaningId=settings.denoise&&!settings.ai?p.id:'';if(cleaningId)pulse()}
   let blob=await api('render/'+p.id,{edits:settings,edge,inspect,nodeThumbs,thumbnail:!live&&tool!=='crop'&&!gradeView,
    live:!!live,liveEdge:live?0:(pocket||S.zoom<1?liveEdge(full):0)},true);
   if(live===true&&edge)liveTook(performance.now()-started);
@@ -482,7 +489,7 @@ async function paint(seq,live=false){
   return
  }finally{
   if(pendingUrl)URL.revokeObjectURL(pendingUrl);
-  if(live)liveRunning=false;else exactRunning--;
+  if(live)liveRunning=false;else {exactRunning--;cleaningId=''}
   rendering=liveRunning||exactRunning>0;
   if(!live&&!exactRunning)busy();
   const next=queuedPaint;queuedPaint=null;

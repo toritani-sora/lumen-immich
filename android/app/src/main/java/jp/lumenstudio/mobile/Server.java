@@ -136,7 +136,7 @@ final class Server {
         switch(first){
             case "status":case "photos":case "photo":case "ping":case "albums":case "tags":
             case "inspect":case "thumb":case "presets":case "paste":case "render":
-            case "save":case "sync":case "auto":case "favorite":case "export":
+            case "save":case "stop":case "sync":case "auto":case "favorite":case "export":
             case "merge":case "import":
             // Immich settings are refused by the PC's phone endpoint and used only by the in-app engine.
             case "connect":case "disconnect":return p;

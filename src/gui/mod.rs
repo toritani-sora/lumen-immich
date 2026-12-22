@@ -306,6 +306,8 @@ pub(crate) struct Lumen {
     follow: bool,
     note: Option<(String, Instant)>,
     busy: Option<String>,
+    /// How far the noise reduction of the open photo is, in percent.
+    cleaning: Option<u8>,
     issue: Option<recover::Issue>,
     /// ポイントカラー: the selected point, choosing a colour, adding, showing its range.
     point_sel: usize,
@@ -686,6 +688,7 @@ impl Lumen {
             follow: false,
             note: None,
             busy: None,
+            cleaning: None,
             issue: None,
             point_sel: 0,
             point_pick: false,
@@ -704,6 +707,28 @@ impl Lumen {
                     .timer(Duration::from_secs(45))
                     .await;
                 if this.update(cx, |v, _| v.refresh_fresh()).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+        // Noise reduction can take a while: show how far it is.
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(500))
+                    .await;
+                let seen = this.update(cx, |v, cx| {
+                    let now = v
+                        .photo
+                        .as_ref()
+                        .and_then(|p| v.s.progress.lock().get(&p.id).copied());
+                    if v.cleaning != now {
+                        v.cleaning = now;
+                        cx.notify();
+                    }
+                });
+                if seen.is_err() {
                     break;
                 }
             }
@@ -789,6 +814,13 @@ impl Lumen {
     }
 
     // ----- editing -------------------------------------------------------
+
+    /// What the app is working on, for the note in the top bar.
+    fn busy_note(&self) -> Option<String> {
+        self.cleaning
+            .map(|n| format!("ノイズ除去中　{n}%"))
+            .or_else(|| self.busy.clone())
+    }
 
     /// End of a change: one undo step, a save shortly, the sharp picture.
     fn commit(&mut self, name: &str) {
@@ -904,15 +936,18 @@ impl Lumen {
             o.remove("heal");
         }
         let full = self.full_edge();
-        let ai = edits["ai"].as_f64().unwrap_or(0.) > 0.;
-        let live = want == Want::Live && !ai;
+        // Noise reduction works at full size and has no sharp fast frame.
+        let cleaned = ["ai", "denoise"]
+            .iter()
+            .any(|k| edits[*k].as_f64().unwrap_or(0.) > 0.);
+        let live = want == Want::Live;
         let edge = if live { self.live_edge(full) } else { full };
         self.render_seq += 1;
         let data = json!({
             "edits": edits,
             "edge": edge,
             "live": live,
-            "liveEdge": if live || ai { 0 } else { self.live_edge(full) },
+            "liveEdge": if live || cleaned { 0 } else { self.live_edge(full) },
             "thumbnail": !live && !cropping && !temporary,
             "inspect": if self.tool == Tool::Mask { self.layer_inspect().unwrap_or(-1) } else { point_view.unwrap_or(-1) },
         });
@@ -928,7 +963,7 @@ impl Lumen {
             return;
         }
         let delay = Duration::ZERO;
-        if !ai {
+        if !cleaned {
             // A full-size live frame at once; the exact render once things settle.
             let mut sharp = job.data.clone();
             sharp["sharp"] = json!(true);
@@ -948,6 +983,8 @@ impl Lumen {
                 self.renderer.released();
             }
         }
+        // An unfinished noise reduction must not keep another photo waiting.
+        self.s.stop_cleaning(|id| !cleaned || id != p.id);
         self.renderer.exact(job, delay);
     }
 
@@ -1331,7 +1368,7 @@ impl Lumen {
             .as_ref()
             .filter(|(_, at)| at.elapsed() < Duration::from_secs(4))
             .map(|(t, _)| t.clone())
-            .or_else(|| self.busy.clone());
+            .or_else(|| self.busy_note());
         // The note takes the free space and is cut short rather than
         // pushing the buttons on the right out of the window.
         bar = bar.child(
@@ -1509,6 +1546,30 @@ impl Lumen {
                 self.frame.as_ref().and_then(|_| self.mask_overlay()),
                 |d, overlay| d.child(overlay),
             )
+            // The top bar may be too narrow for this, and it can take minutes.
+            .when_some(self.cleaning, |d, n| {
+                d.child(
+                    div()
+                        .absolute()
+                        .bottom(px(18.))
+                        .left_0()
+                        .right_0()
+                        .flex()
+                        .justify_center()
+                        .child(
+                            div()
+                                .px_3()
+                                .py_1()
+                                .rounded(px(8.))
+                                .bg(gpui::rgba((PANEL() << 8) | 0xe6))
+                                .border_1()
+                                .border_color(gpui::rgb(LINE()))
+                                .text_color(gpui::rgb(TEXT()))
+                                .text_size(px(13.))
+                                .child(format!("ノイズ除去中　{n}%")),
+                        ),
+                )
+            })
     }
 
     /// The filmstrip of the shown photos.
