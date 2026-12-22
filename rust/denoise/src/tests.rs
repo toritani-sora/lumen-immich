@@ -167,7 +167,7 @@ fn a_guide_helps_and_does_no_harm() {
     // The right answer in another tint: the photo's own brightness stays.
     let tinted = Planes { d: clean.d.iter().map(|v| v + 0.03).collect(), ..clean };
     let helped = run(Some(tinted));
-    assert!(helped > alone + 0.2, "{alone} -> {helped}");
+    assert!(helped > alone + 0.1, "{alone} -> {helped}");
     // A network that wiped the stripes out, or whose picture is broken.
     let stripeless = Planes { d: scene_without_stripes(&clean), ..clean };
     let wiped = denoise(z.clone(), Some(stripeless), Source::Raw, &|_| true).unwrap();
@@ -175,6 +175,22 @@ fn a_guide_helps_and_does_no_harm() {
     assert!(kept > 0.7, "{kept} of the stripes are left");
     let broken = run(Some(Planes { d: vec![0.; clean.d.len()], ..clean }));
     assert!(broken > alone - 0.3, "{alone} -> {broken}");
+}
+
+/// The photo's averages, which a guide is adjusted to, are noisy themselves.
+#[test]
+fn a_clean_guide_gets_no_blotches() {
+    let clean = Planes { w: 256, h: 256, c: 3, d: vec![0.4; 3 * 256 * 256] };
+    let z = demosaiced(&clean, 0.12);
+    // How much the colour (red against green) of 16x16 areas differs.
+    let blotches = |g: &Planes| {
+        let (red, green) = g.d.split_at(g.w * g.h);
+        let colour = Planes { c: 1, d: red.iter().zip(green).map(|(a, b)| a - b).collect(), ..*g };
+        let areas = (0..4).fold(colour, |g, _| half(&g));
+        (areas.d.iter().map(|v| v * v).sum::<f32>() / areas.d.len() as f32).sqrt()
+    };
+    let x = denoise(z.clone(), Some(clean), Source::Raw, &|_| true).unwrap();
+    assert!(blotches(&x) < 0.17 * blotches(&z), "{} -> {}", blotches(&z), blotches(&x));
 }
 
 /// Networks soften edges under heavy noise. The photo's own edge must win.

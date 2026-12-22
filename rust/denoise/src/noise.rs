@@ -27,13 +27,20 @@ const DEMOSAIC: [[[f32; P * (P + 1) / 2]; 3]; 3] = [
 ];
 /// The quietest patches of a photo hold a little less noise than the rest.
 const RAW_GAIN: f32 = 1.2;
+/// In brightness at full size this grows by the last value, from the first to the
+/// second strength of the fine noise: strong noise differs more between areas,
+/// and what is left of it looks like brush strokes.
+const RAW_MORE: (f32, f32, f32) = (0.02, 0.06, 0.2);
 /// How far the noise at one coefficient may exceed what demosaicing makes of the
 /// fine noise. Noise alone has energies of a known spread, a tail of 3. If the
 /// flattest patches show that, they are free of structure and other processing
-/// has made the noise coarser, which is then taken as it is seen. Beyond a tail
-/// of 4 the excess is the photo's own structure.
-const EXCESS: (f32, f32) = (1.15, 16.);
+/// may have made the noise coarser. Beyond a tail of 4 the excess is the photo's
+/// own structure.
+const EXCESS: (f32, f32) = (1.15, 2.);
 const TAIL: (f32, f32) = (3.4, 4.);
+/// Noise is as strong across as it is along. Wood grain, say, is not: the energy
+/// of a coefficient counts only up to this multiple of its mirror image's.
+const ALIKE: f32 = 1.1;
 /// The fine half at half the size, at most, in units of the third coefficient
 /// (diagonally) above it. The same waves are half as strong there.
 const HALVED: f32 = 0.57;
@@ -239,13 +246,16 @@ pub(crate) fn spectra(g: &Planes, above: Option<&[Noise]>, scale: usize) -> Vec<
                 let pure = ((TAIL.1 - t) / (TAIL.1 - TAIL.0)).clamp(0., 1.);
                 EXCESS.0 * (EXCESS.1 / EXCESS.0).powf(pure)
             });
+            let more = ((high - RAW_MORE.0) / (RAW_MORE.1 - RAW_MORE.0)).clamp(0., 1.);
+            let gain = RAW_GAIN + if c == 0 && scale == 0 { RAW_MORE.2 * more } else { 0. };
             std::array::from_fn(|i| {
                 let (a, b) = (i / P, i % P);
                 let (u, v) = (a.min(b), a.max(b));
                 let usual = high * DEMOSAIC[scale][c][u * P - u * (u + 1) / 2 + v];
                 // A patch says nothing about the noise of its average.
-                let seen = if i == 0 { usual } else { (0.5 * (e[a * P + b] + e[b * P + a])).sqrt() };
-                RAW_GAIN * seen.clamp(0.3 * usual, most[band(i)] * usual)
+                let (p, q) = (e[a * P + b], e[b * P + a]);
+                let seen = if i == 0 { usual } else { (0.5 * (p + q)).min(ALIKE * p.min(q)).sqrt() };
+                gain * seen.clamp(0.3 * usual, most[band(i)] * usual)
             })
         })
         .collect()

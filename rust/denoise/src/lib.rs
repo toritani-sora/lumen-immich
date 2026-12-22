@@ -52,8 +52,9 @@ const SCALES: u32 = 3;
 /// whose detail is lost looks painted without it; colour noise goes altogether.
 const GRAIN: (f32, f32) = (0.08, 0.006);
 /// A guide keeps its own brightness and colour only within areas of this many
-/// halvings (16 pixels). Those of larger areas come from the photo.
-const AREA: usize = 4;
+/// halvings (16 pixels). Those of larger areas come from the photo, up to the
+/// second (64 pixels) as far as they stand out from the noise.
+const AREAS: (usize, usize) = (4, 6);
 
 /// A planar float image with one or three channels.
 #[derive(Clone, Debug)]
@@ -119,15 +120,15 @@ pub fn denoise(
             opponent(&mut image.d, false);
         }
     }
-    if let Some(guide) = &mut guide {
-        take_areas(guide, &z);
-    }
     let level = match source {
         Source::White(s) => flat(&vec![s; z.c]),
         Source::Raw => spectra(&z, None, 0),
         Source::Finished => flat(&floor(levels(&z))),
     };
     let level = least(level);
+    if let Some(guide) = &mut guide {
+        take_areas(guide, &z, &level);
+    }
     let progress = Progress { report, stopped: AtomicBool::new(false) };
     let mut x = at_scale(&z, guide.as_ref(), &level, source, 0, &progress);
     drop(guide);
@@ -234,20 +235,46 @@ fn at_scale(
 }
 
 /// Give `guide` the average brightness and colour that larger areas have in the
-/// photo: networks tend to shift them.
-fn take_areas(guide: &mut Planes, z: &Planes) {
+/// photo: networks tend to shift them. The photo's averages hold noise as well,
+/// which would come back as blotches, so a difference counts only as far as it
+/// exceeds that.
+fn take_areas(guide: &mut Planes, z: &Planes, level: &[Noise]) {
     let off = Planes { d: z.d.iter().zip(&guide.d).map(|(a, b)| a - b).collect(), ..*z };
     let mut sizes = vec![off];
-    while sizes.len() <= AREA && sizes[sizes.len() - 1].w.min(sizes[sizes.len() - 1].h) >= 4 {
+    while sizes.len() <= AREAS.1 && sizes[sizes.len() - 1].w.min(sizes[sizes.len() - 1].h) >= 4 {
         sizes.push(half(&sizes[sizes.len() - 1]));
     }
     let Some(mut low) = sizes.pop() else { return };
     while let Some(up) = sizes.pop() {
         let mut wide = Planes { d: vec![0.; up.d.len()], ..up };
         add_double(&mut wide, &low);
+        if sizes.len() >= AREAS.0 {
+            for (c, wide) in wide.d.chunks_exact_mut(up.w * up.h).enumerate() {
+                let noise = (level[c][0] / (1u32 << sizes.len()) as f32).powi(2);
+                add_clear(wide, &up.d[c * up.w * up.h..], up.w, noise);
+            }
+        }
         low = wide;
     }
     guide.d.par_iter_mut().zip(&low.d).for_each(|(a, b)| *a += b);
+}
+
+/// Move a plane towards `to` where the two differ by more than noise of this
+/// energy does, judged over 3x3 values.
+fn add_clear(x: &mut [f32], to: &[f32], w: usize, noise: f32) {
+    let h = x.len() / w;
+    let off: Vec<f32> = to.iter().zip(&*x).map(|(a, b)| a - b).collect();
+    let near = |v: usize, n: usize| v.saturating_sub(1)..(v + 2).min(n);
+    for (i, v) in x.iter_mut().enumerate() {
+        let (mut energy, mut count) = (0f32, 0f32);
+        for y in near(i / w, h) {
+            for o in &off[y * w..][near(i % w, w)] {
+                energy += o * o;
+                count += 1.;
+            }
+        }
+        *v += off[i] * (1. - noise * count / energy.max(1e-12)).max(0.);
+    }
 }
 
 /// Bring the smooth part of a result at half the size into `x`.
