@@ -133,7 +133,9 @@ fn cached_frame(path: &Path, w: u32, h: u32) -> Option<Frame> {
 /// The noise reduction applied to the developed original, before the other edits.
 #[derive(Clone, Copy, PartialEq)]
 enum Cleaner {
-    /// Lumen's own method, guided by the picture that the NAFNet model makes.
+    /// Lumen's own network on a RAW photo's sensor values, before demosaicing.
+    /// For other photos, Lumen's own method, guided by the picture that the
+    /// NAFNet model makes.
     Ai,
     /// Lumen's own method (rust/denoise) alone, which needs no model.
     Lumen,
@@ -154,6 +156,7 @@ fn cleaner(s: &V) -> Option<(Cleaner, f32)> {
 fn clean_name(p: &V, s: &V, by: Cleaner) -> String {
     let (lens, ca) = (s["lensProfile"] == true, s["removeCA"] == true);
     let kind = match by {
+        Cleaner::Ai if p["raw"] == true => "raw1",
         Cleaner::Ai => "naf64-lumen2",
         Cleaner::Lumen => "lumen2",
     };
@@ -241,7 +244,7 @@ fn originals(
                 app.progress.lock().insert(uid.to_owned(), (f * 100.) as u8);
                 !stop.as_ref().is_some_and(|s| s.load(Relaxed))
             };
-            let output = denoise(&raw, p["raw"] == true, by, &report);
+            let output = clean(app, path, &optics, &raw, p["raw"] == true, by, &report);
             app.progress.lock().remove(uid);
             let frame = output?;
             ensure!(
@@ -271,6 +274,30 @@ fn originals(
     let (a, b) = rayon::join(|| resized(raw, edge), || resized(clean, edge));
     Ok(mix(a?, &b?, amount))
 }
+fn stopped() -> anyhow::Error {
+    fail(409, "ノイズ除去を中止しました。")
+}
+/// `img`, the photo developed with `optics`, without its noise.
+fn clean(
+    app: &Studio,
+    path: &Path,
+    optics: &V,
+    img: &Frame,
+    raw: bool,
+    by: Cleaner,
+    report: &(dyn Fn(f32) -> bool + Sync),
+) -> Result<Frame> {
+    let model = app.raw_model();
+    if by == Cleaner::Ai && raw && model.is_file() {
+        match engine::clean_raw(path, optics, &model, &app.cache.join("raw-model"), report)? {
+            engine::RawClean::Done(frame) => return Ok(frame),
+            engine::RawClean::Stopped => return Err(stopped()),
+            // Some sensors have another colour pattern than the network knows.
+            engine::RawClean::Unsupported => {}
+        }
+    }
+    denoise(img, raw, by, report)
+}
 fn denoise(img: &Frame, raw: bool, by: Cleaner, report: &(dyn Fn(f32) -> bool + Sync)) -> Result<Frame> {
     use lumen_denoise::{Source, denoise_rgb16};
     let (w, h) = img.dimensions();
@@ -282,7 +309,6 @@ fn denoise(img: &Frame, raw: bool, by: Cleaner, report: &(dyn Fn(f32) -> bool + 
         ));
     }
     let source = if raw { Source::Raw } else { Source::Finished };
-    let stopped = || fail(409, "ノイズ除去を中止しました。");
     // With a graphics chip the model takes about as long as the filters.
     let (guide, before) = match by {
         Cleaner::Ai => (Some(lumen_ai::denoise(img, |f| report(f * 0.5))?.ok_or_else(stopped)?), 0.5),
@@ -856,6 +882,7 @@ impl Studio {
             if clear
                 && (original
                     || s.ends_with("lumen2.u16")
+                    || s.ends_with(".raw1.u16")
                     // Left behind by earlier versions.
                     || s.ends_with(".naf64.u16")
                     || s.ends_with(".lumen1.u16")

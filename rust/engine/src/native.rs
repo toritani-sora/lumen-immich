@@ -61,10 +61,10 @@ pub fn lensfun_path(root: &Path) -> PathBuf {
     root.join("native").join("lensfun")
 }
 
-const UNREADABLE: &str = "LightCraft でこの画像を開けません。形式やファイルの状態を確認してください。";
+pub(crate) const UNREADABLE: &str = "LightCraft でこの画像を開けません。形式やファイルの状態を確認してください。";
 
 /// A LightCraft session like `lightcraft-cli`'s, with Lumen's lens profiles.
-fn session() -> Session {
+pub(crate) fn session() -> Session {
     static LENSES: Once = Once::new();
     LENSES.call_once(|| {
         if let Some(root) = ROOT.get() {
@@ -78,21 +78,27 @@ fn session() -> Session {
 }
 
 /// Run LightCraft code without letting a decoder failure take Lumen down.
-fn guarded<T>(work: impl FnOnce() -> Result<T>) -> Result<T> {
+pub(crate) fn guarded<T>(work: impl FnOnce() -> Result<T>) -> Result<T> {
     catch_unwind(AssertUnwindSafe(work)).unwrap_or_else(|_| Err(anyhow!(UNREADABLE)))
 }
 
-fn execute(s: &mut Session, command: &str, params: Value) -> Result<Value> {
+pub(crate) fn execute(s: &mut Session, command: &str, params: Value) -> Result<Value> {
     s.execute(command, &params).map_err(|_| anyhow!(UNREADABLE))
 }
 
 /// A new session with `path` imported and selected.
 fn open(path: &Path) -> Result<(Session, PhotoId)> {
     let mut s = session();
-    let reply = execute(&mut s, "library.import", json!({"paths":[absolute(path)?]}))?;
+    let id = open_with(&mut s, path)?;
+    Ok((s, id))
+}
+
+/// Import and select `path` in a session of its own.
+pub(crate) fn open_with(s: &mut Session, path: &Path) -> Result<PhotoId> {
+    let reply = execute(s, "library.import", json!({"paths":[absolute(path)?]}))?;
     let id = reply["imported"][0].as_u64().context(UNREADABLE)?;
-    execute(&mut s, "library.select", json!({"ids":[id],"active":id}))?;
-    Ok((s, PhotoId(id)))
+    execute(s, "library.select", json!({"ids":[id],"active":id}))?;
+    Ok(PhotoId(id))
 }
 
 fn query(path: &Path, action: &str) -> Result<Value> {
@@ -114,6 +120,21 @@ fn decode_tiff(bytes: &[u8]) -> Result<Rgb16Image> {
     }
 }
 
+/// The 16-bit TIFF of a photo as it is developed now.
+fn export_tiff(s: &mut Session, id: PhotoId, edge: u32) -> Result<Vec<u8>> {
+    let options = export::ExportOptions::from_params(&json!({
+        "quality": 92, "longEdge": edge, "format": "tif", "bitDepth": 16,
+        "metadata": "none", "tiffCompression": "none"
+    }))
+    .map_err(|e| anyhow!(e.to_string()))?;
+    let exported = export::export_photo(s, id, &options, 1).map_err(|_| anyhow!(UNREADABLE))?;
+    Ok(exported.bytes)
+}
+
+pub(crate) fn exported(s: &mut Session, id: PhotoId, edge: u32) -> Result<Rgb16Image> {
+    decode_tiff(&export_tiff(s, id, edge)?)
+}
+
 /// `lightcraft-cli render IN -o OUT.tif --settings edits --size edge` with
 /// `bitDepth=16`, `metadata=none` and `tiffCompression=none`, in memory.
 fn process(path: &Path, edits: &Value, edge: u32) -> Result<Rgb16Image> {
@@ -123,13 +144,7 @@ fn process(path: &Path, edits: &Value, edge: u32) -> Result<Rgb16Image> {
         if edits.as_object().is_some_and(|o| !o.is_empty()) {
             execute(&mut s, "develop.merge", json!({"settings": edits}))?;
         }
-        let options = export::ExportOptions::from_params(&json!({
-            "quality": 92, "longEdge": edge, "format": "tif", "bitDepth": 16,
-            "metadata": "none", "tiffCompression": "none"
-        }))
-        .map_err(|e| anyhow!(e.to_string()))?;
-        let exported = export::export_photo(&mut s, id, &options, 1).map_err(|_| anyhow!(UNREADABLE))?;
-        Ok(exported.bytes)
+        export_tiff(&mut s, id, edge)
     })?;
     decode_tiff(&tiff)
 }
@@ -413,13 +428,7 @@ impl Live {
                 s.media.set_on_screen(Some(id));
                 let _ = s.source_now(id, level);
             }
-            let options = export::ExportOptions::from_params(&json!({
-                "quality": 92, "longEdge": edge, "format": "tif", "bitDepth": 16,
-                "metadata": "none", "tiffCompression": "none"
-            }))
-            .map_err(|e| anyhow!(e.to_string()))?;
-            let exported = export::export_photo(s, id, &options, 1).map_err(|_| anyhow!(UNREADABLE))?;
-            Ok(exported.bytes)
+            export_tiff(s, id, edge)
         })?;
         decode_tiff(&tiff)
     }

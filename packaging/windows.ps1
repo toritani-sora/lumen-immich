@@ -35,7 +35,7 @@ $files = @(
     Get-ChildItem -LiteralPath $source -File -Filter '*.md'
     Get-ChildItem -LiteralPath "$source\static" -File | Where-Object { $_.Extension -in '.css','.html','.js','.svg','.ttf','.txt','.wasm' }
     Get-ChildItem -LiteralPath "$source\samples" -File | Where-Object { $_.Extension -in '.dng','.jpg' }
-    Get-ChildItem -LiteralPath "$source\models" -File | Where-Object { $_.Name -match '(\.onnx|\.onnx_data|\.txt|-LICENSE|-NOTICE)$' }
+    Get-ChildItem -LiteralPath "$source\models" -File | Where-Object { $_.Name -match '(\.onnx|\.onnx_data|\.txt|-LICENSE|-NOTICE|^denoise-model\.json)$' }
     Get-ChildItem -LiteralPath "$source\native" -File | Where-Object { $_.Name -match '^(DirectML.dll|onnxruntime.dll|onnxruntime_providers_shared.dll|LICENSE-MIT|LICENSE-APACHE|NOTICE|README.md|.*\.txt)$' }
     Get-ChildItem -LiteralPath "$source\native\lensfun","$source\native\onnx-notices" -File |
         Where-Object { $_.Name -match '(\.xml|\.txt|\.md|COPYING.CC_BY-SA_3.0)$' }

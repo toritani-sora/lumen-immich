@@ -72,7 +72,7 @@ def stage(work):
     for folder in ("static","samples","native/lensfun"):
         shutil.copytree(ROOT/folder,res/folder)
     for f in (ROOT/"models").iterdir():
-        if f.is_file() and f.name.endswith((".onnx",".onnx_data","-NOTICE","-LICENSE",".txt")):
+        if f.is_file() and f.name.endswith((".onnx",".onnx_data","-NOTICE","-LICENSE",".txt","denoise-model.json")):
             shutil.copyfile(f,res/"models"/f.name)
     for f in [*ROOT.glob("*.md"),ROOT/"RUST-LICENSES.txt",ROOT/"LICENSE",ROOT/"NOTICE"]:
         shutil.copyfile(f,res/"docs"/f.name)

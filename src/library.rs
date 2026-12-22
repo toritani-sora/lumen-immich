@@ -248,8 +248,14 @@ impl Studio {
             connection: RwLock::new(connection),
         }))
     }
+    /// The network that cleans RAW photos. It needs no ONNX Runtime.
+    pub(crate) fn raw_model(&self) -> PathBuf {
+        self.root.join("models").join("lumen-raw.onnx")
+    }
     pub fn status(&self) -> Result<V> {
         let (c, warning) = &*self.connection.read();
+        let mut ai = lumen_ai::status();
+        ai["raw"] = json!(self.raw_model().is_file());
         let n: i64 = self.db.lock().query_row(
             "SELECT COUNT(*) FROM photos WHERE scope='local'",
             [],
@@ -257,7 +263,7 @@ impl Studio {
         )?;
         Ok(
             json!({"connected":c.is_some(),"url":c.as_ref().map(|c|&*c.url).unwrap_or(""),"local":n,
-            "ai":lumen_ai::status(),"lens":self.root.join("native/lensfun/SOURCE.txt").is_file(),"warning":warning,"engine":"Rust","originalRecovery":true,"gradeGraph":1,"version":env!("CARGO_PKG_VERSION")}),
+            "ai":ai,"lens":self.root.join("native/lensfun/SOURCE.txt").is_file(),"warning":warning,"engine":"Rust","originalRecovery":true,"gradeGraph":1,"version":env!("CARGO_PKG_VERSION")}),
         )
     }
     pub fn connect(&self, data: &V) -> Result<V> {
