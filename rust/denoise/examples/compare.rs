@@ -1,4 +1,4 @@
-//! Quality check: `compare NOISY CLEAN [raw|finished|SIGMA] [OUT]`.
+//! Quality check: `compare NOISY CLEAN [raw|finished|SIGMA] [OUT [GUIDE]]`.
 //! Files are planar floats from 0 to 255 after three 32-bit integers
 //! (channels, height, width). SIGMA is the level of white noise, 0 to 255.
 use lumen_denoise::{Planes, Source, denoise};
@@ -25,7 +25,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     };
     let (noisy, clean) = (load(noisy)?, load(clean)?);
     let started = Instant::now();
-    let out = denoise(noisy, source, &|_| true).ok_or("stopped")?;
+    let guide = rest.get(2).map(|p| load(p)).transpose()?;
+    let out = denoise(noisy, guide, source, &|_| true).ok_or("stopped")?;
     let time = started.elapsed().as_secs_f32();
     let e = out.d.iter().zip(&clean.d).map(|(a, b)| f64::from(a - b).powi(2)).sum::<f64>() / out.d.len() as f64;
     println!("{:.3} dB {time:.2} s", -10. * e.log10());

@@ -4,7 +4,7 @@
 //! Functions are inlined into [`tile`] so that all of them are compiled for
 //! the widest vectors the processor has.
 
-use crate::{P, PP, Planes};
+use crate::{Noise, P, PP, Planes};
 
 /// Patches in a group: first pass (noisy guide), then with an estimate as guide.
 const FIRST: usize = 18;
@@ -18,33 +18,43 @@ const PASSES: usize = 2;
 const BACK: f32 = 0.7;
 const VARIANCE: f32 = 0.75 * 0.75;
 /// Weight of the filter inside the patch against the one across the group.
-const INSIDE: f32 = 0.6;
+const INSIDE: f32 = 0.75;
 /// A reference patch is skipped once all its pixels have this many estimates.
 const COVER: u16 = 8;
 /// Coefficients whose energy in the guide is below this share of the noise are
 /// not worth filtering.
 const ACTIVE: f32 = 0.05;
-/// Common brightness left in a group, in units of the noise.
+/// Common brightness left in a group, in units of the noise. Common colour is
+/// set aside altogether, or filters fitted to weak colour would fade it.
 const COMMON: f32 = 300.;
+/// How much of an outside guide enters the first estimate, and the area over
+/// which it is judged. What it took out of the photo, relative to the noise:
+/// up to the first it is followed, beyond the second it is not.
+const TRUST: f32 = 0.8;
+const JUDGED: usize = 5;
+const REMOVED: (f32, f32) = (0.75, 1.2);
 
-pub(crate) fn tile(z: &Planes, level: &[f32]) -> Planes {
+pub(crate) fn tile(z: &Planes, guide: Option<&Planes>, level: &[Noise]) -> Planes {
     #[cfg(target_arch = "x86_64")]
     {
         #[target_feature(enable = "avx2,fma")]
-        fn wide(z: &Planes, level: &[f32]) -> Planes {
-            passes(z, level)
+        fn wide(z: &Planes, guide: Option<&Planes>, level: &[Noise]) -> Planes {
+            passes(z, guide, level)
         }
         if is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma") {
             // SAFETY: the processor has just been checked for these features.
-            return unsafe { wide(z, level) };
+            return unsafe { wide(z, guide, level) };
         }
     }
-    passes(z, level)
+    passes(z, guide, level)
 }
 
 #[inline(always)]
-fn passes(z: &Planes, level: &[f32]) -> Planes {
+fn passes(z: &Planes, guide: Option<&Planes>, level: &[Noise]) -> Planes {
     let mut x = pass(z, None, level);
+    if let Some(guide) = guide {
+        follow(&mut x, guide, z, level);
+    }
     for _ in 0..PASSES {
         let d = x.d.iter().zip(&z.d).map(|(a, b)| a + BACK * (b - a)).collect();
         x = pass(&Planes { d, ..*z }, Some(&x), level);
@@ -52,9 +62,39 @@ fn passes(z: &Planes, level: &[f32]) -> Planes {
     x
 }
 
+/// Move the first estimate towards an outside guide. A network that does not
+/// know a texture wipes it out: around such pixels it removed more than the
+/// noise can explain, and the estimate stays as it is.
+#[inline(always)]
+fn follow(x: &mut Planes, guide: &Planes, z: &Planes, level: &[Noise]) {
+    let (w, h, r) = (z.w, z.h, JUDGED);
+    let unit = PP as f32 / level[0].iter().map(|v| v * v).sum::<f32>();
+    // Sums over rectangles, which start in the corner of the tile.
+    let mut sum = vec![0f64; (w + 1) * (h + 1)];
+    for y in 0..h {
+        let mut line = 0.;
+        for i in 0..w {
+            line += f64::from((z.d[y * w + i] - guide.d[y * w + i]).powi(2) * unit);
+            sum[(y + 1) * (w + 1) + i + 1] = sum[y * (w + 1) + i + 1] + line;
+        }
+    }
+    for y in 0..h {
+        let (a, b) = (y.saturating_sub(r), (y + r + 1).min(h));
+        let (top, bottom) = (&sum[a * (w + 1)..][..w + 1], &sum[b * (w + 1)..][..w + 1]);
+        for i in 0..w {
+            let (c, d) = (i.saturating_sub(r), (i + r + 1).min(w));
+            let removed = (bottom[d] - bottom[c] - top[d] + top[c]) as f32 / ((b - a) * (d - c)) as f32;
+            let share = TRUST * ((REMOVED.1 - removed) / (REMOVED.1 - REMOVED.0)).clamp(0., 1.);
+            for at in (0..z.c).map(|c| c * w * h + y * w + i) {
+                x.d[at] += share * (guide.d[at] - x.d[at]);
+            }
+        }
+    }
+}
+
 /// One pass over a tile, guided by an earlier estimate if there is one.
 #[inline(always)]
-fn pass(z: &Planes, guide: Option<&Planes>, level: &[f32]) -> Planes {
+fn pass(z: &Planes, guide: Option<&Planes>, level: &[Noise]) -> Planes {
     let (w, h, c) = (z.w, z.h, z.c);
     let l = c * PP;
     let most = if guide.is_some() { GROUP } else { FIRST };
@@ -89,7 +129,8 @@ fn pass(z: &Planes, guide: Option<&Planes>, level: &[f32]) -> Planes {
                 let mut common = [0f32; 3];
                 for (cc, o) in common.iter_mut().enumerate().take(c) {
                     let mean = (0..k).map(|j| guided[j * l + cc * PP]).sum::<f32>() / k as f32;
-                    *o = mean - mean.clamp(-COMMON, COMMON);
+                    let left = if cc == 0 && c != 2 { COMMON } else { 0. };
+                    *o = mean - mean.clamp(-left, left);
                 }
                 shift(&mut x[..k * l], &common, l, -1.);
                 if guide.is_some() {
@@ -149,8 +190,8 @@ struct Finder {
 }
 
 impl Finder {
-    fn new(level: &[f32]) -> Self {
-        let weight = level.iter().map(|v| 1. / (v * v)).collect();
+    fn new(level: &[Noise]) -> Self {
+        let weight = level.iter().map(|v| PP as f32 / v.iter().map(|s| s * s).sum::<f32>()).collect();
         Finder { weight, best: Vec::with_capacity((2 * RADIUS + 1).pow(2)), line: [0.; 2 * RADIUS + 1] }
     }
 
@@ -457,10 +498,10 @@ fn invert(a: &mut [f32], k: usize, least: f32) {
 
 /// The patches at `pos`, transformed and scaled to unit noise, one per row.
 #[inline(always)]
-fn gather(g: &Planes, pos: &[u32], m: &[f32; PP], level: &[f32], out: &mut [f32], dct: &mut [Vec<f32>; 2]) {
+fn gather(g: &Planes, pos: &[u32], m: &[f32; PP], level: &[Noise], out: &mut [f32], dct: &mut [Vec<f32>; 2]) {
     let (w, k, l) = (g.w, pos.len(), g.c * PP);
     let [u, v] = dct;
-    for (c, &level) in level.iter().enumerate() {
+    for (c, level) in level.iter().enumerate() {
         let plane = &g.d[c * w * g.h..];
         for (q, &o) in pos.iter().enumerate() {
             for i in 0..P {
@@ -471,8 +512,8 @@ fn gather(g: &Planes, pos: &[u32], m: &[f32; PP], level: &[f32], out: &mut [f32]
             }
         }
         dct_many(m, k, u, v, true);
-        let f = 1. / level;
         for i in 0..PP {
+            let f = 1. / level[i];
             for (j, s) in u[i * k..i * k + k].iter().enumerate() {
                 out[j * l + c * PP + i] = s * f;
             }
@@ -487,7 +528,7 @@ fn scatter(
     x: &[f32],
     pos: &[u32],
     m: &[f32; PP],
-    level: &[f32],
+    level: &[Noise],
     (w, h): (usize, usize),
     weight: &[f32],
     num: &mut [f32],
@@ -497,10 +538,10 @@ fn scatter(
     let (k, channels) = (pos.len(), level.len());
     let l = channels * PP;
     let [u, v] = dct;
-    for (c, &level) in level.iter().enumerate() {
+    for (c, level) in level.iter().enumerate() {
         for j in 0..k {
             for (i, s) in x[j * l + c * PP..][..PP].iter().enumerate() {
-                u[i * k + j] = s * level;
+                u[i * k + j] = s * level[i];
             }
         }
         dct_many(m, k, u, v, false);

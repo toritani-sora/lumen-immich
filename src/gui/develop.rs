@@ -930,7 +930,7 @@ impl Lumen {
                 "detail" => self.group(id, title, cx, |me, cx| {
                     let ai = &me.status["ai"];
                     let note = format!(
-                        "AI ノイズ除去　{} · {}",
+                        "AI と Lumen 方式の組み合わせ · {} · {}",
                         text(ai, "model"),
                         ai["device"].as_str().unwrap_or("使用不可")
                     );
@@ -1116,7 +1116,7 @@ impl Lumen {
                     }
                     v.sections.insert("detail");
                     v.patch("AI ノイズ除去", window, cx, |e| {
-                        e.insert("ai".into(), json!(if ai { 0 } else { 50 }));
+                        e.insert("ai".into(), json!(if ai { 0 } else { 100 }));
                         if !ai {
                             e.insert("denoise".into(), json!(0));
                         }

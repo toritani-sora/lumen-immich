@@ -133,9 +133,9 @@ fn cached_frame(path: &Path, w: u32, h: u32) -> Option<Frame> {
 /// The noise reduction applied to the developed original, before the other edits.
 #[derive(Clone, Copy, PartialEq)]
 enum Cleaner {
-    /// The NAFNet model.
+    /// Lumen's own method, guided by the picture that the NAFNet model makes.
     Ai,
-    /// Lumen's own method (rust/denoise), which needs no model.
+    /// Lumen's own method (rust/denoise) alone, which needs no model.
     Lumen,
 }
 /// The noise reduction in use and its amount. The AI model comes first: the
@@ -154,8 +154,8 @@ fn cleaner(s: &V) -> Option<(Cleaner, f32)> {
 fn clean_name(p: &V, s: &V, by: Cleaner) -> String {
     let (lens, ca) = (s["lensProfile"] == true, s["removeCA"] == true);
     let kind = match by {
-        Cleaner::Ai => "naf64",
-        Cleaner::Lumen => "lumen1",
+        Cleaner::Ai => "naf64-lumen2",
+        Cleaner::Lumen => "lumen2",
     };
     format!("{}-{}{}.{kind}.u16", text(p, "file"), lens as u8, ca as u8)
 }
@@ -236,17 +236,12 @@ fn originals(
             frame
         } else {
             app.progress.lock().insert(uid.to_owned(), 0);
+            let stop = app.cleaning.lock().as_ref().map(|(_, stop)| stop.clone());
             let report = |f: f32| {
                 app.progress.lock().insert(uid.to_owned(), (f * 100.) as u8);
+                !stop.as_ref().is_some_and(|s| s.load(Relaxed))
             };
-            let stop = app.cleaning.lock().as_ref().map(|(_, stop)| stop.clone());
-            let output = match by {
-                Cleaner::Ai => lumen_ai::denoise(&raw, report),
-                Cleaner::Lumen => denoise(&raw, p["raw"] == true, &|f| {
-                    report(f);
-                    !stop.as_ref().is_some_and(|s| s.load(Relaxed))
-                }),
-            };
+            let output = denoise(&raw, p["raw"] == true, by, &report);
             app.progress.lock().remove(uid);
             let frame = output?;
             ensure!(
@@ -276,7 +271,7 @@ fn originals(
     let (a, b) = rayon::join(|| resized(raw, edge), || resized(clean, edge));
     Ok(mix(a?, &b?, amount))
 }
-fn denoise(img: &Frame, raw: bool, report: &(dyn Fn(f32) -> bool + Sync)) -> Result<Frame> {
+fn denoise(img: &Frame, raw: bool, by: Cleaner, report: &(dyn Fn(f32) -> bool + Sync)) -> Result<Frame> {
     use lumen_denoise::{Source, denoise_rgb16};
     let (w, h) = img.dimensions();
     // A phone has neither the memory nor the time for more.
@@ -287,6 +282,14 @@ fn denoise(img: &Frame, raw: bool, report: &(dyn Fn(f32) -> bool + Sync)) -> Res
         ));
     }
     let source = if raw { Source::Raw } else { Source::Finished };
+    let stopped = || fail(409, "ノイズ除去を中止しました。");
+    // With a graphics chip the model takes about as long as the filters.
+    let (guide, before) = match by {
+        Cleaner::Ai => (Some(lumen_ai::denoise(img, |f| report(f * 0.5))?.ok_or_else(stopped)?), 0.5),
+        Cleaner::Lumen => (None, 0.),
+    };
+    let guide = guide.as_ref().map(|g| g.as_raw().as_slice());
+    let report = |f: f32| report(before + f * (1. - before));
     // Threads of its own: live frames of the shared ones would otherwise wait
     // for whole tiles. One core stays free for them.
     let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
@@ -294,8 +297,8 @@ fn denoise(img: &Frame, raw: bool, report: &(dyn Fn(f32) -> bool + Sync)) -> Res
         .num_threads((cores - 1).max(1))
         .build()?;
     let out = pool
-        .install(|| denoise_rgb16(w as usize, h as usize, img.as_raw(), source, report))
-        .ok_or_else(|| fail(409, "ノイズ除去を中止しました。"))?;
+        .install(|| denoise_rgb16(w as usize, h as usize, img.as_raw(), guide, source, &report))
+        .ok_or_else(stopped)?;
     Frame::from_raw(w, h, out).context("ノイズ除去の結果のサイズが不正です。")
 }
 /// The settings LightCraft develops. Lumen applies geometry, curves, colour
@@ -852,6 +855,8 @@ impl Studio {
                 && s.as_bytes()[65] == b'-';
             if clear
                 && (original
+                    || s.ends_with("lumen2.u16")
+                    // Left behind by earlier versions.
                     || s.ends_with(".naf64.u16")
                     || s.ends_with(".lumen1.u16")
                     || s.ends_with(".naf64.npy")

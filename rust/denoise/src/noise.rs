@@ -1,13 +1,42 @@
 //! What the noise of one photo looks like, measured from the photo itself.
 
-use crate::{P, PP, Planes, filter::dct_matrix};
+use crate::{Noise, P, PP, Planes, filter::dct_matrix};
 use rayon::prelude::*;
 
-/// Demosaicing turns white sensor noise into noise whose coarse waves are this
-/// much stronger than its fine ones, for brightness and the two colour axes.
-const DEMOSAIC: [f32; 3] = [1.7, 3.3, 4.2];
+/// Demosaicing turns white sensor noise into noise whose coarse waves are much
+/// stronger than its fine ones. This is the strength at each DCT coefficient
+/// (the upper triangle, row by row) in units of the fine half, at full, half and
+/// quarter size, for brightness and the two colour axes. It was measured on
+/// developed RAWs of grey fields.
+const DEMOSAIC: [[[f32; P * (P + 1) / 2]; 3]; 3] = [
+    [
+        [2.97, 2.48, 2.20, 1.88, 1.53, 1.25, 2.25, 2.04, 1.76, 1.42, 1.13, 1.86, 1.61, 1.29, 1.00, 1.38, 1.08, 0.81, 0.82, 0.58, 0.41],
+        [9.20, 7.55, 5.87, 4.04, 2.38, 1.22, 6.14, 4.74, 3.25, 1.94, 1.02, 3.62, 2.45, 1.48, 0.85, 1.65, 1.01, 0.68, 0.70, 0.57, 0.53],
+        [11.10, 9.00, 6.72, 4.23, 2.29, 1.15, 7.27, 5.42, 3.41, 1.87, 0.96, 4.04, 2.57, 1.45, 0.83, 1.68, 1.04, 0.70, 0.74, 0.61, 0.58],
+    ],
+    [
+        [1.75, 1.47, 1.38, 1.27, 1.17, 1.09, 1.39, 1.32, 1.22, 1.12, 1.06, 1.25, 1.16, 1.07, 1.02, 1.09, 1.01, 0.96, 0.95, 0.91, 0.87],
+        [2.64, 2.38, 2.14, 1.82, 1.50, 1.26, 2.18, 1.97, 1.67, 1.37, 1.16, 1.77, 1.49, 1.23, 1.03, 1.25, 1.03, 0.86, 0.84, 0.69, 0.57],
+        [2.92, 2.62, 2.35, 1.97, 1.56, 1.22, 2.40, 2.15, 1.80, 1.43, 1.12, 1.93, 1.61, 1.27, 1.00, 1.34, 1.06, 0.83, 0.84, 0.66, 0.52],
+    ],
+    [
+        [1.48, 1.23, 1.20, 1.14, 1.10, 1.06, 1.20, 1.17, 1.13, 1.07, 1.04, 1.13, 1.10, 1.04, 1.01, 1.04, 1.01, 0.98, 0.97, 0.94, 0.91],
+        [1.55, 1.45, 1.37, 1.28, 1.19, 1.11, 1.38, 1.33, 1.23, 1.15, 1.07, 1.26, 1.19, 1.09, 1.02, 1.11, 1.02, 0.95, 0.94, 0.88, 0.83],
+        [1.54, 1.44, 1.38, 1.28, 1.19, 1.11, 1.39, 1.33, 1.24, 1.15, 1.07, 1.27, 1.19, 1.09, 1.02, 1.11, 1.02, 0.95, 0.94, 0.88, 0.81],
+    ],
+];
 /// The quietest patches of a photo hold a little less noise than the rest.
-const RAW_GAIN: f32 = 1.3;
+const RAW_GAIN: f32 = 1.2;
+/// How far the noise at one coefficient may exceed what demosaicing makes of the
+/// fine noise. Noise alone has energies of a known spread, a tail of 3. If the
+/// flattest patches show that, they are free of structure and other processing
+/// has made the noise coarser, which is then taken as it is seen. Beyond a tail
+/// of 4 the excess is the photo's own structure.
+const EXCESS: (f32, f32) = (1.15, 16.);
+const TAIL: (f32, f32) = (3.4, 4.);
+/// The fine half at half the size, at most, in units of the third coefficient
+/// (diagonally) above it. The same waves are half as strong there.
+const HALVED: f32 = 0.57;
 /// Patches looked at, at most, per channel.
 const SAMPLES: f64 = 200_000.;
 const STEPS: usize = 256;
@@ -148,44 +177,76 @@ struct Patch {
     e: [f32; PP],
 }
 
-/// Noise level of every channel (brightness, then the colour axes).
-pub(crate) fn levels(g: &Planes, raw: bool) -> Vec<f32> {
-    let (w, n) = (g.w, g.w * g.h);
+/// The flattest patches of channel `c`.
+fn flattest(g: &Planes, c: usize, raw: bool) -> Quiet {
+    let w = g.w;
     // The brightness axis is longer than a single channel by this much.
     let full = (g.c as f32).sqrt();
+    let all = patches(g, c, |x, y, _, e| {
+        let mut parity = [0f32; 2];
+        for (i, v) in e.iter().enumerate().skip(1) {
+            parity[(i / P + i % P) & 1] += v;
+        }
+        let light = (0..P).map(|i| g.d[(y + i) * w + x..][..P].iter().sum::<f32>()).sum::<f32>();
+        let light = light / (PP as f32 * full);
+        (light > 0.08 && light < 0.92, Patch { parity, e: *e })
+    });
+    // Crushed blacks and blown highlights hide their noise.
+    let clear: Vec<&Patch> = all.iter().filter(|v| v.0).map(|v| &v.1).collect();
+    let s = if clear.len() * 10 > all.len() { clear } else { all.iter().map(|v| &v.1).collect() };
+    // JPEG wipes the weakest noise out of whole blocks. Those say nothing
+    // about the noise in the rest of the photo.
+    let live: Vec<&Patch> = s.iter().copied().filter(|v| v.parity[0] + v.parity[1] > WIPED).collect();
+    quiet(if !raw && live.len() * 4 > 3 * s.len() { &live } else { &s })
+}
+
+/// Strength of the fine half of a spectrum of energies.
+fn fine(e: &[f32; PP]) -> f32 {
+    let half = (0..PP).filter(|i| i / P + i % P >= P);
+    (half.clone().map(|i| e[i]).sum::<f32>() / half.count() as f32).sqrt()
+}
+
+/// Noise level of every channel (brightness, then the colour axes) of a
+/// finished picture, or of any other whose noise is not known to be a RAW's.
+pub(crate) fn levels(g: &Planes) -> Vec<f32> {
     (0..g.c)
         .map(|c| {
-            let all = patches(g, c, |x, y, _, e| {
-                let mut parity = [0f32; 2];
-                for (i, v) in e.iter().enumerate().skip(1) {
-                    parity[(i / P + i % P) & 1] += v;
-                }
-                let light = (0..P).map(|i| g.d[(y + i) * w + x..][..P].iter().sum::<f32>()).sum::<f32>();
-                let light = light / (PP as f32 * full);
-                (light > 0.08 && light < 0.92, Patch { parity, e: *e })
-            });
-            debug_assert!(n > 0);
-            // Crushed blacks and blown highlights hide their noise.
-            let clear: Vec<&Patch> = all.iter().filter(|v| v.0).map(|v| &v.1).collect();
-            let s = if clear.len() * 10 > all.len() { clear } else { all.iter().map(|v| &v.1).collect() };
-            // JPEG wipes the weakest noise out of whole blocks. Those say nothing
-            // about the noise in the rest of the photo.
-            let live: Vec<&Patch> = s.iter().copied().filter(|v| v.parity[0] + v.parity[1] > WIPED).collect();
-            let s = if !raw && live.len() * 4 > 3 * s.len() { live } else { s };
-            let e = quiet(&s);
+            let e = flattest(g, c, false).e;
             let low = ((e[1] + e[P] + e[P + 1]) / 3.).sqrt().max(2e-5);
-            let fine: Vec<f32> = (0..PP).filter(|i| i / P + i % P >= P).map(|i| e[i]).collect();
-            let high = (fine.iter().sum::<f32>() / fine.len() as f32).sqrt().max(2e-5);
-            if raw && g.c == 3 {
-                // The photo itself has little fine detail in quiet patches, so
-                // the fine noise is known best and the coarse follows from it.
-                return high * DEMOSAIC[c] * RAW_GAIN;
-            }
+            let high = fine(&e).max(2e-5);
             // Processed noise is strongest in its coarse part, and that is what
             // remains visible. If fine and coarse are alike, the noise is white
             // and the fine part measures it best.
             let white = ((high / low - 0.35) / 0.25).clamp(0., 1.);
             low * (high / low).powf(white)
+        })
+        .collect()
+}
+
+/// Noise of a developed RAW, coefficient by coefficient. One level for all of
+/// them would wipe out fine detail, whose noise is weak, and leave the coarse
+/// noise as blotches. `above` is the result at twice the size, `scale` how
+/// often the photo has been halved.
+pub(crate) fn spectra(g: &Planes, above: Option<&[Noise]>, scale: usize) -> Vec<Noise> {
+    (0..g.c)
+        .map(|c| {
+            let Quiet { e, tail } = flattest(g, c, true);
+            let mut high = fine(&e).max(2e-5);
+            if let Some(above) = above {
+                high = high.min(HALVED / RAW_GAIN * above[c][2 * P + 2]);
+            }
+            let most = tail.map(|t| {
+                let pure = ((TAIL.1 - t) / (TAIL.1 - TAIL.0)).clamp(0., 1.);
+                EXCESS.0 * (EXCESS.1 / EXCESS.0).powf(pure)
+            });
+            std::array::from_fn(|i| {
+                let (a, b) = (i / P, i % P);
+                let (u, v) = (a.min(b), a.max(b));
+                let usual = high * DEMOSAIC[scale][c][u * P - u * (u + 1) / 2 + v];
+                // A patch says nothing about the noise of its average.
+                let seen = if i == 0 { usual } else { (0.5 * (e[a * P + b] + e[b * P + a])).sqrt() };
+                RAW_GAIN * seen.clamp(0.3 * usual, most[band(i)] * usual)
+            })
         })
         .collect()
 }
@@ -197,11 +258,29 @@ pub(crate) fn floor(mut level: Vec<f32>) -> Vec<f32> {
     level
 }
 
-/// Energy of every coefficient in the flattest patches. A coefficient of one
-/// parity is measured where the *other* parity is quiet, so picking quiet
-/// patches does not itself make the noise look weaker.
-fn quiet(s: &[&Patch]) -> [f32; PP] {
-    let mut out = [0f32; PP];
+/// The flattest patches of a channel.
+struct Quiet {
+    /// Mean energy of every coefficient.
+    e: [f32; PP],
+    /// Mean of the squared energies over the square of the mean, for the
+    /// coarse, the middle and the fine coefficients. It is 3 for noise.
+    tail: [f32; 3],
+}
+
+/// Coarse, middle or fine.
+fn band(i: usize) -> usize {
+    match i / P + i % P {
+        0..=2 => 0,
+        3..P => 1,
+        _ => 2,
+    }
+}
+
+/// A coefficient of one parity is measured where the *other* parity is quiet,
+/// so picking quiet patches does not itself make the noise look weaker.
+fn quiet(s: &[&Patch]) -> Quiet {
+    let mut e = [0f32; PP];
+    let mut square = [0f32; PP];
     let n = (s.len() / 100).max(100).min(s.len());
     for parity in 0..2 {
         let mut order: Vec<&Patch> = s.to_vec();
@@ -210,9 +289,14 @@ fn quiet(s: &[&Patch]) -> [f32; PP] {
         }
         for patch in &order[..n] {
             for i in (1..PP).filter(|i| (i / P + i % P) & 1 == parity) {
-                out[i] += patch.e[i] / n as f32;
+                e[i] += patch.e[i] / n as f32;
+                square[i] += patch.e[i] * patch.e[i] / n as f32;
             }
         }
     }
-    out
+    let tail = std::array::from_fn(|b| {
+        let all = (1..PP).filter(|&i| band(i) == b);
+        all.clone().map(|i| square[i] / (e[i] * e[i]).max(1e-30)).sum::<f32>() / all.count() as f32
+    });
+    Quiet { e, tail }
 }

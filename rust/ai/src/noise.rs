@@ -1,7 +1,4 @@
-use crate::{
-    pixels::{mean, reflect},
-    Rgb16Image, DENOISE,
-};
+use crate::{pixels::reflect, Rgb16Image, DENOISE};
 use anyhow::{bail, ensure, Result};
 
 const TILE: usize = 384;
@@ -42,42 +39,6 @@ fn tile_residual(tile: &[f32]) -> Result<Vec<f32>> {
             bail!("安定した推論結果を得られませんでした。")
         }
         scale *= 0.5;
-    }
-    // Remove local colour bias and protect edges using a partially cleaned
-    // image as a guide for a three-channel Sobel gradient.
-    for channel in residual.as_chunks_mut::<N>().0 {
-        let low = mean(channel, TILE, TILE, 15);
-        for (r, b) in channel.iter_mut().zip(low) {
-            *r -= 0.8 * b;
-        }
-    }
-    let guide: Vec<_> = tile
-        .iter()
-        .zip(&residual)
-        .map(|(&v, &r)| v - 0.55 * r)
-        .collect();
-    let floor = 0.02f32.max(2.15 * sigma).powi(2);
-    for y in BORDER..TILE - BORDER {
-        for x in BORDER..TILE - BORDER {
-            let i = y * TILE + x;
-            let mut energy = 0.;
-            for c in 0..3 {
-                let p = i + c * N;
-                let gx = guide[p - TILE + 1] - guide[p - TILE - 1]
-                    + 2. * (guide[p + 1] - guide[p - 1])
-                    + guide[p + TILE + 1]
-                    - guide[p + TILE - 1];
-                let gy = guide[p + TILE - 1] - guide[p - TILE - 1]
-                    + 2. * (guide[p + TILE] - guide[p - TILE])
-                    + guide[p + TILE + 1]
-                    - guide[p - TILE + 1];
-                energy += (gx * gx + gy * gy) / 48.;
-            }
-            let factor = 1. - 0.85 * energy / (energy + floor);
-            for c in 0..3 {
-                residual[i + c * N] *= factor;
-            }
-        }
     }
     Ok(residual)
 }
@@ -122,9 +83,11 @@ fn segments(size: usize) -> Vec<Segment> {
     pieces
 }
 
-/// Process a camera-sized sRGB image in overlapping tiles at 100% strength.
-/// The caller can blend this result with the input to vary strength.
-pub fn denoise(rgb: &Rgb16Image, progress: impl Fn(f32)) -> Result<Rgb16Image> {
+/// Clean a camera-sized sRGB image in overlapping tiles. This is the network's
+/// own picture, with its slight tint and the textures that it wipes out: a guide
+/// for `lumen_denoise`, not a result to show. `progress` is told 0 to 1, and
+/// once it returns false the work stops and there is no picture.
+pub fn denoise(rgb: &Rgb16Image, progress: impl Fn(f32) -> bool) -> Result<Option<Rgb16Image>> {
     let (w, h) = (rgb.width() as usize, rgb.height() as usize);
     ensure!(w > 0 && h > 0, "画像が空です。");
     let mut out = Rgb16Image::new(w as u32, h as u32);
@@ -155,8 +118,8 @@ pub fn denoise(rgb: &Rgb16Image, progress: impl Fn(f32)) -> Result<Rgb16Image> {
                 }
             }
             done += 1;
-            if done < total {
-                progress(done as f32 / total as f32);
+            if !progress(done as f32 / total as f32) {
+                return Ok(None);
             }
         }
         let last = row.start + row.len == h;
@@ -171,8 +134,7 @@ pub fn denoise(rgb: &Rgb16Image, progress: impl Fn(f32)) -> Result<Rgb16Image> {
             strip[OVERLAP * w * 3..].fill(0.);
         }
     }
-    progress(1.);
-    Ok(out)
+    Ok(Some(out))
 }
 
 #[cfg(test)]

@@ -254,7 +254,11 @@ mod tests {
             }))
         });
         let progress = std::cell::Cell::new(0.);
-        let result = denoise(&source, |f| progress.set(f))?;
+        let report = |f| {
+            progress.set(f);
+            true
+        };
+        let result = denoise(&source, report)?.context("stopped")?;
         eprintln!("Denoise {}", status());
         assert_eq!(progress.get(), 1.);
         assert_eq!(result.dimensions(), source.dimensions());
@@ -264,7 +268,11 @@ mod tests {
                 .sum::<f64>()
         };
         assert!(error(&result) < error(&source) * 0.25);
-        assert!(result.get_pixel(115, 40)[0] > result.get_pixel(114, 40)[0] + 12000);
+        // The bare network softens the edge, which lumen_denoise makes up for.
+        let column = |x| (0..150).map(|y| result.get_pixel(x, y)[0] as f64).sum::<f64>() / 150.;
+        let (near, wide) = (column(115) - column(114), column(117) - column(112));
+        assert!(near > 8000. && wide > 25000., "{near} of {wide}");
+        assert!(denoise(&source, |_| false)?.is_none());
         Ok(())
     }
     #[test]
