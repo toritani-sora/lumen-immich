@@ -17,11 +17,14 @@ import numpy as np
 
 SIZE = 320
 SCALES = (1.0, 1.0, 1.5, 2.0, 3.0)
+# Sony cameras blend neighbouring sensor values in longer exposures, so their noise is
+# weaker than the ISO tells and no longer independent, which noise.halves() counts on.
+LONGEST = 3.0
 RAWS = {".arw", ".dng", ".nef", ".cr2", ".orf", ".rw2", ".pef", ".srw"}
 
 
 def exif(path):
-    """Camera model and ISO of a TIFF-like RAW."""
+    """Camera model, ISO and exposure time in seconds of a TIFF-like RAW."""
     out = {}
     with open(path, "rb") as f:
         head = f.read(8)
@@ -47,9 +50,18 @@ def exif(path):
                     todo.append(long)
                 elif tag == 0x8827 and kind == 3 and "iso" not in out:
                     out["iso"] = struct.unpack(order + "H", value[:2])[0]
+                elif tag == 0x8832 and kind == 4:
+                    out["index"] = long
+                elif tag == 0x829A and kind == 5 and "seconds" not in out:
+                    f.seek(long)
+                    up, down = struct.unpack(order + "II", f.read(8))
+                    out["seconds"] = up / max(down, 1)
                 elif tag == 0x0110 and kind == 2 and "model" not in out:
                     f.seek(long if count > 4 else at + 2 + i + 8)
                     out["model"] = f.read(min(count, 64)).split(b"\0")[0].decode("latin1").strip()
+    # The old ISO field ends at 65535. The recommended exposure index goes on.
+    if out.get("iso") == 65535:
+        out["iso"] = out.get("index", 0)
     return out
 
 
@@ -237,6 +249,8 @@ def main():
             e = exif(f)
             iso = e.get("iso", 0)
             if a.camera not in e.get("model", "") or not (iso >= a.iso if a.noisy else 0 < iso <= a.iso):
+                continue
+            if a.noisy and e.get("seconds", 0) > LONGEST:
                 continue
             key = same(f)
         except OSError:

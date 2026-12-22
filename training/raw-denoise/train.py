@@ -13,7 +13,7 @@ import torch
 import torch.nn.functional as F
 
 from model import RawNet
-from noise import calm, halves, mosaic, noisy
+from noise import calm, halves, mosaic, noisy, ordinary
 
 LEVELS = (3e-4, 1.2e-3, 2.5e-3, 1e-2, 3e-2)
 # Roughly a camera's colours to sRGB, after white balance.
@@ -119,16 +119,16 @@ def plain(z):
     return F.interpolate(rgb, scale_factor=2, mode="nearest")
 
 
-def left(x, first, second, power, split):
+def left(x, first, second, power, split, use):
     """What is left of the noise of real photos after filtering `first` to `x`, by its
     distance to `second`: one number per picture, 1 = all, 0 = none. Its average is right
-    though the clean picture is unknown."""
+    though the clean picture is unknown. `use`: the sensor values that count."""
     balance = torch.tensor([2.0, 1.0, 1.0, 1.8], device=x.device).view(1, 4, 1, 1)
     base = calm(first).clamp_min(0) * balance
     light = 0.18 / base.mean((1, 2, 3), keepdim=True).clamp_min(1e-4)
     # The slope of the curve that the screen shows.
     weight = (balance * light * (base * light + 0.02) ** (1 / 2.2 - 1)) ** 2
-    weight = weight * (second < 0.95)
+    weight = weight * (second < 0.95) * use
     error = weight * ((mosaic(x) - second) ** 2 - (1 + 1 / split**2) * power)
     return error.mean((1, 2, 3)) / (weight * power).mean((1, 2, 3)).clamp_min(1e-12)
 
@@ -143,7 +143,7 @@ def test_photos(net, photos, d):
     for part in np.array_split(picks, -(-len(picks) // 8)):
         z, gain, square = (v.to(d) for v in photos.get(part, 256, r))
         first, second, power = halves(z, gain, square, 0.3)
-        out.append(left(net(first), first, second, power, 0.3))
+        out.append(left(net(first), first, second, power, 0.3, ordinary(z, power)))
     torch.seed()
     return float(torch.cat(out).mean())
 
@@ -218,6 +218,7 @@ def main():
             y, gain, square = (v.to(d, non_blocking=True) for v in photos.get(r.integers(0, len(photos), real), a.side, r))
             split = float(r.uniform(0.35, 0.8))
             first, second, power = halves(y, gain, square, split)
+            use = ordinary(y, power)
             z = torch.cat([z, first])
         z = z.to(memory_format=torch.channels_last)
         for g in opt.param_groups:
@@ -235,7 +236,7 @@ def main():
         wide = (areas(x) - areas(clean)).abs().mean((1, 2, 3))
         loss = ((difference(shown(x, *v), target) + wide) * scale).mean()
         if real:
-            loss = loss + a.weight * left(own.float(), first, second, power, split).mean()
+            loss = loss + a.weight * left(own.float(), first, second, power, split, use).mean()
         opt.zero_grad(set_to_none=True)
         loss.backward()
         torch.nn.utils.clip_grad_norm_(net.parameters(), 1.0)

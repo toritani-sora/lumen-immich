@@ -28,6 +28,11 @@ def noisy(clean, gain=None, read=None, simple=False):
         z = z + rows * r * a * 0.3 * torch.rand(n, 1, 1, 1, device=d) ** 2
         # The black level is never known exactly.
         z = z + torch.randn(n, 1, 1, 1, device=d) * r * a * 0.03
+        # Single values that jump up or down by some electrons.
+        share = between(n, 1e-5, 4e-3, d) * (torch.rand(n, 1, 1, 1, device=d) < 0.7)
+        jump = -torch.log(torch.rand_like(z).clamp_min(1e-9)) * between(n, 3, 40, d) * a
+        jump = jump * (torch.rand_like(z) < 0.5).float().mul(2).sub(1)
+        z = torch.where(torch.rand_like(z) < share, z + jump, z)
         # Hot pixels.
         share = between(n, 1e-6, 3e-4, d) * (torch.rand(n, 1, 1, 1, device=d) < 0.4)
         hot = torch.rand_like(z) < share
@@ -42,6 +47,17 @@ def calm(z):
     k[..., 2, 2] = 0
     n, c, h, w = z.shape
     return F.conv2d(F.pad(z.reshape(n * c, 1, h, w), (2, 2, 2, 2), "reflect"), k / 24).view(n, c, h, w)
+
+
+def ordinary(z, power):
+    """1, but 0 for single values far outside of all that surround them. The variance
+    says nothing about those, so halves() would teach to keep them. What to do with them is
+    learnt from made-up noise."""
+    n, c, h, w = z.shape
+    near = F.unfold(F.pad(z.reshape(n * c, 1, h, w), (1, 1, 1, 1), "reflect"), 3).view(n, c, 9, h, w)
+    near = near[:, :, [0, 1, 2, 3, 5, 6, 7, 8]]
+    far = 2.5 * power.sqrt()
+    return ((z < near.amax(2) + far) & (z > near.amin(2) - far)).to(z.dtype)
 
 
 def halves(z, gain, square, split=0.5):
