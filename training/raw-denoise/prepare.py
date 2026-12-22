@@ -153,6 +153,16 @@ def noise_of(cells):
     return float(gain), float(square)
 
 
+def level(v):
+    """Places [n, 4, DARK, DARK] without a slow fall of light across them."""
+    at = np.arange(DARK, dtype=np.float32) - (DARK - 1) / 2
+    at /= np.sqrt((at**2).mean())
+    down, across = at[:, None], at[None, :]
+    for ramp in down * np.ones_like(across), across * np.ones_like(down):
+        v = v - (v * ramp).mean((2, 3), keepdims=True) * ramp
+    return v
+
+
 def even(v):
     """Whether flat places [n, 4, DARK, DARK] show nothing but noise: light and shade would
     make the averages of 8 x 8 blocks differ more than noise does, and alike in both greens."""
@@ -163,7 +173,7 @@ def even(v):
     noise = (fine**2).mean((2, 3)) / 64
     ratio = ((blocks**2).mean(-1) / noise).mean(-1)
     alike = (blocks[:, 1] * blocks[:, 2]).mean(-1) / np.sqrt(noise[:, 1] * noise[:, 2])
-    return (ratio < 1.5) & (alike < 0.4)
+    return (ratio < 1.3) & (alike < 0.4)
 
 
 def dark_places(job):
@@ -190,11 +200,13 @@ def dark_places(job):
         rows, cols = (v // DARK for v in cells.shape[1:])
         places = cells[:, : rows * DARK, : cols * DARK].reshape(4, rows, DARK, cols, DARK)
         places = places.transpose(1, 3, 0, 2, 4).reshape(-1, 4, DARK, DARK)
-        level = places.mean((2, 3)).max(1)
-        order = np.argsort(level)
-        order = order[level[order] < 4 * share][: each * 40]
-        good = order[even(places[order])][:each] if len(order) else order
-        return path, (places[good].astype(np.float32), gain, square), None
+        light = places.mean((2, 3)).max(1)
+        order = np.argsort(light)
+        places = level(places[order[light[order] < 4 * share][: each * 40]])
+        places = places[even(places)] if len(places) else places
+        if len(places) > each:
+            places = places[np.linspace(0, len(places) - 1, each).astype(int)]
+        return path, (places.astype(np.float32), gain, square), None
     except Exception as e:  # one broken file must not end the run
         return path, None, repr(e)[:200]
 
