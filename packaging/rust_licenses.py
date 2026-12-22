@@ -24,7 +24,8 @@ TARGETS = [
 # each repository; see packaging/licenses).
 EXTRA = {"alloc-stdlib": "alloc-stdlib", "asn1-rs-impl": "asn1-rs-impl", "profiling": "profiling",
          "profiling-procmacros": "profiling", "spirv": "spirv", "zune-inflate": "zune-inflate",
-         "accesskit": "accesskit", "clipboard-win": "clipboard-win", "dispatch": "dispatch",
+         "accesskit": "accesskit", "accesskit_consumer": "accesskit", "accesskit_macos": "accesskit",
+         "accesskit_windows": "accesskit", "clipboard-win": "clipboard-win", "dispatch": "dispatch",
          "gl_generator": "gl-rs", "khronos_api": "gl-rs", "epaint_default_fonts": "egui-fonts",
          **{n: "egui" for n in ("ecolor", "eframe", "egui", "egui-wgpu", "egui-winit", "egui_glow", "emath", "epaint")}}
 LICENSE_FILE = re.compile(r"^(LICEN[CS]E|COPYING|COPYRIGHT|NOTICE|UNLICENSE|AUTHORS)([-_. ].*)?$", re.I)
@@ -110,6 +111,8 @@ def main() -> None:
         if not files:
             missing.append(f"{p['name']} {p['version']}")
             lines.append("(The package includes no licence file; its licence is the SPDX expression above.)")
+            if p["authors"]:
+                lines.append("Copyright holders named by the package: " + ", ".join(p["authors"]))
         for f in files:
             text = f.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n").rstrip()
             # The same text (often the Apache License) is printed once and referred to after that.
