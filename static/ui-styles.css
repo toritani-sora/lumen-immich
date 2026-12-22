@@ -124,6 +124,12 @@ html[data-ui=spatial] input[type=range]::-webkit-slider-runnable-track{height:6p
 html[data-ui=spatial] input[type=range]::-webkit-slider-thumb{width:6px;height:16px;border-radius:3px;background:#fff;border:0;margin-top:-5px}
 /* Glass on the phone: the bars meet the screen edges, so they lose the
    side borders and round only the corners that face the photo. */
+/* A phone cannot blur what is behind every bar and badge in each frame. The
+   photo behind them is blurred already, so the colour alone looks the same. */
+html.phone[data-ui=glass]{--glass:color-mix(in srgb,color-mix(in srgb,var(--panel) 45%,#101014) 78%,transparent)}
+html.phone[data-ui=glass] :is(#header,#library,#editor,#rail,#toolbar,#filmstrip,dialog,#filters,#toast,.shot small,.badge){backdrop-filter:none;-webkit-backdrop-filter:none}
+html.phone[data-ui=glass] dialog::backdrop{backdrop-filter:none}
+html.phone[data-ui=glass] :is(#library,dialog,#filters,#toast){background:color-mix(in srgb,var(--panel) 45%,#101014)}
 html.phone[data-ui=glass] #header{border-width:0 0 1px;border-radius:0 0 22px 22px;box-shadow:0 12px 30px #0000006b,inset 0 -1px 0 #ffffff14}
 html.phone[data-ui=glass] #toolbar{border-width:1px 0 0;border-radius:22px 22px 0 0;box-shadow:0 -12px 30px #0000006b,inset 0 1px 0 #ffffff1f}
 html.phone[data-ui=glass] #rail{border:0;border-radius:0;box-shadow:none}

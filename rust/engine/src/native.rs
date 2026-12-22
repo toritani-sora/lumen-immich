@@ -14,7 +14,12 @@ use crate::{
 };
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use image::{DynamicImage, ImageReader};
-use lightcraft_engine::{Session, catalog::PhotoId, export};
+use lightcraft_engine::{
+    RenderJob, Session, SourceLevel,
+    catalog::PhotoId,
+    export,
+    pipeline::{Downscale, OutputDepth, OutputSpace, native_output_size, output::DeepSamples},
+};
 use serde_json::{Value, json};
 use std::{
     collections::{HashSet, VecDeque},
@@ -245,15 +250,33 @@ pub fn render(path: &Path, settings: &Value, edge: u32) -> Result<Rgb16Image> {
 /// [`render`] for the photo being edited: the exact 16-bit render at a preview
 /// size, reusing the decoded original between calls. Full size reads afresh.
 pub fn render_edited(path: &Path, settings: &Value, edge: u32) -> Result<Rgb16Image> {
-    // A phone keeps only the live session in memory.
-    if edge == 0 || cfg!(target_os = "android") {
+    if edge == 0 {
         return render(path, settings, edge);
     }
     let (path, edits) = live_edits(path, settings)?;
-    match develop_exact(&path, &edits, edge) {
+    let image = if !on_phone() {
+        develop_exact(&path, &edits, edge)
+    } else if edge <= SCREEN {
+        develop_screen(&path, &edits, edge)
+    } else {
+        return process(&path, &edits, edge);
+    };
+    match image {
         Ok(image) => Ok(image),
         Err(_) => process(&path, &edits, edge),
     }
+}
+
+/// The largest picture that a phone makes from the reduced original that the
+/// editing session keeps (2560 pixels, about 50 MB). A larger one, for a close
+/// look, is developed from the full original.
+const SCREEN: u32 = 2200;
+
+/// Whether this engine runs on a phone. It has no memory to keep a full
+/// original, so slider frames and settled previews share one session.
+/// LUMEN_PHONE=1 tries the same on a computer.
+fn on_phone() -> bool {
+    cfg!(target_os = "android") || std::env::var_os("LUMEN_PHONE").is_some()
 }
 
 /// The exact 16-bit render of the photo being edited, from a session that keeps
@@ -380,6 +403,16 @@ impl Live {
         let tiff = guarded(|| {
             execute(s, "develop.reset", json!({}))?;
             execute(s, "develop.merge", json!({"settings": settings}))?;
+            // An export does not keep the original it decodes. Load it into the
+            // session first, so that only the first render of a photo reads it.
+            let size = edge as usize;
+            let job = s.export_job(id, size, size, OutputSpace::Srgb, OutputDepth::U16);
+            if let Ok(level) = job.map(|j| j.level)
+                && !s.media.has_source(id, level)
+            {
+                s.media.set_on_screen(Some(id));
+                let _ = s.source_now(id, level);
+            }
             let options = export::ExportOptions::from_params(&json!({
                 "quality": 92, "longEdge": edge, "format": "tif", "bitDepth": 16,
                 "metadata": "none", "tiffCompression": "none"
@@ -390,6 +423,45 @@ impl Live {
         })?;
         decode_tiff(&tiff)
     }
+
+    /// The settled 16-bit preview on a phone, from the reduced original that
+    /// the slider frames use too. It is made as an export is, but the original
+    /// need not be twice as large as the picture. The job runs without this
+    /// session, so a slider moved meanwhile does not wait for it.
+    fn screen(&mut self, edits: &Value, edge: u32) -> Result<RenderJob> {
+        self.frames += 1;
+        let settings = if edits.as_object().is_some_and(|o| !o.is_empty()) {
+            edits.clone()
+        } else {
+            json!({})
+        };
+        let (s, id) = (&mut self.session, self.id);
+        guarded(|| {
+            execute(s, "develop.reset", json!({}))?;
+            execute(s, "develop.merge", json!({"settings": settings}))?;
+            // Like an export, never larger than the photo's own pixels.
+            let p = s.catalog.photo(id).context(UNREADABLE)?;
+            let (w, h) = native_output_size(p.width.max(1) as usize, p.height.max(1) as usize, &p.develop);
+            let size = (edge.min(SCREEN) as usize).min(w.max(h).round() as usize).max(16);
+            // Read the original once, at the size that also serves every slider
+            // frame. A tight crop needs the full one, which is not kept.
+            if !s.media.has_source(id, SourceLevel::Preview) {
+                s.source_now(id, SourceLevel::Preview).map_err(|_| anyhow!(UNREADABLE))?;
+            }
+            let mut job = s.render_job(id, size, size, false, true).context(UNREADABLE)?;
+            job.request.depth = OutputDepth::U16;
+            job.request.downscale = Downscale::Sharp;
+            Ok(job)
+        })
+    }
+}
+
+fn develop_screen(path: &Path, edits: &Value, edge: u32) -> Result<Rgb16Image> {
+    let job = with_live(path, edge.min(BIG), |l| l.screen(edits, edge))?;
+    let rendered = guarded(|| job.run().rendered.map_err(|_| anyhow!(UNREADABLE)))?;
+    let image = rendered.deep.context(UNREADABLE)?;
+    let DeepSamples::U16(samples) = image.samples else { bail!(UNREADABLE) };
+    Rgb16Image::from_raw(image.width as u32, image.height as u32, samples).context(UNREADABLE)
 }
 
 fn develop_live(path: &Path, edits: &Value, size: u32) -> Result<Rgb16Image> {
@@ -460,6 +532,10 @@ pub fn render_live8(path: &Path, settings: &Value, size: u32) -> Result<image::R
 /// Open the editing session for `path` in the background, so the first drag of
 /// a slider does not wait for the original to be read.
 pub fn warm_live(path: &Path, settings: &Value, size: u32) {
+    // On a phone the settled preview opens the same session.
+    if on_phone() {
+        return;
+    }
     let Ok((path, edits)) = live_edits(path, settings) else {
         return;
     };
@@ -630,5 +706,44 @@ mod signature_tests {
             fs::write(&p, b"\xff\xd8").unwrap();
             assert!(raw(&p));
         }
+    }
+}
+
+#[cfg(test)]
+mod screen_tests {
+    use super::*;
+    use image::{Rgb, RgbImage};
+
+    fn picture(dir: &Path, w: u32, h: u32) -> PathBuf {
+        let file = dir.join(format!("{w}.png"));
+        RgbImage::from_fn(w, h, |x, y| {
+            let wave = 40. * (x as f32 / 23.).sin() * (y as f32 / 31.).cos();
+            let base = 60. + 130. * x as f32 / w as f32;
+            Rgb([(base + wave) as u8, base as u8, (base - wave / 2.) as u8])
+        })
+        .save(&file)
+        .unwrap();
+        file
+    }
+
+    /// The preview on a phone comes from a reduced original. It must have the
+    /// size and the look of the exact render, and follow every edit.
+    #[test]
+    fn the_phone_preview_matches_the_exact_render() {
+        let dir = tempdir().unwrap();
+        let file = picture(dir.path(), 3200, 2100);
+        for edits in [json!({}), json!({"exposure": 0.8, "contrast": 20}), json!({"crop": [0.1, 0.1, 0.8, 0.7]})] {
+            let exact = render(&file, &edits, 1600).unwrap();
+            let (path, edits) = live_edits(&file, &edits).unwrap();
+            let screen = develop_screen(&path, &edits, 1600).unwrap();
+            assert_eq!(screen.dimensions(), exact.dimensions(), "{edits}");
+            let off = screen.iter().zip(exact.iter()).map(|(a, b)| f64::from(a.abs_diff(*b))).sum::<f64>();
+            let off = off / screen.len() as f64 / 65535.;
+            assert!(off < 0.004, "{edits}: {off}");
+        }
+        // Not enlarged past the photo's own pixels.
+        let small = picture(dir.path(), 700, 460);
+        assert_eq!(develop_screen(&small, &json!({}), 1600).unwrap().dimensions(), (700, 460));
+        close_live();
     }
 }

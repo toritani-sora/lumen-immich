@@ -237,18 +237,28 @@ function phoneLogo(){
 function phoneChip(){
  return '<button type="button" data-do="phoneSettings" data-phone-status></button>'
 }
+// Redraw a bar only if it changed, and only its pressed buttons if that is all.
+function phoneMarkup(el,html){
+ if(el._markup===html)return;
+ const plain=html.replaceAll('class="on ','class="');
+ if(el._plain===plain&&el.firstElementChild){
+  const next=document.createElement('template');next.innerHTML=html;
+  const now=el.querySelectorAll('button');
+  next.content.querySelectorAll('button').forEach((b,i)=>now[i].className=b.className)
+ }else el.innerHTML=html;
+ el._markup=html;el._plain=plain
+}
 function phoneRail(){
- const rail=$('#rail'),old=rail.scrollLeft;
+ const rail=$('#rail');
  const tab=(id,icon,label,on=false,v='')=>btn(id,icon,label,on,label,v);
- if(S.grid)rail.innerHTML=tab('phoneHome','images','写真',true)+tab('library','folders','アルバム')+tab('import','image-plus','追加')+tab('cull','list-checks','選別',S.cull)+tab('phoneSettings','server','接続');
- else if(rawLocked())rail.innerHTML=tab('cull','list-checks','プレビューで選別')+tab('grid','layout-grid','一覧',false,'1')+tab('phoneSettings','server','接続');
- else if(S.cull)rail.innerHTML=tab('advance','arrow-right','自動送り',prefs.advance!==false)+tab('peaking','focus','輪郭',S.peaking)+tab('pairview','split-square-horizontal','比較')+tab('tool','sliders-horizontal','編集',false,'edit')+tab('grid','layout-grid','一覧',false,'1');
- else rail.innerHTML=tab('auto','wand-sparkles','自動')+
+ if(S.grid)phoneMarkup(rail,tab('phoneHome','images','写真',true)+tab('library','folders','アルバム')+tab('import','image-plus','追加')+tab('cull','list-checks','選別',S.cull)+tab('phoneSettings','server','接続'));
+ else if(rawLocked())phoneMarkup(rail,tab('cull','list-checks','プレビューで選別')+tab('grid','layout-grid','一覧',false,'1')+tab('phoneSettings','server','接続'));
+ else if(S.cull)phoneMarkup(rail,tab('advance','arrow-right','自動送り',prefs.advance!==false)+tab('peaking','focus','輪郭',S.peaking)+tab('pairview','split-square-horizontal','比較')+tab('tool','sliders-horizontal','編集',false,'edit')+tab('grid','layout-grid','一覧',false,'1'));
+ else phoneMarkup(rail,tab('auto','wand-sparkles','自動')+
   [['presets','blend','プリセット'],['edit','sliders-horizontal','編集']].map(([key,icon,label])=>tab('tool',icon,label,S.tool===key,key)).join('')+
   tab('gradePage','palette','カラー')+tab('mobileAI','sparkles','ノイズ除去',!!(S.s.ai||S.s.denoise))+
   [['crop','crop','切り抜き'],['mask','circle-dashed','マスク'],['heal','eraser','削除']].map(([key,icon,label])=>tab('tool',icon,label,S.tool===key,key)).join('')+
-  tab('tool','history','履歴',S.tool==='history','history')+tab('tool','info','情報',S.tool==='info','info')+tab('cull','flag','選別');
- rail.scrollLeft=old
+  tab('tool','history','履歴',S.tool==='history','history')+tab('tool','info','情報',S.tool==='info','info')+tab('cull','flag','選別'));
 }
 function phoneChrome(){
  const bar=$('#mBar'),path=$('#pathbar'),toolbar=$('#toolbar'),p=S.photo;
@@ -258,29 +268,29 @@ function phoneChrome(){
  document.body.classList.toggle('multi',!!S.multi);
  document.body.classList.toggle('searching',phoneSearch&&!!S.grid);
  if(S.grid){
-  bar.innerHTML=phoneLogo()+'<span class="flex"></span>'+phoneChip()+btn('mSearch','search','写真を検索')+btn('mGridMenu','ellipsis-vertical','一覧のメニュー');
-  path.innerHTML=btn('library',null,'ライブラリを選択',false,sourceName(),'','mSource')+ico('chevron-down')+
+  phoneMarkup(bar,phoneLogo()+'<span class="flex"></span>'+phoneChip()+btn('mSearch','search','写真を検索')+btn('mGridMenu','ellipsis-vertical','一覧のメニュー'));
+  phoneMarkup(path,btn('library',null,'ライブラリを選択',false,sourceName(),'','mSource')+ico('chevron-down')+
    `<span class="flex small">${S.multi?S.selected.size+' 枚を選択':filtered().length+(S.next?'+':'')+' 枚'}</span>`+
    btn('filters','list-filter','フィルター',!!(S.raw||S.favorite||S.edited||S.stars||S.flag||S.stack||S.labelFilter!==-1||advFns.length))+
-   btn('mSelect',S.multi?'x':'square-check-big',S.multi?'複数選択を終了':'複数選択',S.multi);
-  toolbar.innerHTML=S.multi?btn('mSelectAll','list-checks','表示中の写真をすべて選択',false,'すべて')+
+   btn('mSelect',S.multi?'x':'square-check-big',S.multi?'複数選択を終了':'複数選択',S.multi));
+  phoneMarkup(toolbar,S.multi?btn('mSelectAll','list-checks','表示中の写真をすべて選択',false,'すべて')+
    (S.selected.size>=2?btn('pairview','split-square-horizontal','別の写真と比較')+btn('offsetExposure','sun','露光量をまとめて加減'):'')+
-   (clipboard?btn('pasteOptions','clipboard-paste','項目を選んで貼り付け'):'')+btn('export','share','書き出し')+btn('moreTools','ellipsis','その他の操作'):'';
+   (clipboard?btn('pasteOptions','clipboard-paste','項目を選んで貼り付け'):'')+btn('export','share','書き出し')+btn('moreTools','ellipsis','その他の操作'):'');
   toolbar.hidden=!S.multi;
   path.hidden=false
  }else{
   const pos=filtered().findIndex(x=>x.id===p?.id)+1;
-  bar.innerHTML=btn('mBack','chevron-left','写真一覧へ戻る')+
+  phoneMarkup(bar,btn('mBack','chevron-left','写真一覧へ戻る')+
    `<div class="flex mName"><b class="ellipsis">${esc(p?.name||'写真')}</b><small>${S.cull?'選別  ·  プレビュー':pos+' / '+filtered().length+(S.next?'+':'')}</small></div>`+
    phoneChip()+(S.cull?'':btn('undo','undo-2','元に戻す')+btn('redo','redo-2','やり直す'))+
-   btn('export','share','書き出し')+btn('moreTools','ellipsis-vertical','その他の操作');
-  path.innerHTML='';path.hidden=true;
+   btn('export','share','書き出し')+btn('moreTools','ellipsis-vertical','その他の操作'));
+  phoneMarkup(path,'');path.hidden=true;
   const m=p?.marks||{};
   toolbar.hidden=!!S.tool&&!S.cull;
-  toolbar.innerHTML=btn('prev','chevron-left','前の写真')+
+  phoneMarkup(toolbar,btn('prev','chevron-left','前の写真')+
    Array.from({length:5},(_,i)=>btn('rate','star',(i+1)+' つ星',false,'',i+1,i<(m.rating??p?.exif?.rating??0)?'solid':'')).join('')+
    btn('flag','flag','採用',m.flag===1,'',1,m.flag===1?'solid':'')+btn('flag','flag-off','除外',m.flag===-1,'',-1)+
-   btn('heart','heart','お気に入り',false,'','',p?.favorite?'solid':'')+btn('next','chevron-right','次の写真')
+   btn('heart','heart','お気に入り',false,'','',p?.favorite?'solid':'')+btn('next','chevron-right','次の写真'))
  }
  phoneRail();phoneStatus();
  if(!S.grid)$('#filters').hidden=true
@@ -289,13 +299,20 @@ function phoneTabs(){
  const all=[['basic','基本'],['light','ライト'],['color','カラー'],['effects','効果'],['detail','ディテール'],['mixer','ミキサー'],['grading','グレーディング'],['glow','光彩'],['optics','レンズ'],['blur','ぼかし'],['geometry','変形']];
  const bar=document.createElement('div');bar.id='mPanels';
  bar.innerHTML='<div>'+all.map(([k,n])=>btn('phoneGroup',null,n,k===phoneGroup,n,k)).join('')+'</div>'+btn('tool','check','調整を完了',false,'','edit');
- for(const node of [...editor.children]){
+ editor.prepend(bar);phoneShowGroup()
+}
+// Show the chosen group of the edit panel, which already holds all of them.
+function phoneShowGroup(){
+ const bar=editor.querySelector('#mPanels');if(!bar)return false;
+ for(const node of editor.children){
+  if(node===bar)continue;
   if(node.matches('details.group')){
    node.open=node.dataset.sec===phoneGroup;node.hidden=!node.open
   }else node.hidden=phoneGroup!=='basic'
  }
- editor.prepend(bar);
- const active=bar.querySelector('.on');if(active)bar.firstChild.scrollLeft=active.offsetLeft-bar.firstChild.offsetLeft-(bar.firstChild.clientWidth-active.offsetWidth)/2
+ for(const b of bar.querySelectorAll('[data-do=phoneGroup]'))b.classList.toggle('on',b.dataset.v===phoneGroup);
+ const active=bar.querySelector('.on');if(active)bar.firstChild.scrollLeft=active.offsetLeft-bar.firstChild.offsetLeft-(bar.firstChild.clientWidth-active.offsetWidth)/2;
+ return true
 }
 function phoneAction(id,v,el){
  switch(id){
@@ -305,7 +322,7 @@ function phoneAction(id,v,el){
  case 'phoneHelp':phoneHelp();break;
  case 'phoneRefresh':syncBeforeNavigation().then(()=>location.reload()).catch(failed);break;
  case 'phoneHome':if(!S.server){phoneConnection();break}switchSource(S.server.connected?'cloud':S.server.local?'local':'sample').catch(failed);break;
- case 'phoneGroup':phoneGroup=v;editor.scrollTop=0;drawPanel();break;
+ case 'phoneGroup':phoneGroup=v;editor.scrollTop=0;if(phoneShowGroup()){drawCurve();drawHistogram();drawWheel()}else drawPanel();break;
  case 'mobileAI':case 'jumpAI':phoneGroup='detail';showTool('edit');editor.scrollTop=0;break;
  case 'mBack':document.body.classList.remove('clean');S.compare=0;setGrid(1);break;
  case 'mSearch':phoneSearch=!phoneSearch;phoneChrome();if(phoneSearch)$('#query').focus();break;
