@@ -42,6 +42,7 @@ static BUSY: Mutex<()> = Mutex::new(());
 const KEEP: u64 = if cfg!(target_os = "android") { 1 << 30 } else { 8 << 30 };
 /// The folder that LightCraft looks for them in, inside of a library.
 const SHELF: &str = "denoise";
+const MEMORY: &str = "photos.json";
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|p| p.into_inner())
@@ -52,6 +53,47 @@ pub fn raw_cleaner(model: &Path, work: &Path) {
     *lock(&PLACE) = Some(Place { model: model.into(), work: work.into() });
     // Libraries of a run that ended early.
     let _ = fs::remove_dir_all(work.join("open"));
+    *lock(&KNOWN) = remembered(model, work);
+}
+
+/// What `remember` wrote down in an earlier run, unless the network has changed.
+fn remembered(model: &Path, work: &Path) -> Option<Known> {
+    let v: Value = serde_json::from_slice(&fs::read(work.join(MEMORY)).ok()?).ok()?;
+    if v["model"] != manifest(model).ok()?["sha256"] {
+        return None;
+    }
+    let photo = |(path, v): (&String, &Value)| {
+        let time = SystemTime::UNIX_EPOCH + Duration::from_nanos(v[0].as_u64()?);
+        let state = if v[2] == true { RawClean::Ready } else { RawClean::Unsupported };
+        Some((PathBuf::from(path), ((time, v[1].as_u64()?), state)))
+    };
+    let known: Known = v["photos"].as_object()?.iter().map(photo).collect::<Option<_>>()?;
+    // Someone may have deleted pictures.
+    let clean = known.values().filter(|(_, state)| *state == RawClean::Ready).count();
+    (pictures(&work.join(SHELF)).len() >= clean).then_some(known)
+}
+
+/// Write down which photos are clean, so that the next run of the program need
+/// not open each of them to find out.
+fn remember() -> Result<()> {
+    let (model, work) = {
+        let place = lock(&PLACE);
+        let p = place.as_ref().context("AI モデルが見つかりません。")?;
+        (p.model.clone(), p.work.clone())
+    };
+    let photos: serde_json::Map<String, Value> = lock(&KNOWN)
+        .iter()
+        .flatten()
+        .filter_map(|(path, ((time, size), state))| {
+            let time = time.duration_since(SystemTime::UNIX_EPOCH).ok()?.as_nanos() as u64;
+            Some((path.to_str()?.to_owned(), json!([time, size, *state == RawClean::Ready])))
+        })
+        .collect();
+    let text = json!({"model": manifest(&model)?["sha256"], "photos": photos}).to_string();
+    let new = work.join(MEMORY).with_extension("tmp");
+    fs::write(&new, text)?;
+    fs::rename(new, work.join(MEMORY))?;
+    Ok(())
 }
 
 fn work() -> Result<PathBuf> {
@@ -63,7 +105,7 @@ fn known(path: &Path) -> Option<RawClean> {
     lock(&KNOWN).as_ref()?.get(path).filter(|(then, _)| *then == now).map(|(_, state)| *state)
 }
 
-/// Whether `path` was cleaned in this run of the program.
+/// Whether `path` was cleaned before.
 pub fn raw_is_clean(path: &Path) -> bool {
     std::path::absolute(path).is_ok_and(|p| known(&p) == Some(RawClean::Ready))
 }
@@ -124,6 +166,7 @@ pub fn clean_raw(path: &Path, report: &dyn Fn(f32) -> bool) -> Result<RawClean> 
     if state != RawClean::Stopped {
         trim(KEEP)?;
         lock(&KNOWN).get_or_insert_default().insert(path, (now, state));
+        remember()?;
     }
     Ok(state)
 }
@@ -159,6 +202,7 @@ fn trim(most: u64) -> Result<u64> {
     if gone {
         // Which photos they belonged to is not written on them.
         *lock(&KNOWN) = None;
+        remember()?;
     }
     Ok(total)
 }
@@ -168,11 +212,16 @@ pub fn raw_clean_size(clear: bool) -> u64 {
     trim(if clear { 0 } else { u64::MAX }).unwrap_or(0)
 }
 
+/// The description that has to lie beside a network.
+fn manifest(model: &Path) -> Result<Value> {
+    let text = fs::read(model.with_file_name("denoise-model.json")).context("AI モデルが見つかりません。")?;
+    Ok(serde_json::from_slice(&text)?)
+}
+
 /// Put the network that ships with Lumen in use, instead of an older one.
 fn install(s: &mut Session) -> Result<()> {
     let model = lock(&PLACE).as_ref().context("AI モデルが見つかりません。")?.model.clone();
-    let manifest = fs::read(model.with_file_name("denoise-model.json")).context("AI モデルが見つかりません。")?;
-    let manifest: Value = serde_json::from_slice(&manifest)?;
+    let manifest = manifest(&model)?;
     let id = manifest["id"].as_str().context("AI モデルの説明を読み取れません。")?;
     let run = |s: &mut Session, command: &str, params: Value| s.execute(command, &params).map_err(|e| anyhow!("{e}"));
     let list = run(s, "denoise.models.list", json!({}))?;
@@ -209,5 +258,41 @@ fn make(s: &mut Session, id: PhotoId, report: &dyn Fn(f32) -> bool) -> Result<Ra
             return Ok(RawClean::Stopped);
         }
         thread::sleep(Duration::from_millis(40));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn remembers_clean_photos_between_runs() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let (model, work, photo) =
+            (dir.path().join("net.onnx"), dir.path().join("work"), std::path::absolute(dir.path().join("a.arw"))?);
+        let describe = |sha: &str| fs::write(dir.path().join("denoise-model.json"), json!({"sha256": sha}).to_string());
+        describe("1")?;
+        fs::create_dir_all(work.join(SHELF))?;
+        fs::write(work.join(SHELF).join("x.lcdn"), b"picture")?;
+        fs::write(&photo, b"raw")?;
+        raw_cleaner(&model, &work);
+        assert!(!raw_is_clean(&photo));
+        lock(&KNOWN).get_or_insert_default().insert(photo.clone(), (stamp(&photo)?, RawClean::Ready));
+        remember()?;
+        raw_cleaner(&model, &work);
+        assert!(raw_is_clean(&photo));
+        // Another file under the same name.
+        fs::write(&photo, b"other raw")?;
+        assert!(!raw_is_clean(&photo));
+        fs::write(&photo, b"raw")?;
+        // A new network has to look at the photos again.
+        describe("2")?;
+        raw_cleaner(&model, &work);
+        assert_eq!(known(&photo), None);
+        describe("1")?;
+        assert_eq!(raw_clean_size(true), 0);
+        raw_cleaner(&model, &work);
+        assert_eq!(known(&photo), None);
+        Ok(())
     }
 }

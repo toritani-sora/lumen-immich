@@ -1,6 +1,6 @@
 # RAW 専用のノイズ除去モデルの学習
 
-現像する前のセンサーの値（ベイヤー配列）からノイズを取り除き、同時にデモザイクするネットワークを学習します。まだアプリには組み込んでいません。
+現像する前のセンサーの値（ベイヤー配列）からノイズを取り除き、同時にデモザイクするネットワークを学習します。アプリは、書き出した 2 つのファイルを `models/`（Android 用は `models/phone/`）から読み込みます。
 
 | ファイル | 役割 |
 | --- | --- |
@@ -8,7 +8,7 @@
 | `noise.py` | きれいな小片にセンサーのノイズ（光子、読み出し、行、ホットピクセル、量子化）を加えます。高感度の小片からは、学習用の 2 枚を作ります |
 | `model.py` | ネットワークです。LightCraft の実行機能が扱える層だけを使います |
 | `train.py` | 学習します。中断したところから再開できます |
-| `export.py` | ONNX と `denoise-model.json` に書き出します |
+| `export.py` | ONNX と `denoise-model.json` に書き出します。計算結果を変えずに、LightCraft が GPU でも動かせる形に直します |
 
 ```sh
 python prepare.py data --name own --photos 写真のフォルダ --camera ILCE-7M4
@@ -16,6 +16,8 @@ python prepare.py data --noisy --name high --photos 写真のフォルダ --came
 python train.py data run
 python export.py run/last.pt model
 ```
+
+Android 用の小さいモデルは `--width 24` で学習します。
 
 ## 写真の使い方
 
