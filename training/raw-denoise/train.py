@@ -1,9 +1,10 @@
-"""python train.py DATA RUN [--width 48] [--batch 16] [--noisy 6] [--steps 200000]
+"""python train.py DATA RUN [--width 48] [--batch 16] [--real 0.5] [--steps 200000]
 
 Goes on where RUN/last.pt left off. While RUN/pause exists, it waits without using the
-card. Each step takes --batch clean pictures with made-up noise and, if DATA has any,
---noisy real photos with their own. RUN/log.csv: step, loss, the PSNR of the test photos
-at five noise levels, and what is left of the noise of real test photos (1 = all).
+card. Each step takes --batch clean pictures. If DATA has dark places of real photos, the
+share --real of them gets the noise from there and the others made-up noise. RUN/log.csv:
+step, loss, the PSNR of the test photos at five noise levels, and how uneven real dark
+places stay, in areas (blotches) and in single pixels (grain), 1 = unfiltered pixels.
 """
 import argparse, copy, json, os, time
 from pathlib import Path
@@ -13,7 +14,7 @@ import torch
 import torch.nn.functional as F
 
 from model import RawNet
-from noise import calm, halves, mosaic, noisy, ordinary
+from noise import mosaic, noisy, transplanted
 
 LEVELS = (3e-4, 1.2e-3, 2.5e-3, 1e-2, 3e-2)
 # Roughly a camera's colours to sRGB, after white balance.
@@ -25,7 +26,7 @@ class Crops:
         self.parts = []
         for f in sorted(Path(folder).glob("*.json")):
             info = json.loads(f.read_text())
-            if info.get("noisy"):
+            if info.get("dark"):
                 continue
             data = np.memmap(f.with_suffix(".u16"), np.uint16, "r", shape=(info["count"], info["size"], info["size"], 3))
             # Every 20th photo is never trained on.
@@ -46,40 +47,43 @@ class Crops:
         return torch.from_numpy(np.stack(out).astype(np.float32) / 65535).permute(0, 3, 1, 2).contiguous()
 
 
-class Photos:
-    """Crops of photos with their own noise."""
+class Dark:
+    """Flat dark places of real photos, which hold the camera's noise and nothing else."""
 
     def __init__(self, folder, test):
-        self.parts, self.crops = [], []
+        self.photos = []
         for f in sorted(Path(folder).glob("*.json")):
             info = json.loads(f.read_text())
-            if not info.get("noisy"):
+            if not info.get("dark"):
                 continue
-            self.parts.append(np.memmap(f.with_suffix(".u16"), np.uint16, "r", shape=(info["count"], info["size"], info["size"])))
-            for k, ((at, n), about) in enumerate(zip(info["photos"], info["about"])):
+            size = info["size"]
+            data = np.memmap(f.with_suffix(".f32"), np.float32, "r", shape=(info["count"], 4, size, size))
+            for k, ((at, n), gain) in enumerate(zip(info["photos"], info["gain"])):
+                # Every 20th photo is never trained on.
                 if (k % 20 == 7) == test:
-                    self.crops += [(len(self.parts) - 1, i, about) for i in range(at, at + n)]
+                    self.photos.append((data, at, n, gain))
 
     def __len__(self):
-        return len(self.crops)
+        return len(self.photos)
 
-    def get(self, picks, side, r):
-        cells, noise = [], []
+    def get(self, picks, cells, r):
+        """Electrons [N, 4, cells, cells], their mean at each place, and the photos' gain. Each
+        picture is laid out with places of one photo."""
+        out, level, gains = [], [], []
         for i in picks:
-            part, k, about = self.crops[i]
-            m = self.parts[part][k]
-            # A mirrored picture must begin with red again: start on an odd row or column.
-            turns = r.integers(0, 2, 3)
-            y, x = (int(v) * 2 + int(t) for v, t in zip(r.integers(0, (m.shape[0] - side) // 2, 2), turns))
-            m = m[y : y + side, x : x + side]
-            m = m[::-1] if turns[0] else m
-            m = m[:, ::-1] if turns[1] else m
-            m = m.T if turns[2] else m
-            m = (m.astype(np.float32) - about["black"]) / (about["white"] - about["black"])
-            cells.append(np.stack([m[::2, ::2], m[::2, 1::2], m[1::2, ::2], m[1::2, 1::2]]))
-            noise.append((about["gain"], about["square"]))
-        gain, square = torch.tensor(noise, dtype=torch.float32).view(-1, 2, 1, 1, 1).unbind(1)
-        return torch.from_numpy(np.stack(cells)).contiguous(), gain, square
+            data, at, n, gain = self.photos[i]
+            size = data.shape[-1]
+            m = np.empty((4, cells, cells), np.float32)
+            l = np.empty_like(m)
+            for y in range(0, cells, size):
+                for x in range(0, cells, size):
+                    p = data[at + int(r.integers(n))][:, :: r.choice((1, -1)), :: r.choice((1, -1))] / gain
+                    p = p[:, : cells - y, : cells - x]
+                    m[:, y : y + size, x : x + size] = p
+                    l[:, y : y + size, x : x + size] = p.mean((1, 2), keepdims=True)
+            out.append(m); level.append(l); gains.append(gain)
+        gains = torch.tensor(gains, dtype=torch.float32).view(-1, 1, 1, 1)
+        return torch.from_numpy(np.stack(out)), torch.from_numpy(np.stack(level)), gains
 
 
 def shown(x, light, balance):
@@ -119,33 +123,24 @@ def plain(z):
     return F.interpolate(rgb, scale_factor=2, mode="nearest")
 
 
-def left(x, first, second, power, split, use):
-    """What is left of the noise of real photos after filtering `first` to `x`, by its
-    distance to `second`: one number per picture, 1 = all, 0 = none. Its average is right
-    though the clean picture is unknown. `use`: the sensor values that count."""
-    balance = torch.tensor([2.0, 1.0, 1.0, 1.8], device=x.device).view(1, 4, 1, 1)
-    base = calm(first).clamp_min(0) * balance
-    light = 0.18 / base.mean((1, 2, 3), keepdim=True).clamp_min(1e-4)
-    # The slope of the curve that the screen shows.
-    weight = (balance * light * (base * light + 0.02) ** (1 / 2.2 - 1)) ** 2
-    weight = weight * (second < 0.95) * use
-    error = weight * ((mosaic(x) - second) ** 2 - (1 + 1 / split**2) * power)
-    return error.mean((1, 2, 3)) / (weight * power).mean((1, 2, 3)).clamp_min(1e-12)
-
-
 @torch.no_grad()
-def test_photos(net, photos, d):
-    if not len(photos):
-        return float("nan")
+def test_dark(net, dark, d):
+    """What a filter makes of flat dark places that should come out even: the unevenness of
+    16 x 16 pixel areas and of single pixels, against that of the sensor values."""
+    if not len(dark):
+        return float("nan"), float("nan")
     r, out = np.random.default_rng(1), []
-    torch.manual_seed(5)
-    picks = np.linspace(0, len(photos) - 1, min(256, len(photos))).astype(int)
+    picks = np.linspace(0, len(dark) - 1, min(64, len(dark))).astype(int)
     for part in np.array_split(picks, -(-len(picks) // 8)):
-        z, gain, square = (v.to(d) for v in photos.get(part, 256, r))
-        first, second, power = halves(z, gain, square, 0.3)
-        out.append(left(net(first), first, second, power, 0.3, ordinary(z, power)))
-    torch.seed()
-    return float(torch.cat(out).mean())
+        z, level, gain = (v.to(d) for v in dark.get(part, 128, r))
+        z = z - level + level.mean((2, 3), keepdim=True)
+        x = net(z * gain).float() / gain
+        # Areas of one place: the places' own levels differ a little.
+        areas = F.avg_pool2d(x, 16)
+        noise = (z - z.mean((2, 3), keepdim=True)).pow(2).mean((1, 2, 3))
+        spread = lambda v: (v - v.mean((2, 3), keepdim=True)).pow(2).mean((1, 2, 3))
+        out.append(torch.stack([spread(areas) / noise, (spread(x) - spread(areas)) / noise]))
+    return tuple(float(v) for v in torch.cat(out, 1).mean(1).clamp_min(0).sqrt())
 
 
 @torch.no_grad()
@@ -173,8 +168,7 @@ def main():
     p.add_argument("run")
     p.add_argument("--width", type=int, default=48)
     p.add_argument("--batch", type=int, default=16)
-    p.add_argument("--noisy", type=int, default=6)
-    p.add_argument("--weight", type=float, default=1.0, help="of the real photos, against the clean ones")
+    p.add_argument("--real", type=float, default=0.5, help="share of the pictures that get real noise")
     p.add_argument("--side", type=int, default=256)
     p.add_argument("--steps", type=int, default=200000)
     p.add_argument("--rate", type=float, default=3e-4)
@@ -185,9 +179,9 @@ def main():
     run.mkdir(parents=True, exist_ok=True)
     torch.backends.cudnn.benchmark = True
     crops, held = Crops(a.data, False), Crops(a.data, True)
-    photos, held_photos = Photos(a.data, False), Photos(a.data, True)
-    print(len(crops), "crops,", len(held), "for tests;", len(photos), "crops of noisy photos,", len(held_photos), "for tests", flush=True)
-    real = a.noisy if len(photos) else 0
+    dark, held_dark = Dark(a.data, False), Dark(a.data, True)
+    print(len(crops), "crops,", len(held), "for tests; real noise of", len(dark), "photos,", len(held_dark), "for tests", flush=True)
+    real = round(a.real * a.batch) if len(dark) else 0
     net = RawNet(a.width).to(d, memory_format=torch.channels_last)
     print(f"{sum(v.numel() for v in net.parameters()) / 1e6:.1f} M weights", flush=True)
     opt = torch.optim.AdamW(net.parameters(), a.rate, betas=(0.9, 0.99), weight_decay=1e-4)
@@ -199,7 +193,7 @@ def main():
         step = s["step"]
         print("going on at", step, flush=True)
     if step == 0:
-        print("unfiltered:", [f"{s:.2f}" for s in test(None, held, d)], flush=True)
+        print("unfiltered:", [f"{s:.2f}" for s in test(None, held, d)], [f"{v:.4f}" for v in test_dark(plain, held_dark, d)], flush=True)
     r, total, since = np.random.default_rng(step), 0.0, time.time()
     while step < a.steps:
         while (run / "pause").exists():
@@ -211,32 +205,27 @@ def main():
         if r.random() < 0.5: clean = clean.transpose(-1, -2)
         # Other exposures and other light.
         n = clean.shape[0]
-        clean = clean * 2 ** (torch.rand(n, 1, 1, 1, device=d) * 4.5 - 4)
+        clean = clean * 2 ** (torch.rand(n, 1, 1, 1, device=d) * 5.5 - 5)
         clean = (clean * (0.8 + 0.45 * torch.rand(n, 3, 1, 1, device=d))).clamp_max(1)
-        z = noisy(mosaic(clean))
+        z = noisy(mosaic(clean[real:]))
         if real:
-            y, gain, square = (v.to(d, non_blocking=True) for v in photos.get(r.integers(0, len(photos), real), a.side, r))
-            split = float(r.uniform(0.35, 0.8))
-            first, second, power = halves(y, gain, square, split)
-            use = ordinary(y, power)
-            z = torch.cat([z, first])
+            y, level, gain = (v.to(d, non_blocking=True) for v in dark.get(r.integers(0, len(dark), real), a.side // 2, r))
+            first, clean[:real] = transplanted(clean[:real], y, level, gain)
+            z = torch.cat([first, z])
         z = z.to(memory_format=torch.channels_last)
         for g in opt.param_groups:
             g["lr"] = float(a.rate * rate(step))
         with torch.autocast(d, torch.bfloat16, enabled=d == "cuda"):
             x = net(z)
-        x, z, own = x[:n], z[:n], x[n:]
         v = view(clean, r)
         target = shown(clean, *v)
         with torch.no_grad():
             # Every noise level counts alike, not mostly the hopeless ones.
             scale = 1 / (difference(shown(plain(z), *v), target) + 0.02)
         # Areas must keep their brightness and colour, whatever becomes of the detail.
-        areas = lambda p: shown(F.avg_pool2d(p.float(), 16), *v)
-        wide = (areas(x) - areas(clean)).abs().mean((1, 2, 3))
+        areas = lambda p, k: shown(F.avg_pool2d(p.float(), k), *v)
+        wide = sum((areas(x, k) - areas(clean, k)).abs().mean((1, 2, 3)) for k in (8, 16, 32, 64)) / 2
         loss = ((difference(shown(x, *v), target) + wide) * scale).mean()
-        if real:
-            loss = loss + a.weight * left(own.float(), first, second, power, split, use).mean()
         opt.zero_grad(set_to_none=True)
         loss.backward()
         torch.nn.utils.clip_grad_norm_(net.parameters(), 1.0)
@@ -249,7 +238,7 @@ def main():
         total += float(loss.detach()) if step % 20 == 0 else 0
         if step % a.check == 0 or step == a.steps:
             scores = test(ema, held, d)
-            scores = [f"{s:.2f}" for s in scores] + [f"{test_photos(ema, held_photos, d):.4f}"]
+            scores = [f"{s:.2f}" for s in scores] + [f"{v:.4f}" for v in test_dark(ema, held_dark, d)]
             line = f"{step},{total / (a.check / 20):.5f}," + ",".join(scores)
             print(line, f"{(time.time() - since) / a.check * 1000:.0f} ms/step", flush=True)
             with open(run / "log.csv", "a") as f:
