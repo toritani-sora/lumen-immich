@@ -282,13 +282,22 @@ function drawPanel(){
  }
  drawHistogram();drawWheel();syncUndo();fit()
 }
+// Read back every frame, so the browser must not keep it on the graphics chip.
+let pixelCanvas;
 function pixels(size=320){
  if(!preview.naturalWidth)return;
- const c=document.createElement('canvas');c.width=size;c.height=Math.round(size*preview.naturalHeight/preview.naturalWidth)||1;
+ const c=pixelCanvas??=document.createElement('canvas');c.width=size;c.height=Math.round(size*preview.naturalHeight/preview.naturalWidth)||1;
  if(c.height>2400)c.height=2400;
- const ctx=c.getContext('2d');ctx.drawImage(preview,0,0,c.width,c.height);return ctx.getImageData(0,0,c.width,c.height)
+ const ctx=c.getContext('2d',{willReadFrequently:true});ctx.drawImage(preview,0,0,c.width,c.height);return ctx.getImageData(0,0,c.width,c.height)
+}
+// While a slider moves, the photo comes first and the histogram follows it a
+// few times a second.
+let histogramTimer=0;
+function histogramSoon(){
+ if(!histogramTimer)histogramTimer=setTimeout(drawHistogram,pocket?200:60)
 }
 function drawHistogram(){
+ clearTimeout(histogramTimer);histogramTimer=0;
  const c=$('#hist');if(!c||!preview.naturalWidth)return;
  const g=c.getContext('2d'),W=c.width,H=c.height,d=pixels().data;
  g.clearRect(0,0,W,H);

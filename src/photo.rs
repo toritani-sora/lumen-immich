@@ -546,6 +546,16 @@ impl Studio {
             self.original(p)?
         };
         let edge = if preview { 1200 } else { 380 };
+        // Developing a RAW for the list takes a phone about a second, and the
+        // list asks again whenever it opens.
+        let stored = fs::metadata(&path).ok().and_then(|m| {
+            let changed = m.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?;
+            let (id, at, size) = (text(p, "id"), changed.as_nanos(), m.len());
+            Some(self.cache.join(format!("{id}-{edge}-{at:x}-{size:x}.plain1.jpg")))
+        });
+        if let Some(bytes) = stored.as_ref().and_then(|f| fs::read(f).ok()) {
+            return Ok((bytes, mime));
+        }
         let rgb = if p["raw"] != true
             && matches!(
                 path.extension().and_then(|v| v.to_str()),
@@ -561,7 +571,15 @@ impl Studio {
         } else {
             as_rgb(&engine::render(&path, &json!({}), edge)?, edge)?
         };
-        Ok((jpg(&rgb, 90, None)?, mime))
+        let bytes = jpg(&rgb, 90, None)?;
+        if let Some(file) = stored {
+            // Without room for the copy, the picture is still shown.
+            let _ = NamedTempFile::new_in(&self.cache).and_then(|mut tmp| {
+                tmp.write_all(&bytes)?;
+                tmp.persist(file).map_err(|e| e.error)
+            });
+        }
+        Ok((bytes, mime))
     }
     /// POST /api/render returns a single JPEG by default. With nodeThumbs:true
     /// and a nonempty graph the binary body is [u32 LE main JPEG length][main
@@ -837,7 +855,8 @@ impl Studio {
                     || s.ends_with(".naf64.u16")
                     || s.ends_with(".lumen1.u16")
                     || s.ends_with(".naf64.npy")
-                    || s.ends_with(".preview.jpg"))
+                    || s.ends_with(".preview.jpg")
+                    || s.ends_with(".plain1.jpg"))
             {
                 fs::remove_file(file.path())?;
             } else {
@@ -933,6 +952,34 @@ mod clean_tests {
         assert!(before > 10., "{before}");
         assert!(exact < before / 4. && live < before / 4., "{before} {exact} {live}");
         assert!(app.progress.lock().is_empty());
+        Ok(())
+    }
+
+    /// The list asks for the same picture each time it opens. Only the first
+    /// time is it developed; clearing the cache removes the copy.
+    #[test]
+    fn a_list_picture_is_developed_once() -> Result<()> {
+        let dir = TempDir::new()?;
+        fs::create_dir(dir.path().join("samples"))?;
+        let file = dir.path().join("samples/00_grey.png");
+        RgbImage::from_pixel(600, 400, image::Rgb([90; 3])).save(&file)?;
+        let app = Studio::init(dir.path().into(), dir.path().join("profile"))?;
+        let copies = || -> Result<Vec<PathBuf>> {
+            let all = fs::read_dir(&app.cache)?.map(|f| Ok(f?.path())).collect::<Result<Vec<_>>>()?;
+            Ok(all.into_iter().filter(|f| f.to_string_lossy().ends_with(".plain1.jpg")).collect())
+        };
+        let photo = app.photo("s00")?;
+        let (first, _) = app.thumbnail(&photo, false)?;
+        let stored = copies()?;
+        assert_eq!(stored.len(), 1);
+        assert_eq!(fs::read(&stored[0])?, first);
+        fs::write(&stored[0], b"kept")?;
+        assert_eq!(app.thumbnail(&photo, false)?.0, b"kept");
+        // Another file under the same name is not mistaken for the old one.
+        RgbImage::from_pixel(640, 400, image::Rgb([200; 3])).save(&file)?;
+        assert_ne!(app.thumbnail(&photo, false)?.0, b"kept");
+        app.cached_bytes(true)?;
+        assert!(copies()?.is_empty());
         Ok(())
     }
 }

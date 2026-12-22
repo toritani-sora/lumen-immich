@@ -400,7 +400,10 @@ function resetPreview(){
 async function loadPreview(p,plain=false){
  const seq=++previewSeq,valid=()=>seq===previewSeq&&p===S.photo&&!S.grid;
  const full=thumb(p)+'?preview=true';
- const sources=new Set([plain?full:previewSource(p),full,thumb(p)]);
+ // A phone that develops by itself would develop its own photo a second time
+ // for the larger stand-in, just when the photo itself is being developed.
+ const small=deviceLocal&&p.source!=='cloud'&&!S.cull;
+ const sources=new Set(small?[thumbEdits.get(p.id)||thumb(p)]:[plain?full:previewSource(p),full,thumb(p)]);
  preview.alt=p.name;
  for(const src of sources){
   preview.src=src;
@@ -422,6 +425,9 @@ async function loadPreview(p,plain=false){
 // shows a full-size frame from the same session at once, then the 16-bit render
 // that exports use.
 let shownSeq=0,queuedPaint=null,liveOnScreen=false,liveRunning=false,exactRunning=0;
+// Drawing a frame takes time on a phone. The next one is developed meanwhile,
+// and waits here if it is ready first.
+let liveDrawn=Promise.resolve();
 // The photo whose noise is being removed; the next exact render need not wait for it.
 let cleaningId='';
 function schedule(delay=100,force=false,live=false){
@@ -463,7 +469,18 @@ async function paint(seq,live=false){
  const edge=live===true&&(pocket||S.zoom<1)?liveEdge(full):full;
  const inspect=tool==='mask'&&S.inspect&&settings.layers?.[S.layer]?2000+S.layer:tool==='edit'&&S.pointView&&settings.pointColors?.[S.point||0]?1000+(S.point||0):-1;
  const gradeView=tool==='gradePage'&&GradePage.previewSettings(settings);
- let pendingUrl='';
+ let pendingUrl='',held=true,drawn=()=>{};
+ // Let the next frame start: a live one as soon as this one is developed.
+ const release=()=>{
+  if(!held)return;
+  held=false;
+  if(live)liveRunning=false;else {exactRunning--;cleaningId=''}
+  rendering=liveRunning||exactRunning>0;
+  if(!live&&!exactRunning)busy();
+  const next=queuedPaint;queuedPaint=null;
+  if(next&&next.seq===renderSeq)setTimeout(()=>paint(next.seq,next.live).catch(failed));
+  else if(live==='sharp'&&seq===renderSeq)setTimeout(()=>schedule(0))
+ };
  const img=new Image();
  if(!live)busy(settings.ai||settings.denoise?'ノイズ除去中':p.source==='cloud'?'オリジナルを現像中':'現像中',450);
  try{
@@ -473,6 +490,10 @@ async function paint(seq,live=false){
   let blob=await api('render/'+p.id,{edits:settings,edge,inspect,nodeThumbs,thumbnail:!live&&tool!=='crop'&&!gradeView,
    live:!!live,liveEdge:live?0:(pocket||S.zoom<1?liveEdge(full):0)},true);
   if(live===true&&edge)liveTook(performance.now()-started);
+  if(live){
+   const before=liveDrawn;liveDrawn=new Promise(done=>drawn=done);
+   await before;release()
+  }
   if(!valid())return;
   if(nodeThumbs)blob=await GradePage.unpack(blob,settings.gradeGraph.nodes,valid);
   if(!valid())return;
@@ -489,17 +510,13 @@ async function paint(seq,live=false){
   return
  }finally{
   if(pendingUrl)URL.revokeObjectURL(pendingUrl);
-  if(live)liveRunning=false;else {exactRunning--;cleaningId=''}
-  rendering=liveRunning||exactRunning>0;
-  if(!live&&!exactRunning)busy();
-  const next=queuedPaint;queuedPaint=null;
-  if(next&&next.seq===renderSeq)setTimeout(()=>paint(next.seq,next.live).catch(failed));
-  else if(live==='sharp'&&seq===renderSeq)setTimeout(()=>schedule(0))
+  drawn();release()
  }
  const locked=rawLocked();
  clearPhotoIssue();renderedAt=live?-1:seq;liveOnScreen=!!live;box.hidden=false;
  if(locked){drawRail();drawPanel();drawControls()}
- fit();drawHistogram();drawOverlay();if(pocket)phoneStatus();
+ fit();if(live)histogramSoon();else drawHistogram();
+ if(pocket)phoneStatus();
  if(live)return;
  // Metadata and development both need the original. Start metadata only after
  // a successful render so an unavailable file triggers just one download.
