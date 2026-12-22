@@ -18,6 +18,7 @@ use std::{
     sync::{Arc, atomic::AtomicBool},
 };
 
+const RAW_MODEL: &str = "lumen-raw.onnx";
 pub struct Studio {
     pub root: PathBuf,
     pub home: PathBuf,
@@ -223,6 +224,10 @@ impl Studio {
                 original TEXT NOT NULL, applied_hash TEXT NOT NULL
             );")?;
         samples(&root, &db)?;
+        lumen_engine::raw_cleaner(
+            &root.join("models").join(RAW_MODEL),
+            &cache.join("raw-model"),
+        );
         strip_straight_curves(&db)?;
         let result = load_config(&home.join("connection.dat")).and_then(|cred| {
             cred.map(|(url, key)| ImmichClient::new(&url, &key))
@@ -250,7 +255,7 @@ impl Studio {
     }
     /// The network that cleans RAW photos. It needs no ONNX Runtime.
     pub(crate) fn raw_model(&self) -> PathBuf {
-        self.root.join("models").join("lumen-raw.onnx")
+        self.root.join("models").join(RAW_MODEL)
     }
     pub fn status(&self) -> Result<V> {
         let (c, warning) = &*self.connection.read();

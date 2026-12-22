@@ -69,7 +69,7 @@ function colorPanel(){
  const s=S.s;
  const wb=(!s.temp&&!s.tint&&!s.tempKelvin)?'as':'manual';
  return `<div class="sub"><span>ホワイトバランス</span>${panelSelect('wb',[['as','撮影時'],['manual','カスタム'],['auto','自動'],['day','昼光'],['cloud','曇天'],['shadow','日陰'],['tungsten','白熱灯'],['fluor','蛍光灯']],wb,'ホワイトバランス')}${btn('picker','pipette','写真内の無彩色をクリック',S.picker)}</div>`+
- (s.tempKelvin||(S.photo.raw&&S.photo.wb?.scale==='kelvin'&&!s.ai&&!s.temp)?slider('tempKelvin','色温度 (K)',2000,15000,10,Math.round(S.photo.wb?.temp||6500),'#4889ff,#b1bdc1,#f4cc48'):slider('temp','色温度',-100,100,1,0,'#4889ff,#b1bdc1,#f4cc48'))+
+ (s.tempKelvin||(S.photo.raw&&S.photo.wb?.scale==='kelvin'&&!s.temp)?slider('tempKelvin','色温度 (K)',2000,15000,10,Math.round(S.photo.wb?.temp||6500),'#4889ff,#b1bdc1,#f4cc48'):slider('temp','色温度',-100,100,1,0,'#4889ff,#b1bdc1,#f4cc48'))+
  slider('tint','色かぶり補正',-100,100,1,0,'#5abc54,#aaabb4,#ed64df')+
  slider('vibrance','自然な彩度',-100,100,1,0,'#777,#a6aaa9,#f2959d,#f3e48c,#90dee9')+
  slider('saturation','彩度',-100,100,1,0,'#777,#aaa,#d77f86,#d6bd78,#72b37f,#5495ed')

@@ -1147,11 +1147,8 @@ impl Lumen {
         } else {
             "manual"
         };
-        let use_kelvin = kelvin != 0.
-            || (p["raw"] == true
-                && p["wb"]["scale"] == "kelvin"
-                && self.value("ai", 0.) <= 0.
-                && temp == 0.);
+        let use_kelvin =
+            kelvin != 0. || (p["raw"] == true && p["wb"]["scale"] == "kelvin" && temp == 0.);
         let mut rows = vec![self.list(
             "wb",
             "ホワイトバランス",

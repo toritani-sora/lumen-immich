@@ -52,7 +52,7 @@ class RawNet(nn.Module):
                 self.skip.weight[4 + k, 1:3] = 0.5
                 self.skip.weight[8 + k, 3] = 1
 
-    def forward(self, z):
+    def features(self, z):
         x, kept = self.head(z), []
         for run, wider in zip(self.down, self.wider):
             x = run(x)
@@ -61,6 +61,10 @@ class RawNet(nn.Module):
         x = self.deep(x)
         for i in reversed(range(len(kept))):
             x = self.back[i](self.join[i](torch.cat([self.up[i](x), kept[i]], 1)))
+        return x
+
+    def forward(self, z):
+        x = self.features(z)
         if torch.is_autocast_enabled(z.device.type):
             # The result itself needs full precision.
             with torch.autocast(z.device.type, enabled=False):
