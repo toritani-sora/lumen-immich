@@ -1,11 +1,15 @@
-"""Cuts clean training pictures out of low-ISO Bayer RAWs.
+"""Cuts training pictures out of Bayer RAWs.
 
 python prepare.py OUT --photos DIR... [--camera ILCE-7M4] [--iso 400] [--most 400] [--each 48]
+python prepare.py OUT --noisy --name high --photos DIR... [--iso 3200] [--most 3000] [--each 24]
 
-The originals are only read. OUT gets NAME.u16 (crops of linear camera RGB, square
-root coded, SIZE x SIZE x 3) and NAME.json. Nothing in them is ever uploaded.
+The first form takes photos up to that ISO as clean pictures: OUT gets NAME.u16 (crops
+of linear camera RGB, square root coded, SIZE x SIZE x 3) and NAME.json. The second
+takes photos from that ISO on as they are, for noise.halves(): NAME.u16 holds sensor
+values (SIZE x SIZE, R at the top left) and NAME.json the noise of each photo. The
+originals are only read. Nothing in OUT is ever uploaded.
 """
-import argparse, json, os, random, struct
+import argparse, hashlib, json, os, random, struct
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
@@ -102,44 +106,168 @@ def crops(job):
         return path, None, repr(e)[:200]
 
 
+def noise_of(cells):
+    """Gain and squared read noise of sensor values [4, h, w] with white at 1: the
+    variance of the noise is gain x signal + the square."""
+    signal, power, rough = [], [], []
+    for p in cells:
+        h, w = (v // 16 * 16 for v in p.shape)
+        q = p[:h, :w].reshape(h // 2, 2, w // 2, 2)
+        fine = (q[:, 0, :, 0] - q[:, 1, :, 0] - q[:, 0, :, 1] + q[:, 1, :, 1]) / 2
+        mean = q.mean((1, 3))
+        block = lambda x: x.reshape(h // 16, 8, w // 16, 8)
+        signal.append(block(mean).mean((1, 3)).ravel())
+        power.append((block(fine) ** 2).mean((1, 3)).ravel())
+        # Structure is looked for in the coarse waves and noise measured in the fine ones.
+        rough.append(block(mean).var((1, 3)).ravel())
+    signal, power, rough = (np.concatenate(v) for v in (signal, power, rough))
+    use = signal < 0.7
+    signal, power, rough = signal[use], power[use], rough[use]
+    order = np.argsort(signal)
+    points = []
+    for part in np.array_split(order, 24):
+        if len(part) >= 40:
+            calm = part[np.argsort(rough[part])[: max(20, len(part) // 5)]]
+            points.append((signal[calm].mean(), power[calm].mean()))
+    x, y = np.array(points).T
+    gain, square = 0.0, 0.0
+    weight = 1 / y
+    for _ in range(5):
+        m = np.stack([x, np.ones_like(x)], 1) * weight[:, None]
+        gain, square = np.linalg.lstsq(m, y * weight, rcond=None)[0]
+        weight = 1 / np.maximum(gain * x + square, y.min() * 0.5)
+    return float(gain), float(square)
+
+
+def noisy_crops(job):
+    path, each, seed = job
+    try:
+        import rawpy
+
+        r = random.Random(seed)
+        with rawpy.imread(path) as raw:
+            pattern = raw.raw_pattern
+            if pattern is None or pattern.shape != (2, 2) or raw.num_colors != 3:
+                return path, None, "not Bayer"
+            m = raw.raw_image_visible.copy()
+            black, white = np.mean(raw.black_level_per_channel), float(raw.white_level)
+            if np.ptp(raw.black_level_per_channel) > 1:
+                return path, None, "black levels differ"
+        y, x = (int(v) for v in np.argwhere(pattern == 0)[0])
+        if pattern[1 - y, 1 - x] != 2:
+            return path, None, "not Bayer"
+        m = m[y:, x:]
+        m = m[: m.shape[0] // 2 * 2, : m.shape[1] // 2 * 2]
+        f = (m.astype(np.float32) - black) / (white - black)
+        cells = np.stack([f[::2, ::2], f[::2, 1::2], f[1::2, ::2], f[1::2, 1::2]])
+        gain, square = noise_of(cells)
+        # Busy places are found in a picture an eighth as large, with less noise.
+        h, w = (v // 8 for v in cells.shape[1:])
+        small = cells[1:3, : h * 8, : w * 8].mean(0).reshape(h, 8, w, 8).mean((1, 3))
+        tries, n = [], SIZE // 16
+        for _ in range(each * 6):
+            y, x = r.randrange(h - n), r.randrange(w - n)
+            c = small[y : y + n, x : x + n]
+            if (c > 0.9).mean() > 0.1:
+                continue
+            busy = (np.abs(np.diff(c, axis=0)).mean() + np.abs(np.diff(c, axis=1)).mean()) / (c.mean() + 0.002)
+            tries.append((busy, y * 16, x * 16))
+        tries.sort(reverse=True)
+        busy, calm = tries[: len(tries) // 2], tries[len(tries) // 2 :]
+        places = r.sample(busy, min(len(busy), each - each // 4)) + r.sample(calm, min(len(calm), each // 4))
+        if not places:
+            return path, None, "no usable place"
+        out = np.stack([m[y : y + SIZE, x : x + SIZE] for _, y, x in places]).astype(np.uint16)
+        return path, (out, float(black), white, gain, square), None
+    except Exception as e:  # one broken file must not end the run
+        return path, None, repr(e)[:200]
+
+
+def settle(about):
+    """One photo says little about its noise. All of a camera together say it well: the
+    gain grows with the ISO, and the read noise, in electrons, is alike at high ISO."""
+    for model in {v["model"] for v in about}:
+        mine = [v for v in about if v["model"] == model]
+        share = float(np.median([v["gain"] / v["iso"] for v in mine]))
+        print(f"{model}: gain {share:.3e} x ISO")
+        for iso in sorted({v["iso"] for v in mine}):
+            these = [v for v in mine if v["iso"] == iso]
+            ratio = np.array([v["gain"] / iso / share for v in these])
+            read = np.array([max(v["square"], 0) ** 0.5 / (share * iso) for v in these])
+            print(f"  ISO {iso}: {len(these)} photos, gain {np.median(ratio):.3f} (10-90 %: {np.quantile(ratio, 0.1):.3f}-{np.quantile(ratio, 0.9):.3f}), read noise {np.median(read):.2f} electrons")
+        read = float(np.median([max(v["square"], 0) ** 0.5 / (share * v["iso"]) for v in mine]))
+        for v in mine:
+            v["measured"] = [v["gain"], v["square"]]
+            v["gain"] = share * v["iso"]
+            v["square"] = (read * v["gain"]) ** 2
+    return about
+
+
+def same(path):
+    """Equal for copies of one file."""
+    with open(path, "rb") as f:
+        return os.path.getsize(path), hashlib.md5(f.read(1 << 18)).digest()
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("out")
     p.add_argument("--name", default="own")
     p.add_argument("--photos", nargs="+", required=True)
     p.add_argument("--camera", default="", help="only this model")
-    p.add_argument("--iso", type=int, default=400)
-    p.add_argument("--most", type=int, default=400)
-    p.add_argument("--each", type=int, default=48)
+    p.add_argument("--noisy", action="store_true", help="take photos from this ISO on, with their noise")
+    p.add_argument("--iso", type=int, help="400, with --noisy 3200")
+    p.add_argument("--most", type=int, help="photos: 400, with --noisy 3000")
+    p.add_argument("--each", type=int, help="crops of a photo: 48, with --noisy 24")
+    p.add_argument("--leave", help="a text file with the names of photos to leave out, one per line")
     p.add_argument("--workers", type=int, default=8)
     a = p.parse_args()
+    for name, clean, noisy in ("iso", 400, 3200), ("most", 400, 3000), ("each", 48, 24):
+        if getattr(a, name) is None:
+            setattr(a, name, noisy if a.noisy else clean)
+    leave = set(Path(a.leave).read_text(encoding="utf-8").split("\n")) if a.leave else set()
+    leave = {v.strip().lower() for v in leave}
     files = [str(f) for d in a.photos for f in sorted(Path(d).rglob("*")) if f.suffix.lower() in RAWS]
     print(len(files), "RAW files", flush=True)
-    good = []
+    good, seen = [], set()
     for f in files:
+        if Path(f).name.lower() in leave:
+            continue
         try:
             e = exif(f)
+            iso = e.get("iso", 0)
+            if a.camera not in e.get("model", "") or not (iso >= a.iso if a.noisy else 0 < iso <= a.iso):
+                continue
+            key = same(f)
         except OSError:
             continue
-        if 0 < e.get("iso", 0) <= a.iso and a.camera in e.get("model", ""):
-            good.append(f)
+        if key not in seen:
+            seen.add(key)
+            good.append((f, iso, e.get("model", "")))
+    print(len(good), "with", "high" if a.noisy else "low", "ISO", flush=True)
     # Series of nearly the same picture stand next to each other: take every nth.
-    print(len(good), "with low ISO", flush=True)
     if len(good) > a.most:
         good = [good[i * len(good) // a.most] for i in range(a.most)]
     os.makedirs(a.out, exist_ok=True)
-    n, photos = 0, []
+    n, photos, about = 0, [], []
     with open(Path(a.out) / f"{a.name}.u16", "wb") as f, ProcessPoolExecutor(a.workers) as pool:
-        for i, (path, c, why) in enumerate(pool.map(crops, [(g, a.each, k) for k, g in enumerate(good)])):
+        jobs = [(g[0], a.each, k) for k, g in enumerate(good)]
+        for i, (path, c, why) in enumerate(pool.map(noisy_crops if a.noisy else crops, jobs)):
             if c is None:
                 print("skipped:", why, flush=True)
                 continue
+            if a.noisy:
+                c, black, white, gain, square = c
+                about.append({"iso": good[i][1], "model": good[i][2], "black": black, "white": white, "gain": gain, "square": square})
             f.write(c.tobytes())
             photos.append([n, len(c)])
             n += len(c)
             if i % 20 == 0:
                 print(i, "photos", n, "crops", flush=True)
-    (Path(a.out) / f"{a.name}.json").write_text(json.dumps({"size": SIZE, "count": n, "photos": photos}))
+    info = {"size": SIZE, "count": n, "photos": photos}
+    if a.noisy:
+        info |= {"noisy": True, "about": settle(about)}
+    (Path(a.out) / f"{a.name}.json").write_text(json.dumps(info))
     print("done:", len(photos), "photos,", n, "crops")
 
 
