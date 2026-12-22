@@ -273,6 +273,10 @@ async fn write(State(s): State<App>, Route(path): Route<String>, Json(body): Jso
                 Export::Cloud(v) => v,
                 Export::Local(file) => return file_response(file),
             },
+            "stop" => {
+                s.stop_cleaning(|uid| uid == id);
+                json!({})
+            }
             "render" => {
                 let (data, mime) = s.preview(id, &body)?;
                 let mut res = bytes(data, mime);

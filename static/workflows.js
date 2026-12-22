@@ -104,7 +104,7 @@ const editGroups=[
  ['カラーノード',['gradeGraph']],
  ['効果',['texture','clarity','dehaze','vignette','vignetteMidpoint','vignetteFeather','vignetteRoundness','grain','grainSize','grainRoughness']],
  ['光彩',['glow','glowStyle','radius']],['シャープ',['sharpen','sharpenRadius','sharpenDetail','sharpenMasking']],
- ['ノイズ軽減',['noise','colorNoise']],['AI ノイズ除去',['ai']],
+ ['ノイズ軽減',['noise','colorNoise']],['ノイズ除去',['denoise']],['AI ノイズ除去',['ai']],
  ['レンズ補正',['removeCA','lensProfile','distortion','vignetting','caRed','caBlue']],
  ['レンズぼかし',['blur','focus','lensBlur','bokeh','blurTransition','focusShape']],
  ['ジオメトリ',['vertical','horizontal','aspect','scale','offsetX','offsetY']],

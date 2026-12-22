@@ -117,7 +117,7 @@ function grade(){
 }
 function editPanel(){
  const s=S.s;
- let quick=btn('auto','wand-sparkles','自動補正',false,'自動')+btn('bw',null,'白黒（V）',s.bw,'白黒')+btn('jumpAI','sparkles','AI ノイズ除去',!!s.ai,'ノイズ除去');
+ let quick=btn('auto','wand-sparkles','自動補正',false,'自動')+btn('bw',null,'白黒（V）',s.bw,'白黒')+btn('jumpAI','sparkles','ノイズ除去',!!(s.ai||s.denoise),'ノイズ除去');
  return title('編集',(pocket?'':btn('gradePage','palette','カラー  ·  ノードで現像（Shift+6）',false,'カラー','','gradeStart'))+btn('scope','gauge',S.scope?'ヒストグラム':'ベクトルスコープ',S.scope)+btn('reset','rotate-ccw','すべての編集を初期化')+btn('moreTools','ellipsis','編集オプション'))+
  (prefs.hist===false?'':`<div class="hist"><canvas id="hist" width="512" height="160" title="左右にドラッグして階調を調整"></canvas>${S.scope?'':btn('clipLo','triangle','シャドウのクリッピング',S.clipLo)+btn('clipHi','triangle','ハイライトのクリッピング',S.clipHi,'','','right')}<div class="between small" id="histInfo">${photoLine()}</div></div>`)+
  `<div class="row quick">${quick}</div><div class="row profile"><span>プロファイル</span>${panelSelect('profile',profileNames,s.profile||'color','プロファイル')}${btn('tool','grid-2x2','プリセット',false,'','presets')}</div>`+
@@ -128,7 +128,7 @@ function editPanel(){
  slider('vignetteMidpoint','中心点',0,100,1,50)+slider('vignetteFeather','ぼかし',0,100,1,50)+slider('vignetteRoundness','丸み')+
  slider('grain','粒子',0)+slider('grainSize','サイズ',0,100,1,25)+slider('grainRoughness','粗さ',0,100,1,50))+
  group('glow','光彩',panelSelect('glowStyle',[['bloom','ブルーム'],['halation','ハレーション'],['diffuse','拡散']],s.glowStyle,'スタイル')+'<br><br>'+slider('glow','適用量',0)+slider('radius','半径',1,100,1,35))+
- group('detail','ディテール',`<div class="section"><div class="between"><b>AI ノイズ除去</b>${btn('ai','sparkles',s.ai?'オフ':'適用',!!s.ai,s.ai?'オフ':'適用','','outline')}</div><div class="note">${esc(S.server.ai.model)} · ${esc(S.server.ai.device||'使用不可')}</div>${slider('ai','適用量',0)}<div class="small">原寸で処理します。初回は時間がかかります。</div></div>`+
+ group('detail','ディテール',`<div class="section"><div class="between"><b>ノイズ除去</b>${btn('denoise','sparkles',s.denoise?'オフ':'適用',!!s.denoise,s.denoise?'オフ':'適用','','outline')}</div><div class="note">Lumen 方式 · 写真ごとにノイズを測定 · モデル不要</div>${slider('denoise','適用量',0)}<div class="small">原寸で処理します。初回は時間がかかります。AI ノイズ除去とは、どちらか一方を使います。</div></div><div class="section"><div class="between"><b>AI ノイズ除去</b>${btn('ai','sparkles',s.ai?'オフ':'適用',!!s.ai,s.ai?'オフ':'適用','','outline')}</div><div class="note">${esc(S.server.ai.model)} · ${esc(S.server.ai.device||'使用不可')}</div>${slider('ai','適用量',0)}<div class="small">原寸で処理します。初回は時間がかかります。</div></div>`+
  slider('sharpen','シャープ',0,150)+slider('sharpenRadius','半径',.5,3,.1,1)+slider('sharpenDetail','ディテール',0,100,1,25)+slider('sharpenMasking','マスク',0)+slider('noise','輝度ノイズ軽減',0)+slider('colorNoise','カラーノイズ軽減',0))+
  group('optics','レンズ',check('removeCA','色収差を除去')+check('lensProfile','レンズ補正を使用')+`<p class="note">${S.photo.hasLensProfile?'対応プロファイルあり':'Lensfun に一致するレンズ情報がある場合に適用します。'}</p>`+
  slider('distortion','ゆがみ')+slider('vignetting','周辺減光')+slider('caRed','赤の色収差')+slider('caBlue','青の色収差'))+

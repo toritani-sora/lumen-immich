@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "Lumen"
-version = "1.10.0"
+version = "1.11.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -26,6 +26,7 @@ dependencies = [
  "jpeg-encoder 0.7.1",
  "jxl-oxide",
  "lumen-ai",
+ "lumen-denoise",
  "lumen-engine",
  "lumen-immich",
  "parking_lot",
@@ -4804,6 +4805,13 @@ dependencies = [
  "rayon",
  "serde_json",
  "sha2 0.10.9",
+]
+
+[[package]]
+name = "lumen-denoise"
+version = "0.1.0"
+dependencies = [
+ "rayon",
 ]
 
 [[package]]

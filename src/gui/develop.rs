@@ -94,6 +94,7 @@ fn group_keys(id: &str) -> Vec<String> {
         ],
         "glow" => &["glow", "radius", "glowStyle"],
         "detail" => &[
+            "denoise",
             "ai",
             "sharpen",
             "sharpenRadius",
@@ -395,6 +396,15 @@ impl Lumen {
                 s.key.clone(),
                 json!((rounded as f64 * scale).round() / scale),
             );
+        }
+        // One noise reduction at a time.
+        let other = match s.key.as_str() {
+            "ai" => "denoise",
+            "denoise" => "ai",
+            _ => "",
+        };
+        if rounded > 0. && e.contains_key(other) {
+            e.remove(other);
         }
         if done {
             self.commit(s.name);
@@ -924,12 +934,17 @@ impl Lumen {
                         text(ai, "model"),
                         ai["device"].as_str().unwrap_or("使用不可")
                     );
-                    let mut rows = vec![
+                    let small = |t: String| {
                         div()
                             .text_xs()
                             .text_color(rgb(DIM()))
-                            .child(note)
-                            .into_any_element(),
+                            .child(t)
+                            .into_any_element()
+                    };
+                    let mut rows = vec![
+                        small("Lumen 方式 · 写真ごとにノイズを測定 · モデル不要".into()),
+                        me.slider(positive("denoise", "ノイズ除去", 0.), cx),
+                        small(note),
                     ];
                     for s in [
                         positive("ai", "AI ノイズ除去", 0.),
@@ -1040,10 +1055,11 @@ impl Lumen {
             .into_any_element()
     }
 
-    /// Auto tone, black and white, and AI noise reduction.
+    /// Auto tone, black and white, and noise reduction.
     fn quick_actions(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let bw = self.flag("bw");
         let ai = self.value("ai", 0.) > 0.;
+        let denoise = self.value("denoise", 0.) > 0.;
         div()
             .flex()
             .flex_row()
@@ -1073,6 +1089,19 @@ impl Lumen {
                     });
                 })),
             )
+            .child(
+                button("denoise", "ノイズ除去", denoise).on_click(cx.listener(
+                    move |v, _, window, cx| {
+                        v.sections.insert("detail");
+                        v.patch("ノイズ除去", window, cx, |e| {
+                            e.insert("denoise".into(), json!(if denoise { 0 } else { 100 }));
+                            if !denoise {
+                                e.insert("ai".into(), json!(0));
+                            }
+                        });
+                    },
+                )),
+            )
             .child(button("ai", "AI ノイズ除去", ai).on_click(cx.listener(
                 move |v, _, window, cx| {
                     if v.status["ai"]["available"] == false {
@@ -1088,6 +1117,9 @@ impl Lumen {
                     v.sections.insert("detail");
                     v.patch("AI ノイズ除去", window, cx, |e| {
                         e.insert("ai".into(), json!(if ai { 0 } else { 50 }));
+                        if !ai {
+                            e.insert("denoise".into(), json!(0));
+                        }
                     });
                 },
             )))

@@ -13,6 +13,7 @@ use std::{
     fs,
     io::{BufReader, BufWriter, Read, Write},
     path::{Path, PathBuf},
+    sync::{Arc, atomic::Ordering::Relaxed},
 };
 use tempfile::{NamedTempFile, TempDir};
 
@@ -20,7 +21,7 @@ use tempfile::{NamedTempFile, TempDir};
 pub struct RenderCache {
     // Only the current photo stays decoded. All other frames are released when
     // the next original is loaded. Never reuse a preview for full-size output.
-    ai: Option<(String, Frame, Frame)>,
+    clean: Option<(String, Frame, Frame)>,
     developed: Option<(String, Frame)>,
 }
 fn dims(w: u32, h: u32, edge: u32) -> (u32, u32) {
@@ -129,55 +130,173 @@ fn cached_frame(path: &Path, w: u32, h: u32) -> Option<Frame> {
     file.read_exact(bytemuck::cast_slice_mut(&mut buf)).ok()?;
     Frame::from_raw(w, h, buf)
 }
+/// The noise reduction applied to the developed original, before the other edits.
+#[derive(Clone, Copy, PartialEq)]
+enum Cleaner {
+    /// The NAFNet model.
+    Ai,
+    /// Lumen's own method (rust/denoise), which needs no model.
+    Lumen,
+}
+/// The noise reduction in use and its amount. The AI model comes first: the
+/// screens switch one off when the other is turned on.
+fn cleaner(s: &V) -> Option<(Cleaner, f32)> {
+    let amount = |k: &str| s[k].as_f64().unwrap_or_default() as f32;
+    if amount("ai") > 0. {
+        Some((Cleaner::Ai, amount("ai")))
+    } else if amount("denoise") > 0. {
+        Some((Cleaner::Lumen, amount("denoise")))
+    } else {
+        None
+    }
+}
+/// Names one cleaned original, in memory and in the cache folder.
+fn clean_name(p: &V, s: &V, by: Cleaner) -> String {
+    let (lens, ca) = (s["lensProfile"] == true, s["removeCA"] == true);
+    let kind = match by {
+        Cleaner::Ai => "naf64",
+        Cleaner::Lumen => "lumen1",
+    };
+    format!("{}-{}{}.{kind}.u16", text(p, "file"), lens as u8, ca as u8)
+}
+/// A cleaned photo at preview size. Live frames mix it with the noisy one and
+/// develop the mixture like a photo of its own.
+pub(crate) struct Cleaned {
+    name: String,
+    raw: Frame,
+    clean: Frame,
+    /// Amount and size of the mixture last written, and its file.
+    base: Option<(f32, u32, tempfile::TempPath)>,
+}
+const CLEANED_EDGE: u32 = 2048;
+
+fn mix(mut raw: Frame, clean: &Frame, amount: f32) -> Frame {
+    let t = (amount * 0.01).clamp(0., 1.);
+    raw.par_iter_mut()
+        .zip(clean.as_raw().par_iter())
+        .for_each(|(x, y)| *x = (*x as f32 + (*y as f32 - *x as f32) * t).round() as u16);
+    raw
+}
+/// The photo without its noise, as an image file for live frames. `None` until
+/// the exact render has cleaned it once.
+fn live_base(app: &Studio, name: &str, amount: f32, edge: u32) -> Result<Option<PathBuf>> {
+    let mut slot = app.cleaned.lock();
+    let Some(c) = slot.as_mut().filter(|c| c.name == name) else {
+        return Ok(None);
+    };
+    let edge = if edge == 0 { CLEANED_EDGE } else { edge.min(CLEANED_EDGE) };
+    if c.base.as_ref().is_none_or(|(a, e, _)| (*a, *e) != (amount, edge)) {
+        let base = mix(resized(&c.raw, edge)?, &resized(&c.clean, edge)?, amount);
+        let file = tempfile::Builder::new().suffix(".tif").tempfile_in(&app.cache)?;
+        base.save_with_format(file.path(), ImageFormat::Tiff)?;
+        c.base = Some((amount, edge, file.into_temp_path()));
+    }
+    Ok(c.base.as_ref().map(|(_, _, path)| path.to_path_buf()))
+}
+/// The settings left for a cleaned original, which is no longer a RAW: optics
+/// are done, and an absolute temperature becomes relative to the camera's.
+fn after_cleaning(p: &V, path: &Path, lc: &mut V) -> Result<()> {
+    let kelvin = lc["tempKelvin"].as_f64().filter(|k| *k > 0.);
+    let shot = match kelvin {
+        Some(_) if p["raw"] == true => engine::metadata(path)?["wb"]["temp"].as_f64(),
+        _ => None,
+    };
+    let obj = lc.as_object_mut().context("編集設定の形式が無効です。")?;
+    for k in ["ai", "denoise", "lensProfile", "removeCA"] {
+        obj.remove(k);
+    }
+    if let (Some(kelvin), Some(shot)) = (kelvin, shot.filter(|v| *v > 0.)) {
+        obj.remove("tempKelvin");
+        // 0.8 mired per unit, as in the engine's settings.
+        let temp = (1e6 / shot - 1e6 / kelvin) / 0.8;
+        obj.insert("temp".into(), json!(temp.clamp(-100., 100.)));
+    }
+    Ok(())
+}
+#[allow(clippy::too_many_arguments)]
 fn originals(
     app: &Studio,
     cache: &mut RenderCache,
     p: &V,
     path: &Path,
     s: &V,
+    by: Cleaner,
     amount: f32,
     edge: u32,
 ) -> Result<Frame> {
     let uid = text(p, "id");
-    let (lens, ca) = (s["lensProfile"] == true, s["removeCA"] == true);
-    let name = format!("{}-{}{}.naf64.u16", text(p, "file"), lens as u8, ca as u8);
-    if cache.ai.as_ref().is_none_or(|(k, _, _)| k != &name) {
-        cache.ai = None;
+    let name = clean_name(p, s, by);
+    if cache.clean.as_ref().is_none_or(|(k, _, _)| k != &name) {
+        cache.clean = None;
         cache.developed = None;
-        let raw = engine::render(path, &json!({"lensProfile":lens,"removeCA":ca}), 0)?;
+        let optics = json!({"lensProfile": s["lensProfile"] == true, "removeCA": s["removeCA"] == true});
+        let raw = engine::render(path, &optics, 0)?;
         let file = app.cache.join(&name);
         let clean = if let Some(frame) = cached_frame(&file, raw.width(), raw.height()) {
             frame
         } else {
             app.progress.lock().insert(uid.to_owned(), 0);
-            let output = lumen_ai::denoise(&raw, |f| {
+            let report = |f: f32| {
                 app.progress.lock().insert(uid.to_owned(), (f * 100.) as u8);
-            });
+            };
+            let stop = app.cleaning.lock().as_ref().map(|(_, stop)| stop.clone());
+            let output = match by {
+                Cleaner::Ai => lumen_ai::denoise(&raw, report),
+                Cleaner::Lumen => denoise(&raw, p["raw"] == true, &|f| {
+                    report(f);
+                    !stop.as_ref().is_some_and(|s| s.load(Relaxed))
+                }),
+            };
             app.progress.lock().remove(uid);
             let frame = output?;
             ensure!(
                 frame.dimensions() == raw.dimensions(),
-                "AI 処理結果のサイズが不正です。"
+                "ノイズ除去の結果のサイズが不正です。"
             );
             let mut tmp = NamedTempFile::new_in(&app.cache)?;
             tmp.write_all(bytemuck::cast_slice(frame.as_raw()))?;
             tmp.persist(&file)?;
             frame
         };
-        cache.ai = Some((name, raw, clean));
+        cache.clean = Some((name.clone(), raw, clean));
     }
     let (_, raw, clean) = cache
-        .ai
+        .clean
         .as_ref()
-        .context("AI キャッシュを作成できません。")?;
+        .context("ノイズ除去のキャッシュを作成できません。")?;
+    if app.cleaned.lock().as_ref().is_none_or(|c| c.name != name) {
+        let small = Cleaned {
+            name,
+            raw: resized(raw, CLEANED_EDGE)?,
+            clean: resized(clean, CLEANED_EDGE)?,
+            base: None,
+        };
+        *app.cleaned.lock() = Some(small);
+    }
     let (a, b) = rayon::join(|| resized(raw, edge), || resized(clean, edge));
-    let mut a = a?;
-    let b = b?;
-    let t = (amount * 0.01).clamp(0., 1.);
-    a.par_iter_mut()
-        .zip(b.as_raw().par_iter())
-        .for_each(|(x, y)| *x = (*x as f32 + (*y as f32 - *x as f32) * t).round() as u16);
-    Ok(a)
+    Ok(mix(a?, &b?, amount))
+}
+fn denoise(img: &Frame, raw: bool, report: &(dyn Fn(f32) -> bool + Sync)) -> Result<Frame> {
+    use lumen_denoise::{Source, denoise_rgb16};
+    let (w, h) = img.dimensions();
+    // A phone has neither the memory nor the time for more.
+    if cfg!(target_os = "android") && u64::from(w) * u64::from(h) > 32_000_000 {
+        return Err(fail(
+            422,
+            "この写真はスマホ単体のノイズ除去には大きすぎます。PC 版 Lumen と接続してください。",
+        ));
+    }
+    let source = if raw { Source::Raw } else { Source::Finished };
+    // Threads of its own: live frames of the shared ones would otherwise wait
+    // for whole tiles. One core stays free for them.
+    let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads((cores - 1).max(1))
+        .build()?;
+    let out = pool
+        .install(|| denoise_rgb16(w as usize, h as usize, img.as_raw(), source, report))
+        .ok_or_else(|| fail(409, "ノイズ除去を中止しました。"))?;
+    Frame::from_raw(w, h, out).context("ノイズ除去の結果のサイズが不正です。")
 }
 /// The settings LightCraft develops. Lumen applies geometry, curves, colour
 /// grading, masks and effects itself afterwards.
@@ -270,37 +389,48 @@ fn render(
 ) -> Result<(Graded, Option<RgbImage>)> {
     let path = app.original(p)?;
     let mut lc = lightcraft_settings(s)?;
-    let key = format!("{}/{edge}/{live}/{lc}", text(p, "file"));
+    // Live frames change once the photo has been cleaned.
+    let clean = live
+        && cleaner(s).is_some_and(|(by, _)| {
+            let name = clean_name(p, &lc, by);
+            app.cleaned.lock().as_ref().is_some_and(|c| c.name == name)
+        });
+    let key = format!("{}/{edge}/{live}{clean}/{lc}", text(p, "file"));
     let img = if let Some((_, last)) = cache.developed.as_ref().filter(|(k, _)| *k == key) {
         last.clone()
     } else {
         cache.developed = None;
-        let amount = s["ai"].as_f64().unwrap_or_default() as f32;
-        let frame = if amount > 0. {
-            let base = originals(app, cache, p, &path, &lc, amount, edge)?;
-            for k in ["ai", "lensProfile", "removeCA"] {
-                lc.as_object_mut().unwrap().remove(k);
+        let started = std::time::Instant::now();
+        let cleaner = cleaner(s);
+        let frame = if let (Some((by, amount)), true) = (cleaner, live) {
+            let base = live_base(app, &clean_name(p, &lc, by), amount, edge)?;
+            if let Some(base) = &base {
+                after_cleaning(p, &path, &mut lc)?;
+                engine::render_live(base, &lc, edge)?
+            } else {
+                engine::render_live(&path, &lc, edge)?
             }
+        } else if let Some((by, amount)) = cleaner {
+            let base = originals(app, cache, p, &path, &lc, by, amount, edge)?;
+            after_cleaning(p, &path, &mut lc)?;
             engine::develop(&base, &lc)?
         } else {
             if cache
-                .ai
+                .clean
                 .as_ref()
                 .is_some_and(|(k, _, _)| !k.starts_with(text(p, "file")))
             {
-                cache.ai = None;
+                cache.clean = None;
             }
-            let started = std::time::Instant::now();
-            let frame = if live {
+            if live {
                 engine::render_live(&path, &lc, edge)?
             } else {
                 engine::render_edited(&path, &lc, edge)?
-            };
-            if std::env::var_os("LUMEN_TRACE").is_some() {
-                eprintln!("develop edge={edge} live={live} {:?}", started.elapsed());
             }
-            frame
         };
+        if std::env::var_os("LUMEN_TRACE").is_some() {
+            eprintln!("develop edge={edge} live={live} {:?}", started.elapsed());
+        }
         if edge != 0 && frame.as_raw().len() <= 32_000_000 {
             cache.developed = Some((key, frame.clone()));
         }
@@ -450,6 +580,15 @@ impl Studio {
             Ok((jpg(&rgb, 95, None)?, "image/jpeg"))
         }
     }
+    /// The editor has moved on: stop removing the noise of the photos that
+    /// `which` names, so that the next render need not wait for it.
+    pub fn stop_cleaning(&self, which: impl Fn(&str) -> bool) {
+        if let Some((uid, stop)) = &*self.cleaning.lock()
+            && which(uid)
+        {
+            stop.store(true, Relaxed);
+        }
+    }
     /// The same developed preview as [`Self::preview`], as 8-bit pixels. The
     /// native editor shows these directly without a JPEG round trip.
     pub fn preview_rgb(&self, uid: &str, data: &V) -> Result<(RgbImage, Option<RgbImage>)> {
@@ -463,7 +602,7 @@ impl Studio {
         // float round trip that would give back the same 8-bit pixels.
         if live
             && data["nodeThumbs"] != true
-            && s["ai"].as_f64().unwrap_or_default() <= 0.
+            && cleaner(&s).is_none()
             && engine::only_geometry(&s, inspect)
         {
             let path = self.original(&p)?;
@@ -480,26 +619,39 @@ impl Studio {
         let warm = data["liveEdge"].as_u64().unwrap_or(0).min(4800) as u32;
         if !live
             && warm > 0
-            && s["ai"].as_f64().unwrap_or_default() <= 0.
+            && cleaner(&s).is_none()
             && let (Ok(path), Ok(lc)) = (self.original(&p), lightcraft_settings(&s))
         {
             engine::warm_live(&path, &lc, warm);
         }
-        let (img, sheet) = render(
+        // A list picture is too small to show the noise. Cleaning the original
+        // for it would keep a pasted batch busy for minutes per photo.
+        let mut drawn = s.clone();
+        if data["thumbnail"] == true
+            && edge <= 600
+            && let Some(edits) = drawn.as_object_mut()
+        {
+            edits.remove("denoise");
+        }
+        let mut cache = if live { &self.live_render } else { &self.render }.lock();
+        if !live {
+            *self.cleaning.lock() = Some((uid.to_owned(), Arc::default()));
+        }
+        let result = render(
             self,
-            &mut if live {
-                &self.live_render
-            } else {
-                &self.render
-            }
-            .lock(),
+            &mut cache,
             &p,
-            &s,
+            &drawn,
             edge,
             inspect,
             data["nodeThumbs"] == true,
             live,
-        )?;
+        );
+        if !live {
+            *self.cleaning.lock() = None;
+        }
+        drop(cache);
+        let (img, sheet) = result?;
         let rgb = engine::dither8(&img);
         drop(img);
         if inspect < 0
@@ -667,6 +819,7 @@ impl Studio {
             engine::close_live();
             **cache = RenderCache::default();
             *self.live_render.lock() = RenderCache::default();
+            *self.cleaned.lock() = None;
         }
         for f in fs::read_dir(&self.cache)? {
             let file = f?;
@@ -682,6 +835,7 @@ impl Studio {
             if clear
                 && (original
                     || s.ends_with(".naf64.u16")
+                    || s.ends_with(".lumen1.u16")
                     || s.ends_with(".naf64.npy")
                     || s.ends_with(".preview.jpg"))
             {
@@ -734,5 +888,51 @@ mod jxl_tests {
             "{px:?}"
         );
         assert!(super::jxl_rgb(b"\xff\x0a\x01").is_err());
+    }
+}
+#[cfg(test)]
+mod clean_tests {
+    use super::*;
+
+    #[test]
+    fn one_noise_reduction_at_a_time() {
+        let of = |s: V| cleaner(&s).map(|(by, amount)| (by == Cleaner::Lumen, amount));
+        assert_eq!(of(json!({})), None);
+        assert_eq!(of(json!({"denoise": 0, "ai": 0})), None);
+        assert_eq!(of(json!({"denoise": 40})), Some((true, 40.)));
+        assert_eq!(of(json!({"denoise": 40, "ai": 70})), Some((false, 70.)));
+    }
+
+    /// A grey JPEG-like photo with noise: the exact frame is cleaned, live
+    /// frames are too from then on, and a list picture does not start it.
+    #[test]
+    fn noise_reduction_reaches_every_frame() -> Result<()> {
+        let dir = TempDir::new()?;
+        fs::create_dir(dir.path().join("samples"))?;
+        let mut seed = 1u32;
+        let noisy = RgbImage::from_fn(200, 160, |_, _| {
+            image::Rgb(std::array::from_fn(|_| {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                100 + ((seed >> 16) % 50) as u8
+            }))
+        });
+        noisy.save(dir.path().join("samples/00_noise.png"))?;
+        let app = Studio::init(dir.path().into(), dir.path().join("profile"))?;
+        let spread = |data: V| -> Result<f64> {
+            let (rgb, _) = app.preview_rgb("s00", &data)?;
+            let v: Vec<f64> = rgb.pixels().map(|p| f64::from(p[1])).collect();
+            let mean = v.iter().sum::<f64>() / v.len() as f64;
+            Ok((v.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / v.len() as f64).sqrt())
+        };
+        let edits = json!({"denoise": 100, "ai": 0, "exposure": 0.1});
+        let before = spread(json!({"edits": edits, "edge": 200, "live": true}))?;
+        spread(json!({"edits": edits, "edge": 600, "thumbnail": true}))?;
+        assert!(app.cleaned.lock().is_none(), "a list picture cleaned the original");
+        let exact = spread(json!({"edits": edits, "edge": 200}))?;
+        let live = spread(json!({"edits": edits, "edge": 200, "live": true}))?;
+        assert!(before > 10., "{before}");
+        assert!(exact < before / 4. && live < before / 4., "{before} {exact} {live}");
+        assert!(app.progress.lock().is_empty());
+        Ok(())
     }
 }

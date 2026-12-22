@@ -436,7 +436,7 @@ fn allowed(method: &Method, path: &str) -> bool {
         ) || !key.is_empty()
             && matches!(
                 operation,
-                "render" | "save" | "auto" | "favorite" | "sync" | "recover"
+                "render" | "stop" | "save" | "auto" | "favorite" | "sync" | "recover"
             )
     } else {
         false

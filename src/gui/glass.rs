@@ -102,7 +102,7 @@ impl Lumen {
             .as_ref()
             .filter(|(_, at)| at.elapsed() < std::time::Duration::from_secs(4))
             .map(|(t, _)| t.clone())
-            .or_else(|| self.busy.clone());
+            .or_else(|| self.busy_note());
         let caption = note.clone().unwrap_or(name);
         let connected = self.status["connected"] == true;
         let pill = div()
