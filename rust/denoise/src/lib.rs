@@ -48,6 +48,9 @@ const COARSE_COLOUR: f32 = 0.055;
 const LEAST: f32 = 0.002;
 /// Full, half and quarter size.
 const SCALES: u32 = 3;
+/// Share of the brightness noise that stays, and its strength at most. A texture
+/// whose detail is lost looks painted without it; colour noise goes altogether.
+const GRAIN: (f32, f32) = (0.08, 0.006);
 /// A guide keeps its own brightness and colour only within areas of this many
 /// halvings (16 pixels). Those of larger areas come from the photo.
 const AREA: usize = 4;
@@ -124,11 +127,17 @@ pub fn denoise(
         Source::Raw => spectra(&z, None, 0),
         Source::Finished => flat(&floor(levels(&z))),
     };
+    let level = least(level);
     let progress = Progress { report, stopped: AtomicBool::new(false) };
-    let mut x = at_scale(&z, guide.as_ref(), &least(level), source, 0, &progress);
+    let mut x = at_scale(&z, guide.as_ref(), &level, source, 0, &progress);
     drop(guide);
     if progress.stopped() {
         return None;
+    }
+    if !matches!(source, Source::White(_)) {
+        let light = z.w * z.h;
+        let grain = GRAIN.0.min(GRAIN.1 / overall(&level[0]));
+        x.d[..light].par_iter_mut().zip(&z.d).for_each(|(x, z)| *x += grain * (z - *x));
     }
     drop(z);
     if x.c == 3 {
