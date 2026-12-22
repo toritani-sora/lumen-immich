@@ -18,6 +18,7 @@ use lightcraft_engine::{
     RenderJob, Session, SourceLevel,
     catalog::PhotoId,
     export,
+    media::SourceRef,
     pipeline::{Downscale, OutputDepth, OutputSpace, native_output_size, output::DeepSamples},
 };
 use serde_json::{Value, json};
@@ -152,13 +153,16 @@ fn decode_tiff(bytes: &[u8]) -> Result<Rgb16Image> {
 }
 
 /// The 16-bit TIFF of a photo as it is developed now.
-fn export_tiff(s: &mut Session, id: PhotoId, edge: u32) -> Result<Vec<u8>> {
-    let options = export::ExportOptions::from_params(&json!({
+fn export_options(edge: u32) -> Result<export::ExportOptions> {
+    export::ExportOptions::from_params(&json!({
         "quality": 92, "longEdge": edge, "format": "tif", "bitDepth": 16,
         "metadata": "none", "tiffCompression": "none"
     }))
-    .map_err(|e| anyhow!(e.to_string()))?;
-    let exported = export::export_photo(s, id, &options, 1).map_err(|_| anyhow!(UNREADABLE))?;
+    .map_err(|e| anyhow!(e.to_string()))
+}
+
+fn export_tiff(s: &mut Session, id: PhotoId, edge: u32) -> Result<Vec<u8>> {
+    let exported = export::export_photo(s, id, &export_options(edge)?, 1).map_err(|_| anyhow!(UNREADABLE))?;
     Ok(exported.bytes)
 }
 
@@ -449,7 +453,7 @@ impl Live {
             json!({})
         };
         let (s, id) = (&mut self.session, self.id);
-        let tiff = guarded(|| {
+        guarded(|| {
             execute(s, "develop.reset", json!({}))?;
             execute(s, "develop.merge", json!({"settings": settings}))?;
             // An export does not keep the original it decodes. Load it into the
@@ -462,9 +466,13 @@ impl Live {
                 s.media.set_on_screen(Some(id));
                 let _ = s.source_now(id, level);
             }
-            export_tiff(s, id, edge)
-        })?;
-        decode_tiff(&tiff)
+            if wants_clean(edits)
+                && let Some(image) = export_kept(s, id, edge)?
+            {
+                return Ok(image);
+            }
+            decode_tiff(&export_tiff(s, id, edge)?)
+        })
     }
 
     /// The settled 16-bit preview on a phone, from the reduced original that
@@ -499,12 +507,32 @@ impl Live {
     }
 }
 
-fn develop_screen(path: &Path, edits: &Value, edge: u32) -> Result<Rgb16Image> {
-    let job = with_live(path, edits, edge.min(BIG), |l| l.screen(edits, edge))?;
-    let rendered = guarded(|| job.run().rendered.map_err(|_| anyhow!(UNREADABLE)))?;
-    let image = rendered.deep.context(UNREADABLE)?;
+/// The export of a RAW without its noise from the originals in memory, if they are
+/// there. LightCraft's own export always reads the file again for the clean one.
+fn export_kept(s: &mut Session, id: PhotoId, edge: u32) -> Result<Option<Rgb16Image>> {
+    let p = s.catalog.photo(id).context(UNREADABLE)?.clone();
+    let (w, h) = export::output_size(&p, &export_options(edge)?);
+    let mut job =
+        s.export_job(id, w, h, OutputSpace::Srgb, OutputDepth::U16).map_err(|_| anyhow!(UNREADABLE))?;
+    let kept = s.media.source_ref(&p, job.level);
+    if !matches!(&kept, SourceRef::Loaded(source) if source.denoised.is_some()) {
+        return Ok(None);
+    }
+    job.source = kept;
+    job.request.exact_size = true;
+    deep(job).map(Some)
+}
+
+/// Run `job`, which has to ask for 16 bits.
+fn deep(job: RenderJob) -> Result<Rgb16Image> {
+    let image = job.run().rendered.map_err(|_| anyhow!(UNREADABLE))?.deep.context(UNREADABLE)?;
     let DeepSamples::U16(samples) = image.samples else { bail!(UNREADABLE) };
     Rgb16Image::from_raw(image.width as u32, image.height as u32, samples).context(UNREADABLE)
+}
+
+fn develop_screen(path: &Path, edits: &Value, edge: u32) -> Result<Rgb16Image> {
+    let job = with_live(path, edits, edge.min(BIG), |l| l.screen(edits, edge))?;
+    guarded(|| deep(job))
 }
 
 fn develop_live(path: &Path, edits: &Value, size: u32) -> Result<Rgb16Image> {
