@@ -13,6 +13,10 @@ const sceneKinds=[['sky','cloud','空'],['people','user-round','人物'],['veget
 const selectKinds=[['rect','square-dashed','長方形選択'],['lasso','pen-tool','なげなわ'],['wand','wand-2','自動選択'],['quick','paintbrush','クイック選択'],['object','square-dashed-mouse-pointer','オブジェクト選択']];
 maskTypes.push(...sceneKinds,...selectKinds);
 const titles={edit:'編集',mask:'レイヤー',heal:'削除',crop:'切り抜きと回転',info:'情報',presets:'プリセット',history:'バージョン',favoriteTools:'お気に入り'};
+// RAW photos are cleaned by a network of their own, which needs no ONNX Runtime.
+const rawAI=()=>!!(S.server.ai.raw&&S.photo?.raw);
+const aiCleans=()=>S.server.ai.available||rawAI();
+const aiNote=()=>rawAI()?'RAW 専用モデル · Lumen':`AI と Lumen 方式の組み合わせ · ${esc(S.server.ai.model)} · ${esc(S.server.ai.device||'使用不可')}`;
 let controls={},defaultCurve=[[0,0],[1,1]],dragRange=false;
 function drawRail(){
  if(pocket){phoneRail();return}
@@ -65,7 +69,7 @@ function colorPanel(){
  const s=S.s;
  const wb=(!s.temp&&!s.tint&&!s.tempKelvin)?'as':'manual';
  return `<div class="sub"><span>ホワイトバランス</span>${panelSelect('wb',[['as','撮影時'],['manual','カスタム'],['auto','自動'],['day','昼光'],['cloud','曇天'],['shadow','日陰'],['tungsten','白熱灯'],['fluor','蛍光灯']],wb,'ホワイトバランス')}${btn('picker','pipette','写真内の無彩色をクリック',S.picker)}</div>`+
- (s.tempKelvin||(S.photo.raw&&S.photo.wb?.scale==='kelvin'&&!s.ai&&!s.temp)?slider('tempKelvin','色温度 (K)',2000,15000,10,Math.round(S.photo.wb?.temp||6500),'#4889ff,#b1bdc1,#f4cc48'):slider('temp','色温度',-100,100,1,0,'#4889ff,#b1bdc1,#f4cc48'))+
+ (s.tempKelvin||(S.photo.raw&&S.photo.wb?.scale==='kelvin'&&!s.temp)?slider('tempKelvin','色温度 (K)',2000,15000,10,Math.round(S.photo.wb?.temp||6500),'#4889ff,#b1bdc1,#f4cc48'):slider('temp','色温度',-100,100,1,0,'#4889ff,#b1bdc1,#f4cc48'))+
  slider('tint','色かぶり補正',-100,100,1,0,'#5abc54,#aaabb4,#ed64df')+
  slider('vibrance','自然な彩度',-100,100,1,0,'#777,#a6aaa9,#f2959d,#f3e48c,#90dee9')+
  slider('saturation','彩度',-100,100,1,0,'#777,#aaa,#d77f86,#d6bd78,#72b37f,#5495ed')
@@ -128,7 +132,7 @@ function editPanel(){
  slider('vignetteMidpoint','中心点',0,100,1,50)+slider('vignetteFeather','ぼかし',0,100,1,50)+slider('vignetteRoundness','丸み')+
  slider('grain','粒子',0)+slider('grainSize','サイズ',0,100,1,25)+slider('grainRoughness','粗さ',0,100,1,50))+
  group('glow','光彩',panelSelect('glowStyle',[['bloom','ブルーム'],['halation','ハレーション'],['diffuse','拡散']],s.glowStyle,'スタイル')+'<br><br>'+slider('glow','適用量',0)+slider('radius','半径',1,100,1,35))+
- group('detail','ディテール',`<div class="section"><div class="between"><b>ノイズ除去</b>${btn('denoise','sparkles',s.denoise?'オフ':'適用',!!s.denoise,s.denoise?'オフ':'適用','','outline')}</div><div class="note">Lumen 方式 · 写真ごとにノイズを測定 · モデル不要</div>${slider('denoise','適用量',0)}<div class="small">原寸で処理します。初回は時間がかかります。AI ノイズ除去とは、どちらか一方を使います。</div></div><div class="section"><div class="between"><b>AI ノイズ除去</b>${btn('ai','sparkles',s.ai?'オフ':'適用',!!s.ai,s.ai?'オフ':'適用','','outline')}</div><div class="note">AI と Lumen 方式の組み合わせ · ${esc(S.server.ai.model)} · ${esc(S.server.ai.device||'使用不可')}</div>${slider('ai','適用量',0)}<div class="small">AI の結果を手がかりに、元の写真から細部を取り出します。初回は時間がかかります。</div></div>`+
+ group('detail','ディテール',`<div class="section"><div class="between"><b>ノイズ除去</b>${btn('denoise','sparkles',s.denoise?'オフ':'適用',!!s.denoise,s.denoise?'オフ':'適用','','outline')}</div><div class="note">Lumen 方式 · 写真ごとにノイズを測定 · モデル不要</div>${slider('denoise','適用量',0)}<div class="small">原寸で処理します。初回は時間がかかります。AI ノイズ除去とは、どちらか一方を使います。</div></div><div class="section"><div class="between"><b>AI ノイズ除去</b>${btn('ai','sparkles',s.ai?'オフ':'適用',!!s.ai,s.ai?'オフ':'適用','','outline')}</div><div class="note">${aiNote()}</div>${slider('ai','適用量',0)}<div class="small">${rawAI()?'センサーの値から、色を組み立てる前にノイズを取り除きます。':'AI の結果を手がかりに、元の写真から細部を取り出します。'}初回は時間がかかります。</div></div>`+
  slider('sharpen','シャープ',0,150)+slider('sharpenRadius','半径',.5,3,.1,1)+slider('sharpenDetail','ディテール',0,100,1,25)+slider('sharpenMasking','マスク',0)+slider('noise','輝度ノイズ軽減',0)+slider('colorNoise','カラーノイズ軽減',0))+
  group('optics','レンズ',check('removeCA','色収差を除去')+check('lensProfile','レンズ補正を使用')+`<p class="note">${S.photo.hasLensProfile?'対応プロファイルあり':'Lensfun に一致するレンズ情報がある場合に適用します。'}</p>`+
  slider('distortion','ゆがみ')+slider('vignetting','周辺減光')+slider('caRed','赤の色収差')+slider('caBlue','青の色収差'))+

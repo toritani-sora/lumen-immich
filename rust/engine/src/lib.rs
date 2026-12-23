@@ -14,6 +14,7 @@ mod layers;
 mod native;
 mod output;
 mod point_color;
+mod raw_clean;
 mod selection;
 mod settings;
 pub mod tone_curve;
@@ -27,6 +28,7 @@ pub use native::{
     auto, close_live, develop, gpu_name, gpu_shutdown, gpu_warm_up, lensfun_path, merge, metadata, render, render_edited,
     render_live, render_live8, warm_live,
 };
+pub use raw_clean::{RawClean, clean_raw, raw_clean_size, raw_cleaner, raw_is_clean};
 pub use output::{dither8, dither8_from16, quantize16};
 
 pub type Rgb16Image = image::ImageBuffer<image::Rgb<u16>, Vec<u16>>;

@@ -76,13 +76,17 @@ pub enum Source {
     White(f32),
 }
 
-/// Tells the caller how far the work is, and the work whether to go on.
-struct Progress<'a> {
+/// What all steps need to know. Tells the caller how far the work is, and the
+/// work whether to go on.
+struct Job<'a> {
+    source: Source,
+    /// Where the noise of each channel of a RAW starts to vanish.
+    white: Vec<f32>,
     report: &'a (dyn Fn(f32) -> bool + Sync),
     stopped: AtomicBool,
 }
 
-impl Progress<'_> {
+impl Job<'_> {
     /// `f` of the tiles of this scale are done. Each scale has a quarter of
     /// the pixels of the one before.
     fn done(&self, scale: u32, f: f32) {
@@ -120,19 +124,20 @@ pub fn denoise(
             opponent(&mut image.d, false);
         }
     }
+    let white = curves.as_ref().map(Curves::white).unwrap_or_default();
     let level = match source {
         Source::White(s) => flat(&vec![s; z.c]),
-        Source::Raw => spectra(&z, None, 0),
+        Source::Raw => spectra(&z, &white, None, 0),
         Source::Finished => flat(&floor(levels(&z))),
     };
     let level = least(level);
     if let Some(guide) = &mut guide {
         take_areas(guide, &z, &level);
     }
-    let progress = Progress { report, stopped: AtomicBool::new(false) };
-    let mut x = at_scale(&z, guide.as_ref(), &level, source, 0, &progress);
+    let job = Job { source, white, report, stopped: AtomicBool::new(false) };
+    let mut x = at_scale(&z, guide.as_ref(), &level, 0, &job);
     drop(guide);
-    if progress.stopped() {
+    if job.stopped() {
         return None;
     }
     if !matches!(source, Source::White(_)) {
@@ -196,28 +201,21 @@ fn overall(level: &Noise) -> f32 {
     (level.iter().map(|v| v * v).sum::<f32>() / PP as f32).sqrt()
 }
 
-fn at_scale(
-    z: &Planes,
-    guide: Option<&Planes>,
-    level: &[Noise],
-    source: Source,
-    scale: u32,
-    progress: &Progress,
-) -> Planes {
+fn at_scale(z: &Planes, guide: Option<&Planes>, level: &[Noise], scale: u32, job: &Job) -> Planes {
     if scale == 0
-        && source == Source::Raw
+        && job.source == Source::Raw
         && z.c == 3
         && overall(&level[1]) > COARSE_COLOUR
         && z.w.min(z.h) >= 128
     {
-        return coarse_colour(z, guide, level, progress);
+        return coarse_colour(z, guide, level, job);
     }
-    let mut x = tiled(z, guide, level, scale, progress);
+    let mut x = tiled(z, guide, level, scale, job);
     if scale + 1 < SCALES && z.w.min(z.h) >= 128 {
         let s = half(z);
-        let below = match source {
+        let below = match job.source {
             Source::White(v) => flat(&vec![v * 0.5f32.powi(scale as i32 + 1); z.c]),
-            Source::Raw => spectra(&s, Some(level), scale as usize + 1),
+            Source::Raw => spectra(&s, &job.white, Some(level), scale as usize + 1),
             // One level for all coefficients, so any of them tells it.
             Source::Finished => flat(
                 &floor(levels(&s))
@@ -227,7 +225,7 @@ fn at_scale(
                     .collect::<Vec<_>>(),
             ),
         };
-        let coarse = at_scale(&s, guide.map(half).as_ref(), &least(below), source, scale + 1, progress);
+        let coarse = at_scale(&s, guide.map(half).as_ref(), &least(below), scale + 1, job);
         drop(s);
         merge(&mut x, coarse);
     }
@@ -289,13 +287,13 @@ fn merge(x: &mut Planes, mut coarse: Planes) {
 
 /// Under heavy noise the finest colour detail is lost anyway: colour is then
 /// filtered from half size on, which is both cleaner and twice as fast.
-fn coarse_colour(z: &Planes, guide: Option<&Planes>, level: &[Noise], progress: &Progress) -> Planes {
+fn coarse_colour(z: &Planes, guide: Option<&Planes>, level: &[Noise], job: &Job) -> Planes {
     let (w, h, n) = (z.w, z.h, z.w * z.h);
     let light = |z: &Planes| Planes { w, h, c: 1, d: z.d[..n].to_vec() };
-    let mut x = tiled(&light(z), guide.map(light).as_ref(), &level[..1], 0, progress);
+    let mut x = tiled(&light(z), guide.map(light).as_ref(), &level[..1], 0, job);
     let s = half(z);
-    let below = least(spectra(&s, Some(level), 1));
-    let mut coarse = at_scale(&s, guide.map(half).as_ref(), &below, Source::Raw, 1, progress);
+    let below = least(spectra(&s, &job.white, Some(level), 1));
+    let mut coarse = at_scale(&s, guide.map(half).as_ref(), &below, 1, job);
     drop(s);
     let colour = Planes { c: 2, d: coarse.d.split_off(coarse.w * coarse.h), ..coarse };
     coarse.c = 1;
@@ -307,7 +305,7 @@ fn coarse_colour(z: &Planes, guide: Option<&Planes>, level: &[Noise], progress: 
     x
 }
 
-fn tiled(z: &Planes, guide: Option<&Planes>, level: &[Noise], scale: u32, progress: &Progress) -> Planes {
+fn tiled(z: &Planes, guide: Option<&Planes>, level: &[Noise], scale: u32, job: &Job) -> Planes {
     let (w, h, c) = (z.w, z.h, z.c);
     let n = w * h;
     let cuts = |n: usize| -> Vec<(usize, usize)> {
@@ -326,7 +324,7 @@ fn tiled(z: &Planes, guide: Option<&Planes>, level: &[Noise], scale: u32, progre
     let out = Mutex::new(vec![0f32; n * c]);
     let finished = AtomicUsize::new(0);
     jobs.par_iter().for_each(|&(tx, ty)| {
-        if progress.stopped() {
+        if job.stopped() {
             return;
         }
         let (x0, x1) = (tx.0.saturating_sub(PAD), (tx.1 + PAD).min(w));
@@ -355,7 +353,7 @@ fn tiled(z: &Planes, guide: Option<&Planes>, level: &[Noise], scale: u32, progre
             }
         }
         drop(out);
-        progress.done(scale, (finished.fetch_add(1, Relaxed) + 1) as f32 / jobs.len() as f32);
+        job.done(scale, (finished.fetch_add(1, Relaxed) + 1) as f32 / jobs.len() as f32);
     });
     Planes { w, h, c, d: out.into_inner().unwrap_or_else(|p| p.into_inner()) }
 }

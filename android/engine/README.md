@@ -6,7 +6,7 @@ Android 版は PC なしでも Immich に直接接続し、RAW 現像と書き�
 |---|---|
 | `arm64-v8a/liblumen.so`、`x86_64/liblumen.so` | Lumen 本体（`cargo build --release --target …-linux-android`） |
 
-ONNX Runtime と AI モデルは入れません。AI はペアリングした PC で実行します。
+ONNX Runtime は入れません。AI はペアリングした PC で実行します。例外は RAW 専用のノイズ除去で、`models/phone/` に [小さいモデル](../../SEMANTIC.md) を置いて APK をビルドすると、スマホだけで動きます。
 
 ## ビルド手順
 

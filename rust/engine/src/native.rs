@@ -18,6 +18,7 @@ use lightcraft_engine::{
     RenderJob, Session, SourceLevel,
     catalog::PhotoId,
     export,
+    media::SourceRef,
     pipeline::{Downscale, OutputDepth, OutputSpace, native_output_size, output::DeepSamples},
 };
 use serde_json::{Value, json};
@@ -61,10 +62,10 @@ pub fn lensfun_path(root: &Path) -> PathBuf {
     root.join("native").join("lensfun")
 }
 
-const UNREADABLE: &str = "LightCraft でこの画像を開けません。形式やファイルの状態を確認してください。";
+pub(crate) const UNREADABLE: &str = "LightCraft でこの画像を開けません。形式やファイルの状態を確認してください。";
 
 /// A LightCraft session like `lightcraft-cli`'s, with Lumen's lens profiles.
-fn session() -> Session {
+pub(crate) fn session() -> Session {
     static LENSES: Once = Once::new();
     LENSES.call_once(|| {
         if let Some(root) = ROOT.get() {
@@ -78,21 +79,58 @@ fn session() -> Session {
 }
 
 /// Run LightCraft code without letting a decoder failure take Lumen down.
-fn guarded<T>(work: impl FnOnce() -> Result<T>) -> Result<T> {
+pub(crate) fn guarded<T>(work: impl FnOnce() -> Result<T>) -> Result<T> {
     catch_unwind(AssertUnwindSafe(work)).unwrap_or_else(|_| Err(anyhow!(UNREADABLE)))
 }
 
-fn execute(s: &mut Session, command: &str, params: Value) -> Result<Value> {
+pub(crate) fn execute(s: &mut Session, command: &str, params: Value) -> Result<Value> {
     s.execute(command, &params).map_err(|_| anyhow!(UNREADABLE))
 }
 
 /// A new session with `path` imported and selected.
 fn open(path: &Path) -> Result<(Session, PhotoId)> {
     let mut s = session();
-    let reply = execute(&mut s, "library.import", json!({"paths":[absolute(path)?]}))?;
+    let id = open_with(&mut s, path)?;
+    Ok((s, id))
+}
+
+/// A session and what has to stay as long as it does.
+pub(crate) struct Opened {
+    pub session: Session,
+    /// The clean RAW pictures it may use. It goes after the session.
+    pub library: Option<tempfile::TempDir>,
+}
+
+impl Opened {
+    pub fn new(mut session: Session, clean: bool) -> Result<Self> {
+        let library = clean.then(|| crate::raw_clean::attach(&mut session)).transpose()?;
+        Ok(Self { session, library })
+    }
+
+    /// `path` imported and selected, to be developed with `edits`.
+    fn photo(path: &Path, edits: &Value) -> Result<(Self, PhotoId)> {
+        let mut o = Self::new(session(), wants_clean(edits))?;
+        let id = open_with(&mut o.session, path)?;
+        if o.library.is_some() {
+            // Have LightCraft look for the clean picture, but not make one.
+            execute(&mut o.session, "develop.merge", json!({"settings": {"enhance": {"denoise": 100}}}))?;
+            execute(&mut o.session, "denoise.pump", json!({"pace": "pause"}))?;
+        }
+        Ok((o, id))
+    }
+}
+
+/// Whether `edits` (LightCraft settings) need the RAW without its noise.
+fn wants_clean(edits: &Value) -> bool {
+    edits["enhance"]["denoise"].as_f64().is_some_and(|v| v > 0.)
+}
+
+/// Import and select `path` in a session of its own.
+pub(crate) fn open_with(s: &mut Session, path: &Path) -> Result<PhotoId> {
+    let reply = execute(s, "library.import", json!({"paths":[absolute(path)?]}))?;
     let id = reply["imported"][0].as_u64().context(UNREADABLE)?;
-    execute(&mut s, "library.select", json!({"ids":[id],"active":id}))?;
-    Ok((s, PhotoId(id)))
+    execute(s, "library.select", json!({"ids":[id],"active":id}))?;
+    Ok(PhotoId(id))
 }
 
 fn query(path: &Path, action: &str) -> Result<Value> {
@@ -114,22 +152,30 @@ fn decode_tiff(bytes: &[u8]) -> Result<Rgb16Image> {
     }
 }
 
+/// The 16-bit TIFF of a photo as it is developed now.
+fn export_options(edge: u32) -> Result<export::ExportOptions> {
+    export::ExportOptions::from_params(&json!({
+        "quality": 92, "longEdge": edge, "format": "tif", "bitDepth": 16,
+        "metadata": "none", "tiffCompression": "none"
+    }))
+    .map_err(|e| anyhow!(e.to_string()))
+}
+
+fn export_tiff(s: &mut Session, id: PhotoId, edge: u32) -> Result<Vec<u8>> {
+    let exported = export::export_photo(s, id, &export_options(edge)?, 1).map_err(|_| anyhow!(UNREADABLE))?;
+    Ok(exported.bytes)
+}
+
 /// `lightcraft-cli render IN -o OUT.tif --settings edits --size edge` with
 /// `bitDepth=16`, `metadata=none` and `tiffCompression=none`, in memory.
 fn process(path: &Path, edits: &Value, edge: u32) -> Result<Rgb16Image> {
     let _slot = Slot::acquire();
     let tiff = guarded(|| {
-        let (mut s, id) = open(path)?;
+        let (mut o, id) = Opened::photo(path, edits)?;
         if edits.as_object().is_some_and(|o| !o.is_empty()) {
-            execute(&mut s, "develop.merge", json!({"settings": edits}))?;
+            execute(&mut o.session, "develop.merge", json!({"settings": edits}))?;
         }
-        let options = export::ExportOptions::from_params(&json!({
-            "quality": 92, "longEdge": edge, "format": "tif", "bitDepth": 16,
-            "metadata": "none", "tiffCompression": "none"
-        }))
-        .map_err(|e| anyhow!(e.to_string()))?;
-        let exported = export::export_photo(&mut s, id, &options, 1).map_err(|_| anyhow!(UNREADABLE))?;
-        Ok(exported.bytes)
+        export_tiff(&mut o.session, id, edge)
     })?;
     decode_tiff(&tiff)
 }
@@ -288,10 +334,10 @@ fn develop_exact(path: &Path, edits: &Value, edge: u32) -> Result<Rgb16Image> {
     let now = stamp(path)?;
     let reuse = exact
         .as_ref()
-        .is_some_and(|l| l.path == path && l.stamp == now && l.frames < LIVE_FRAMES);
+        .is_some_and(|l| l.path == path && l.stamp == now && l.frames < LIVE_FRAMES && l.serves(edits));
     if !reuse {
         *exact = None;
-        *exact = Some(Live::start(path)?);
+        *exact = Some(Live::start(path, edits)?);
     }
     let Some(session) = exact.as_mut() else { bail!(UNREADABLE) };
     let image = session.exact(edits, edge);
@@ -328,6 +374,8 @@ pub fn gpu_shutdown() {
 /// The photo being edited, kept decoded between frames.
 struct Live {
     session: Session,
+    /// The clean RAW pictures this session may use. It goes after the session.
+    library: Option<tempfile::TempDir>,
     id: PhotoId,
     path: PathBuf,
     stamp: (SystemTime, u64),
@@ -342,15 +390,20 @@ const BIG: u32 = 2048;
 // The undo history of a session grows with every frame; start a new one now and then.
 const LIVE_FRAMES: u32 = 2000;
 
-fn stamp(path: &Path) -> Result<(SystemTime, u64)> {
+pub(crate) fn stamp(path: &Path) -> Result<(SystemTime, u64)> {
     let m = fs::metadata(path)?;
     Ok((m.modified()?, m.len()))
 }
 
 impl Live {
-    fn start(path: &Path) -> Result<Self> {
-        let (session, id) = guarded(|| open(path))?;
-        Ok(Live { session, id, path: path.to_path_buf(), stamp: stamp(path)?, frames: 0 })
+    fn start(path: &Path, edits: &Value) -> Result<Self> {
+        let (Opened { session, library }, id) = guarded(|| Opened::photo(path, edits))?;
+        Ok(Live { session, library, id, path: path.to_path_buf(), stamp: stamp(path)?, frames: 0 })
+    }
+
+    /// Whether this session can develop with `edits`.
+    fn serves(&self, edits: &Value) -> bool {
+        self.library.is_some() || !wants_clean(edits)
     }
 
     /// The photo developed with `edits` (LightCraft settings), fitted in `size`
@@ -400,7 +453,7 @@ impl Live {
             json!({})
         };
         let (s, id) = (&mut self.session, self.id);
-        let tiff = guarded(|| {
+        guarded(|| {
             execute(s, "develop.reset", json!({}))?;
             execute(s, "develop.merge", json!({"settings": settings}))?;
             // An export does not keep the original it decodes. Load it into the
@@ -413,15 +466,13 @@ impl Live {
                 s.media.set_on_screen(Some(id));
                 let _ = s.source_now(id, level);
             }
-            let options = export::ExportOptions::from_params(&json!({
-                "quality": 92, "longEdge": edge, "format": "tif", "bitDepth": 16,
-                "metadata": "none", "tiffCompression": "none"
-            }))
-            .map_err(|e| anyhow!(e.to_string()))?;
-            let exported = export::export_photo(s, id, &options, 1).map_err(|_| anyhow!(UNREADABLE))?;
-            Ok(exported.bytes)
-        })?;
-        decode_tiff(&tiff)
+            if wants_clean(edits)
+                && let Some(image) = export_kept(s, id, edge)?
+            {
+                return Ok(image);
+            }
+            decode_tiff(&export_tiff(s, id, edge)?)
+        })
     }
 
     /// The settled 16-bit preview on a phone, from the reduced original that
@@ -456,20 +507,41 @@ impl Live {
     }
 }
 
-fn develop_screen(path: &Path, edits: &Value, edge: u32) -> Result<Rgb16Image> {
-    let job = with_live(path, edge.min(BIG), |l| l.screen(edits, edge))?;
-    let rendered = guarded(|| job.run().rendered.map_err(|_| anyhow!(UNREADABLE)))?;
-    let image = rendered.deep.context(UNREADABLE)?;
+/// The export of a RAW without its noise from the originals in memory, if they are
+/// there. LightCraft's own export always reads the file again for the clean one.
+fn export_kept(s: &mut Session, id: PhotoId, edge: u32) -> Result<Option<Rgb16Image>> {
+    let p = s.catalog.photo(id).context(UNREADABLE)?.clone();
+    let (w, h) = export::output_size(&p, &export_options(edge)?);
+    let mut job =
+        s.export_job(id, w, h, OutputSpace::Srgb, OutputDepth::U16).map_err(|_| anyhow!(UNREADABLE))?;
+    let kept = s.media.source_ref(&p, job.level);
+    if !matches!(&kept, SourceRef::Loaded(source) if source.denoised.is_some()) {
+        return Ok(None);
+    }
+    job.source = kept;
+    job.request.exact_size = true;
+    deep(job).map(Some)
+}
+
+/// Run `job`, which has to ask for 16 bits.
+fn deep(job: RenderJob) -> Result<Rgb16Image> {
+    let image = job.run().rendered.map_err(|_| anyhow!(UNREADABLE))?.deep.context(UNREADABLE)?;
     let DeepSamples::U16(samples) = image.samples else { bail!(UNREADABLE) };
     Rgb16Image::from_raw(image.width as u32, image.height as u32, samples).context(UNREADABLE)
 }
 
+fn develop_screen(path: &Path, edits: &Value, edge: u32) -> Result<Rgb16Image> {
+    let job = with_live(path, edits, edge.min(BIG), |l| l.screen(edits, edge))?;
+    guarded(|| deep(job))
+}
+
 fn develop_live(path: &Path, edits: &Value, size: u32) -> Result<Rgb16Image> {
-    with_live(path, size, |l| l.preview(edits, size))
+    with_live(path, edits, size, |l| l.preview(edits, size))
 }
 
 fn with_live<T>(
     path: &Path,
+    edits: &Value,
     size: u32,
     frame: impl FnOnce(&mut Live) -> Result<T>,
 ) -> Result<T> {
@@ -478,7 +550,7 @@ fn with_live<T>(
     let now = stamp(path)?;
     let reuse = live
         .as_ref()
-        .is_some_and(|l| l.path == path && l.stamp == now && l.frames < LIVE_FRAMES);
+        .is_some_and(|l| l.path == path && l.stamp == now && l.frames < LIVE_FRAMES && l.serves(edits));
     if !reuse {
         *live = None;
         // Another photo: the other slot's session is of no use any more.
@@ -488,7 +560,7 @@ fn with_live<T>(
         {
             *o = None;
         }
-        *live = Some(Live::start(path)?);
+        *live = Some(Live::start(path, edits)?);
     }
     let Some(session) = live.as_mut() else { bail!(UNREADABLE) };
     let image = frame(session);
@@ -523,7 +595,7 @@ pub fn render_live(path: &Path, settings: &Value, size: u32) -> Result<Rgb16Imag
 /// this skips widening to 16 bits and the float stages that only round back.
 pub fn render_live8(path: &Path, settings: &Value, size: u32) -> Result<image::RgbImage> {
     let (path, edits) = live_edits(path, settings)?;
-    match with_live(&path, size, |l| l.preview8(&edits, size)) {
+    match with_live(&path, &edits, size, |l| l.preview8(&edits, size)) {
         Ok(image) => Ok(image),
         Err(_) => Ok(crate::dither8_from16(&process(&path, &edits, size)?)),
     }

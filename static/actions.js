@@ -220,7 +220,7 @@ async function action(id,v='',el){
  case 'clipLo':case 'clipHi':S.peaking=false;peakLayer=null;drawPath();S[id]=!S[id];drawPanel();drawOverlay();break;
  case 'jumpAI':S.sections.add('detail');if(prefs.solo)S.sections=new Set(['detail']);drawPanel();$('[data-sec=detail]').scrollIntoView({block:'start',behavior:'smooth'});break;
  case 'denoise':patch(s.denoise?{denoise:0}:{denoise:100,ai:0},'ノイズ除去');break;
- case 'ai':if(!S.server.ai.available)throw Error(S.server.ai.error);patch(s.ai?{ai:0}:{ai:100,denoise:0},'AI ノイズ除去');break;
+ case 'ai':if(!aiCleans())throw Error(S.server.ai.error);patch(s.ai?{ai:0}:{ai:100,denoise:0},'AI ノイズ除去');break;
  case 'curve':toggleCurve();break;
  case 'channel':S.channel=v;drawPanel();break;
  case 'curveReset':patch({[S.channel]:copy(defaultCurve)},'カーブの初期化');break;

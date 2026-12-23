@@ -81,7 +81,7 @@ final class LocalEngine {
         if(process!=null){process.destroy();process=null;}
     }
 
-    // Unpack the lens database once per app update. LightCraft is built into liblumen.so.
+    // Unpack the lens database and the noise reduction network once per app update. LightCraft is built into liblumen.so.
     private static void prepare(Context context,File root,File engine) throws Exception {
         PackageInfo info=context.getPackageManager().getPackageInfo(context.getPackageName(),0);
         String stamp=info.lastUpdateTime+":"+engine.length();
@@ -90,13 +90,18 @@ final class LocalEngine {
             try(InputStream in=new FileInputStream(marker)){if(stamp.equals(Server.text(in,256)))return;}
         }
         if(isLink(root))root.delete();else delete(root);
-        File lens=new File(root,"native/lensfun"), web=new File(root,"static");
-        if(!lens.mkdirs()||!web.mkdirs())throw new EngineError("現像エンジンを準備できません。");
-        String[] names=context.getAssets().list("engine/lensfun");
-        if(names!=null)for(String name:names)copy(context,"engine/lensfun/"+name,new File(lens,name));
+        File web=new File(root,"static");
+        if(!web.mkdirs())throw new EngineError("現像エンジンを準備できません。");
+        unpack(context,"lensfun",new File(root,"native/lensfun"));
+        unpack(context,"models",new File(root,"models"));
         // The engine checks for its page; the app shows the UI bundled in the APK.
         copy(context,"static/index.html",new File(web,"index.html"));
         try(OutputStream out=new FileOutputStream(marker)){out.write(stamp.getBytes("UTF-8"));}
+    }
+    private static void unpack(Context context,String name,File target) throws Exception {
+        if(!target.mkdirs())throw new EngineError("現像エンジンを準備できません。");
+        String[] files=context.getAssets().list("engine/"+name);
+        if(files!=null)for(String file:files)copy(context,"engine/"+name+"/"+file,new File(target,file));
     }
     private static void copy(Context context,String asset,File target) throws IOException {
         try(InputStream in=context.getAssets().open(asset);OutputStream out=new FileOutputStream(target)){

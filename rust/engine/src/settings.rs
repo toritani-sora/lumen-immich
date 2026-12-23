@@ -111,6 +111,11 @@ pub(crate) fn translate(s: &Value, raw_wb: Option<&Value>) -> Result<Value> {
             out["optics"][field] = json!(true);
         }
     }
+    // Set by Lumen itself, once the RAW has been cleaned.
+    let clean = number(s, "rawDenoise", 0., 100., 0.);
+    if clean > 0. {
+        out["enhance"]["denoise"] = json!(clean);
+    }
     let signed = |key: &str| number(s, key, -100., 100., 0.);
     let percent = |key: &str| number(s, key, 0., 100., 0.);
     let profile = s["profile"].as_str().unwrap_or("color");

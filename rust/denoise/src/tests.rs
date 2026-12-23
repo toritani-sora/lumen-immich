@@ -217,3 +217,48 @@ fn scene_without_stripes(g: &Planes) -> Vec<f32> {
         })
         .collect()
 }
+
+/// A bright room: walls that are blown or near white, where the tone curve
+/// hides the noise, and below them something darker whose noise is plain to see.
+fn room(w: usize, h: usize, wall: f32, share: f32) -> (Planes, Planes) {
+    let light = |x: usize, y: usize| {
+        let (u, v) = (x as f32 / w as f32, y as f32 / h as f32);
+        let boxes = if (x / 40 + y / 40) % 3 == 0 { 0.1 } else { 0. };
+        if v < share { wall * (0.8 + 0.5 * u) } else { 0.05 + 0.25 * u + boxes }
+    };
+    let clean = Planes { w, h, c: 3, d: (0..3 * w * h).map(|i| light(i % w, i / w % h)).collect() };
+    // The noise of light, the sensor's white, then the tone curve.
+    let one = demosaiced(&Planes { d: vec![0.; 3 * w * h], ..clean }, 1.);
+    let tone = |v: f32| 1. - (1. - v.clamp(0., 1.).powf(0.45)).powf(1.6);
+    let noisy = clean.d.iter().zip(&one.d).map(|(v, n)| tone(v.min(1.) + 0.12 * (v + 0.02).sqrt() * n)).collect();
+    (Planes { d: clean.d.iter().map(|v| tone(*v)).collect(), ..clean }, Planes { d: noisy, ..clean })
+}
+
+#[test]
+fn bright_walls_do_not_hide_the_noise() {
+    for (source, wall, share) in [(Source::Raw, 0.9, 0.3), (Source::Raw, 1.2, 0.8), (Source::Finished, 1.2, 0.93)] {
+        let (clean, z) = room(300, 300, wall, share);
+        let below = |g: &Planes| {
+            let there = |i: &usize| (i / g.w % g.h) as f32 > (share + 0.01) * g.h as f32;
+            Planes { d: (0..g.d.len()).filter(there).map(|i| g.d[i]).collect(), ..*g }
+        };
+        let x = denoise(z.clone(), None, source, &|_| true).unwrap();
+        let gain = psnr(&below(&x), &below(&clean)) - psnr(&below(&z), &below(&clean));
+        assert!(gain > 7., "{source:?}, {wall}, {share}: {gain} dB");
+    }
+}
+
+/// A dark sky over a few lit windows: the noise to remove is that of the sky.
+#[test]
+fn a_few_lights_do_not_decide_for_the_night() {
+    let (w, h) = (300, 300);
+    let light = |x: usize, y: usize| if y > 240 && x < 100 { 0.55 } else { 0.012 };
+    let clean = Planes { w, h, c: 3, d: (0..3 * w * h).map(|i| light(i % w, i / w % h)).collect() };
+    let one = demosaiced(&Planes { d: vec![0.; 3 * w * h], ..clean }, 1.);
+    // The lights are clean and the sky is noisy, as after a tone curve.
+    let noisy = clean.d.iter().zip(&one.d).map(|(v, n)| (v + if *v < 0.1 { 0.03 } else { 0.012 } * n).max(0.)).collect();
+    let z = Planes { d: noisy, ..clean };
+    let x = denoise(z.clone(), None, Source::Raw, &|_| true).unwrap();
+    let gain = psnr(&x, &clean) - psnr(&z, &clean);
+    assert!(gain > 5.5, "{gain} dB");
+}

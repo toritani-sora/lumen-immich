@@ -2,7 +2,7 @@
 //! search, the grid with its badges and multi-select, paging, and the bar
 //! under the photos (rating, flags, favourite, grid size, before/after).
 use super::tools::icon;
-use super::{ACCENT, DIM, LIBRARY_W, LINE, Lumen, Msg, TEXT, Thumb, Want, button, text};
+use super::{ACCENT, DIM, LIBRARY_W, Lumen, Msg, TEXT, Thumb, Want, button, text};
 use crate::library::QueryMap;
 use gpui::{
     AnyElement, ClickEvent, Context, ObjectFit, ScrollStrategy, SharedString, canvas, div, img,

@@ -929,11 +929,15 @@ impl Lumen {
                 }),
                 "detail" => self.group(id, title, cx, |me, cx| {
                     let ai = &me.status["ai"];
-                    let note = format!(
-                        "AI と Lumen 方式の組み合わせ · {} · {}",
-                        text(ai, "model"),
-                        ai["device"].as_str().unwrap_or("使用不可")
-                    );
+                    let note = if me.raw_ai() {
+                        "RAW 専用モデル · 色を組み立てる前にノイズを除去".to_owned()
+                    } else {
+                        format!(
+                            "AI と Lumen 方式の組み合わせ · {} · {}",
+                            text(ai, "model"),
+                            ai["device"].as_str().unwrap_or("使用不可")
+                        )
+                    };
                     let small = |t: String| {
                         div()
                             .text_xs()
@@ -1055,6 +1059,12 @@ impl Lumen {
             .into_any_element()
     }
 
+    /// Whether AI noise reduction uses the network for RAW photos, which needs
+    /// no ONNX Runtime.
+    fn raw_ai(&self) -> bool {
+        self.status["ai"]["raw"] == true && self.photo.as_ref().is_some_and(|p| p.v["raw"] == true)
+    }
+
     /// Auto tone, black and white, and noise reduction.
     fn quick_actions(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let bw = self.flag("bw");
@@ -1104,7 +1114,7 @@ impl Lumen {
             )
             .child(button("ai", "AI ノイズ除去", ai).on_click(cx.listener(
                 move |v, _, window, cx| {
-                    if v.status["ai"]["available"] == false {
+                    if v.status["ai"]["available"] == false && !v.raw_ai() {
                         let err = text(&v.status["ai"], "error");
                         v.toast(if err.is_empty() {
                             "AI ノイズ除去は使用できません".into()
@@ -1137,11 +1147,8 @@ impl Lumen {
         } else {
             "manual"
         };
-        let use_kelvin = kelvin != 0.
-            || (p["raw"] == true
-                && p["wb"]["scale"] == "kelvin"
-                && self.value("ai", 0.) <= 0.
-                && temp == 0.);
+        let use_kelvin =
+            kelvin != 0. || (p["raw"] == true && p["wb"]["scale"] == "kelvin" && temp == 0.);
         let mut rows = vec![self.list(
             "wb",
             "ホワイトバランス",

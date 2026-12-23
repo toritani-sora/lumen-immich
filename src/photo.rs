@@ -134,6 +134,7 @@ fn cached_frame(path: &Path, w: u32, h: u32) -> Option<Frame> {
 #[derive(Clone, Copy, PartialEq)]
 enum Cleaner {
     /// Lumen's own method, guided by the picture that the NAFNet model makes.
+    /// RAW photos have a network of their own instead ([`raw_cleaning`]).
     Ai,
     /// Lumen's own method (rust/denoise) alone, which needs no model.
     Lumen,
@@ -184,10 +185,19 @@ fn live_base(app: &Studio, name: &str, amount: f32, edge: u32) -> Result<Option<
     let Some(c) = slot.as_mut().filter(|c| c.name == name) else {
         return Ok(None);
     };
-    let edge = if edge == 0 { CLEANED_EDGE } else { edge.min(CLEANED_EDGE) };
-    if c.base.as_ref().is_none_or(|(a, e, _)| (*a, *e) != (amount, edge)) {
+    let edge = if edge == 0 {
+        CLEANED_EDGE
+    } else {
+        edge.min(CLEANED_EDGE)
+    };
+    if c.base
+        .as_ref()
+        .is_none_or(|(a, e, _)| (*a, *e) != (amount, edge))
+    {
         let base = mix(resized(&c.raw, edge)?, &resized(&c.clean, edge)?, amount);
-        let file = tempfile::Builder::new().suffix(".tif").tempfile_in(&app.cache)?;
+        let file = tempfile::Builder::new()
+            .suffix(".tif")
+            .tempfile_in(&app.cache)?;
         base.save_with_format(file.path(), ImageFormat::Tiff)?;
         c.base = Some((amount, edge, file.into_temp_path()));
     }
@@ -229,21 +239,16 @@ fn originals(
     if cache.clean.as_ref().is_none_or(|(k, _, _)| k != &name) {
         cache.clean = None;
         cache.developed = None;
-        let optics = json!({"lensProfile": s["lensProfile"] == true, "removeCA": s["removeCA"] == true});
+        let optics =
+            json!({"lensProfile": s["lensProfile"] == true, "removeCA": s["removeCA"] == true});
         let raw = engine::render(path, &optics, 0)?;
         let file = app.cache.join(&name);
         let clean = if let Some(frame) = cached_frame(&file, raw.width(), raw.height()) {
             frame
         } else {
-            app.progress.lock().insert(uid.to_owned(), 0);
-            let stop = app.cleaning.lock().as_ref().map(|(_, stop)| stop.clone());
-            let report = |f: f32| {
-                app.progress.lock().insert(uid.to_owned(), (f * 100.) as u8);
-                !stop.as_ref().is_some_and(|s| s.load(Relaxed))
-            };
-            let output = denoise(&raw, p["raw"] == true, by, &report);
-            app.progress.lock().remove(uid);
-            let frame = output?;
+            let frame = watched(app, uid, |report| {
+                denoise(&raw, p["raw"] == true, by, report)
+            })?;
             ensure!(
                 frame.dimensions() == raw.dimensions(),
                 "ノイズ除去の結果のサイズが不正です。"
@@ -271,21 +276,99 @@ fn originals(
     let (a, b) = rayon::join(|| resized(raw, edge), || resized(clean, edge));
     Ok(mix(a?, &b?, amount))
 }
-fn denoise(img: &Frame, raw: bool, by: Cleaner, report: &(dyn Fn(f32) -> bool + Sync)) -> Result<Frame> {
-    use lumen_denoise::{Source, denoise_rgb16};
-    let (w, h) = img.dimensions();
-    // A phone has neither the memory nor the time for more.
-    if cfg!(target_os = "android") && u64::from(w) * u64::from(h) > 32_000_000 {
+fn stopped() -> anyhow::Error {
+    fail(409, "ノイズ除去を中止しました。")
+}
+/// Do long `work` on a photo. Its progress is shown, and the person can stop it.
+fn watched<T>(
+    app: &Studio,
+    uid: &str,
+    work: impl FnOnce(&(dyn Fn(f32) -> bool + Sync)) -> Result<T>,
+) -> Result<T> {
+    app.progress.lock().insert(uid.to_owned(), 0);
+    let stop = app.cleaning.lock().as_ref().map(|(_, stop)| stop.clone());
+    let output = work(&|f| {
+        app.progress.lock().insert(uid.to_owned(), (f * 100.) as u8);
+        !stop.as_ref().is_some_and(|s| s.load(Relaxed))
+    });
+    app.progress.lock().remove(uid);
+    output
+}
+/// AI noise reduction of a RAW photo by the network that works on the sensor's
+/// values. LightCraft then develops the photo from what that leaves, like any RAW.
+#[derive(PartialEq)]
+enum RawAi {
+    Ready,
+    /// Live frames don't wait for it.
+    NotYet,
+    /// This photo needs [`Cleaner::Ai`].
+    No,
+}
+fn raw_cleaning(app: &Studio, p: &V, path: &Path, live: bool) -> Result<RawAi> {
+    if p["raw"] != true || !app.raw_model().is_file() {
+        return Ok(RawAi::No);
+    }
+    let state = if engine::raw_is_clean(path) {
+        engine::RawClean::Ready
+    } else if live {
+        return Ok(RawAi::NotYet);
+    } else {
+        let side = |k: &str| p[k].as_u64().unwrap_or(0);
+        ensure_phone_can(side("width") * side("height") * 30)?;
+        watched(app, text(p, "id"), |report| engine::clean_raw(path, report))?
+    };
+    match state {
+        engine::RawClean::Ready => Ok(RawAi::Ready),
+        // Some sensors have another colour pattern than the network knows.
+        engine::RawClean::Unsupported => Ok(RawAi::No),
+        engine::RawClean::Stopped => Err(stopped()),
+    }
+}
+/// The share of the clean picture in the photo, in percent. At 100 a little of the
+/// noise stays as fine grain, or cloth and skin look painted: 8 % of it, and less at
+/// high ISO, where the same share would be plain to see.
+fn with_grain(amount: f32, iso: &V) -> f32 {
+    let iso = iso.as_f64().unwrap_or_default().max(6400.);
+    (amount * (1. - 0.08 * (6400. / iso).sqrt() as f32) * 10.).round() / 10.
+}
+/// Android ends an app that takes more memory than there is. `need` is in bytes.
+fn ensure_phone_can(need: u64) -> Result<()> {
+    if cfg!(target_os = "android")
+        && fs::read_to_string("/proc/meminfo")
+            .is_ok_and(|info| available(&info).is_some_and(|have| have < need))
+    {
         return Err(fail(
             422,
-            "この写真はスマホ単体のノイズ除去には大きすぎます。PC 版 Lumen と接続してください。",
+            "スマホの空きメモリが足りないため、ノイズを除去できません。ほかのアプリを閉じるか、PC 版 Lumen と接続してください。",
         ));
     }
+    Ok(())
+}
+/// The bytes that programs can still get, from Linux's /proc/meminfo.
+fn available(meminfo: &str) -> Option<u64> {
+    let line = meminfo
+        .lines()
+        .find_map(|l| l.strip_prefix("MemAvailable:"))?;
+    let kb: u64 = line.trim().strip_suffix("kB")?.trim().parse().ok()?;
+    Some(kb * 1024)
+}
+fn denoise(
+    img: &Frame,
+    raw: bool,
+    by: Cleaner,
+    report: &(dyn Fn(f32) -> bool + Sync),
+) -> Result<Frame> {
+    use lumen_denoise::{Source, denoise_rgb16};
+    let (w, h) = img.dimensions();
+    // Measured: 2 GB for 33 megapixels.
+    ensure_phone_can(u64::from(w) * u64::from(h) * 65)?;
     let source = if raw { Source::Raw } else { Source::Finished };
-    let stopped = || fail(409, "ノイズ除去を中止しました。");
     // With a graphics chip the model takes about as long as the filters.
     let (guide, before) = match by {
-        Cleaner::Ai => (Some(lumen_ai::denoise(img, |f| report(f * 0.5))?.ok_or_else(stopped)?), 0.5),
+        Cleaner::Ai => (
+            Some(lumen_ai::denoise(img, |f| report(f * 0.5))?.ok_or_else(stopped)?),
+            0.5,
+        ),
         Cleaner::Lumen => (None, 0.),
     };
     let guide = guide.as_ref().map(|g| g.as_raw().as_slice());
@@ -392,9 +475,22 @@ fn render(
 ) -> Result<(Graded, Option<RgbImage>)> {
     let path = app.original(p)?;
     let mut lc = lightcraft_settings(s)?;
+    let mut cleaner = cleaner(s);
+    if let Some((Cleaner::Ai, amount)) = cleaner {
+        let state = raw_cleaning(app, p, &path, live)?;
+        if state != RawAi::No {
+            cleaner = None;
+            lc["ai"] = json!(0);
+            lc["rawDenoise"] = json!(if state == RawAi::Ready {
+                with_grain(amount, &p["exif"]["iso"])
+            } else {
+                0.
+            });
+        }
+    }
     // Live frames change once the photo has been cleaned.
     let clean = live
-        && cleaner(s).is_some_and(|(by, _)| {
+        && cleaner.is_some_and(|(by, _)| {
             let name = clean_name(p, &lc, by);
             app.cleaned.lock().as_ref().is_some_and(|c| c.name == name)
         });
@@ -404,7 +500,6 @@ fn render(
     } else {
         cache.developed = None;
         let started = std::time::Instant::now();
-        let cleaner = cleaner(s);
         let frame = if let (Some((by, amount)), true) = (cleaner, live) {
             let base = live_base(app, &clean_name(p, &lc, by), amount, edge)?;
             if let Some(base) = &base {
@@ -552,9 +647,16 @@ impl Studio {
         // Developing a RAW for the list takes a phone about a second, and the
         // list asks again whenever it opens.
         let stored = fs::metadata(&path).ok().and_then(|m| {
-            let changed = m.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?;
+            let changed = m
+                .modified()
+                .ok()?
+                .duration_since(std::time::UNIX_EPOCH)
+                .ok()?;
             let (id, at, size) = (text(p, "id"), changed.as_nanos(), m.len());
-            Some(self.cache.join(format!("{id}-{edge}-{at:x}-{size:x}.plain1.jpg")))
+            Some(
+                self.cache
+                    .join(format!("{id}-{edge}-{at:x}-{size:x}.plain1.jpg")),
+            )
         });
         if let Some(bytes) = stored.as_ref().and_then(|f| fs::read(f).ok()) {
             return Ok((bytes, mime));
@@ -653,8 +755,14 @@ impl Studio {
             && let Some(edits) = drawn.as_object_mut()
         {
             edits.remove("denoise");
+            edits.remove("ai");
         }
-        let mut cache = if live { &self.live_render } else { &self.render }.lock();
+        let mut cache = if live {
+            &self.live_render
+        } else {
+            &self.render
+        }
+        .lock();
         if !live {
             *self.cleaning.lock() = Some((uid.to_owned(), Arc::default()));
         }
@@ -868,7 +976,7 @@ impl Studio {
                 bytes += file.metadata()?.len();
             }
         }
-        Ok(json!({"size":bytes}))
+        Ok(json!({"size": bytes + engine::raw_clean_size(clear)}))
     }
 }
 fn ids(data: &V) -> Result<Vec<&str>> {
@@ -919,6 +1027,22 @@ mod clean_tests {
     use super::*;
 
     #[test]
+    fn leaves_less_grain_at_high_iso() {
+        assert_eq!(with_grain(100., &V::Null), 92.);
+        assert_eq!(with_grain(100., &json!(100)), 92.);
+        assert_eq!(with_grain(50., &json!(6400)), 46.);
+        assert_eq!(with_grain(100., &json!(25600)), 96.);
+        assert_eq!(with_grain(0., &json!(25600)), 0.);
+    }
+
+    #[test]
+    fn reads_the_free_memory() {
+        let info = "MemTotal:        7845472 kB\nMemFree:          212340 kB\nMemAvailable:    3145728 kB\n";
+        assert_eq!(available(info), Some(3 << 30));
+        assert_eq!(available("MemTotal: 1 kB\n"), None);
+    }
+
+    #[test]
     fn one_noise_reduction_at_a_time() {
         let of = |s: V| cleaner(&s).map(|(by, amount)| (by == Cleaner::Lumen, amount));
         assert_eq!(of(json!({})), None);
@@ -951,11 +1075,17 @@ mod clean_tests {
         let edits = json!({"denoise": 100, "ai": 0, "exposure": 0.1});
         let before = spread(json!({"edits": edits, "edge": 200, "live": true}))?;
         spread(json!({"edits": edits, "edge": 600, "thumbnail": true}))?;
-        assert!(app.cleaned.lock().is_none(), "a list picture cleaned the original");
+        assert!(
+            app.cleaned.lock().is_none(),
+            "a list picture cleaned the original"
+        );
         let exact = spread(json!({"edits": edits, "edge": 200}))?;
         let live = spread(json!({"edits": edits, "edge": 200, "live": true}))?;
         assert!(before > 10., "{before}");
-        assert!(exact < before / 4. && live < before / 4., "{before} {exact} {live}");
+        assert!(
+            exact < before / 4. && live < before / 4.,
+            "{before} {exact} {live}"
+        );
         assert!(app.progress.lock().is_empty());
         Ok(())
     }
@@ -970,8 +1100,13 @@ mod clean_tests {
         RgbImage::from_pixel(600, 400, image::Rgb([90; 3])).save(&file)?;
         let app = Studio::init(dir.path().into(), dir.path().join("profile"))?;
         let copies = || -> Result<Vec<PathBuf>> {
-            let all = fs::read_dir(&app.cache)?.map(|f| Ok(f?.path())).collect::<Result<Vec<_>>>()?;
-            Ok(all.into_iter().filter(|f| f.to_string_lossy().ends_with(".plain1.jpg")).collect())
+            let all = fs::read_dir(&app.cache)?
+                .map(|f| Ok(f?.path()))
+                .collect::<Result<Vec<_>>>()?;
+            Ok(all
+                .into_iter()
+                .filter(|f| f.to_string_lossy().ends_with(".plain1.jpg"))
+                .collect())
         };
         let photo = app.photo("s00")?;
         let (first, _) = app.thumbnail(&photo, false)?;

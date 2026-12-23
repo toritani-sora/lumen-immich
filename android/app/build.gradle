@@ -16,6 +16,11 @@ def syncUI = tasks.register('syncLumenAssets', Sync) {
         into 'engine/lensfun'
         include '*.xml', 'COPYING*', 'SHA256SUMS.txt'
     }
+    // The small network that cleans RAW photos on a phone.
+    from(rootProject.file('../models/phone')) {
+        into 'engine/models'
+        include 'lumen-raw.onnx', 'denoise-model.json'
+    }
     from(rootProject.file('../native')) {
         into 'licenses/lightcraft'
         include 'LICENSE-MIT', 'LICENSE-APACHE', 'NOTICE'
@@ -31,8 +36,8 @@ android {
         applicationId 'jp.lumenstudio.mobile'
         minSdk 26
         targetSdk 36
-        versionCode 11100
-        versionName '1.11.0'
+        versionCode 11200
+        versionName '1.12.0'
     }
     signingConfigs {
         release {

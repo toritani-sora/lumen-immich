@@ -30,7 +30,7 @@ editor.addEventListener('change',e=>{
  if(key){
   const c=controls[key];if(c.parent===S)return;
   setControl(c,Number(el.value)||0,true);commit(c.name,null,key==='ai'||key==='denoise');
-  if(key==='ai'&&!S.server.ai.available)toast(S.server.ai.error);
+  if(key==='ai'&&!aiCleans())toast(S.server.ai.error);
  }else if(el.dataset.maskCheck){const prev=copy(S.s),m=curPart();if(m){m[el.dataset.maskCheck]=el.checked;commit('自動選択',prev,true)}}
  else if(el.dataset.layerName!==undefined){const prev=copy(S.s),l=curLayer();if(l){l.name=el.value.trim().slice(0,80);if(!l.name)delete l.name;commit('レイヤー名',prev,true)}}
  else if(el.dataset.fill){const prev=copy(S.s),l=curLayer();if(l){(l.fill??={})[el.dataset.fill]=el.value;commit('塗りつぶし',prev,true)}}

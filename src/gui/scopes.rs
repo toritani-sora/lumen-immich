@@ -237,11 +237,8 @@ impl Lumen {
         let p = self.photo.as_ref().map(|p| p.v.clone()).unwrap_or_default();
         let kelvin = self.value("tempKelvin", 0.) as f64;
         let temp = self.value("temp", 0.) as f64;
-        let use_kelvin = kelvin != 0.
-            || (p["raw"] == true
-                && p["wb"]["scale"] == "kelvin"
-                && self.value("ai", 0.) <= 0.
-                && temp == 0.);
+        let use_kelvin =
+            kelvin != 0. || (p["raw"] == true && p["wb"]["scale"] == "kelvin" && temp == 0.);
         let shot = p["wb"]["temp"].as_f64().unwrap_or(6500.);
         self.patch("ホワイトバランス", window, cx, |e| {
             if use_kelvin {
