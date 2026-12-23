@@ -324,6 +324,13 @@ fn raw_cleaning(app: &Studio, p: &V, path: &Path, live: bool) -> Result<RawAi> {
         engine::RawClean::Stopped => Err(stopped()),
     }
 }
+/// The share of the clean picture in the photo, in percent. At 100 a little of the
+/// noise stays as fine grain, or cloth and skin look painted: 8 % of it, and less at
+/// high ISO, where the same share would be plain to see.
+fn with_grain(amount: f32, iso: &V) -> f32 {
+    let iso = iso.as_f64().unwrap_or_default().max(6400.);
+    (amount * (1. - 0.08 * (6400. / iso).sqrt() as f32) * 10.).round() / 10.
+}
 /// Android ends an app that takes more memory than there is. `need` is in bytes.
 fn ensure_phone_can(need: u64) -> Result<()> {
     if cfg!(target_os = "android")
@@ -474,7 +481,11 @@ fn render(
         if state != RawAi::No {
             cleaner = None;
             lc["ai"] = json!(0);
-            lc["rawDenoise"] = json!(if state == RawAi::Ready { amount } else { 0. });
+            lc["rawDenoise"] = json!(if state == RawAi::Ready {
+                with_grain(amount, &p["exif"]["iso"])
+            } else {
+                0.
+            });
         }
     }
     // Live frames change once the photo has been cleaned.
@@ -1014,6 +1025,15 @@ mod jxl_tests {
 #[cfg(test)]
 mod clean_tests {
     use super::*;
+
+    #[test]
+    fn leaves_less_grain_at_high_iso() {
+        assert_eq!(with_grain(100., &V::Null), 92.);
+        assert_eq!(with_grain(100., &json!(100)), 92.);
+        assert_eq!(with_grain(50., &json!(6400)), 46.);
+        assert_eq!(with_grain(100., &json!(25600)), 96.);
+        assert_eq!(with_grain(0., &json!(25600)), 0.);
+    }
 
     #[test]
     fn reads_the_free_memory() {
