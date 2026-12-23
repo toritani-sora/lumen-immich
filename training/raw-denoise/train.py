@@ -1,9 +1,9 @@
-"""python train.py DATA RUN [--width 48] [--batch 16] [--real 0.5] [--steps 200000]
+"""python train.py DATA RUN [--width 48] [--batch 16] [--real 0.5] [--steps 200000] [--start OTHER/last.pt]
 
-Goes on where RUN/last.pt left off. While RUN/pause exists, it waits without using the
+Goes on where RUN/last.pt left off. A new run can start with the weights of another. While RUN/pause exists, it waits without using the
 card. Each step takes --batch clean pictures. If DATA has dark places of real photos, the
 share --real of them gets the noise from there and the others made-up noise. RUN/log.csv:
-step, loss, the PSNR of the test photos at five noise levels, and how uneven real dark
+step, loss, the PSNR of the test photos at six noise levels, and how uneven real dark
 places stay, in areas (blotches) and in single pixels (grain), 1 = unfiltered pixels.
 """
 import argparse, copy, json, os, time
@@ -16,7 +16,7 @@ import torch.nn.functional as F
 from model import RawNet
 from noise import mosaic, noisy, transplanted
 
-LEVELS = (3e-4, 1.2e-3, 2.5e-3, 1e-2, 3e-2)
+LEVELS = (3e-5, 3e-4, 1.2e-3, 2.5e-3, 1e-2, 3e-2)
 # Roughly a camera's colours to sRGB, after white balance.
 MATRIX = [[1.7, -0.6, -0.1], [-0.2, 1.5, -0.3], [0.0, -0.5, 1.5]]
 
@@ -84,6 +84,19 @@ class Dark:
             out.append(m); level.append(l); gains.append(gain)
         gains = torch.tensor(gains, dtype=torch.float32).view(-1, 1, 1, 1)
         return torch.from_numpy(np.stack(out)), torch.from_numpy(np.stack(level)), gains
+
+
+def softened(x, r):
+    """Some of the pictures a little out of focus. Those that were made smaller are sharper
+    than a lens draws, and a network that knows no others sharpens what it should keep."""
+    n, c, h, w = x.shape
+    sigma = np.where(r.random(n) < 0.35, r.uniform(0.3, 1.0, n), 0.05)
+    at = np.arange(-3, 4)
+    k = np.exp(-(at**2) / (2 * sigma[:, None] ** 2))
+    k = torch.from_numpy((k / k.sum(1, keepdims=True)).astype(np.float32)).to(x.device).repeat_interleave(c, 0)
+    x = F.pad(x.reshape(1, n * c, h, w), (3, 3, 3, 3), mode="reflect")
+    x = F.conv2d(F.conv2d(x, k[:, None, None], groups=n * c), k[:, None, :, None], groups=n * c)
+    return x.reshape(n, c, h, w)
 
 
 def shown(x, light, balance):
@@ -173,6 +186,7 @@ def main():
     p.add_argument("--steps", type=int, default=200000)
     p.add_argument("--rate", type=float, default=3e-4)
     p.add_argument("--check", type=int, default=2500)
+    p.add_argument("--start", help="the last.pt of another run, to begin with its weights")
     a = p.parse_args()
     d = "cuda" if torch.cuda.is_available() else "cpu"
     run = Path(a.run)
@@ -192,6 +206,10 @@ def main():
         net.load_state_dict(s["net"]); ema.load_state_dict(s["ema"]); opt.load_state_dict(s["opt"])
         step = s["step"]
         print("going on at", step, flush=True)
+    elif a.start:
+        weights = torch.load(a.start, map_location=d)["ema"]
+        net.load_state_dict(weights); ema.load_state_dict(weights)
+        print("starting with", a.start, "PSNR", [f"{s:.2f}" for s in test(ema, held, d)], flush=True)
     if step == 0:
         print("unfiltered:", [f"{s:.2f}" for s in test(None, held, d)], [f"{v:.4f}" for v in test_dark(plain, held_dark, d)], flush=True)
     r, total, since = np.random.default_rng(step), 0.0, time.time()
@@ -203,6 +221,7 @@ def main():
         if r.random() < 0.5: clean = clean.flip(-1)
         if r.random() < 0.5: clean = clean.flip(-2)
         if r.random() < 0.5: clean = clean.transpose(-1, -2)
+        clean = softened(clean, r)
         # Other exposures and other light.
         n = clean.shape[0]
         clean = clean * 2 ** (torch.rand(n, 1, 1, 1, device=d) * 5.5 - 5)

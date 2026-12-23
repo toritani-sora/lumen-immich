@@ -77,6 +77,25 @@ def resized(rgb, scale):
     return np.stack(planes, -1).clip(0, 1)
 
 
+def demosaiced(raw):
+    """Camera RGB of a RAW, with white at 1 and no white balance. Demosaicing takes the
+    fine detail of red and blue from green, so it needs grey things to be grey: without
+    white balance, their detail in red and blue comes out about twice as strong."""
+    import rawpy
+
+    wb = np.array(raw.camera_whitebalance[:3], np.float64)
+    if not (wb > 0).all():
+        wb = np.array(raw.daylight_whitebalance[:3], np.float64)
+    wb /= wb.max()
+    rgb = raw.postprocess(
+        demosaic_algorithm=rawpy.DemosaicAlgorithm.AHD, output_color=rawpy.ColorSpace.raw, gamma=(1, 1),
+        no_auto_bright=True, adjust_maximum_thr=0.0, user_wb=[*wb, wb[1]], output_bps=16, user_flip=0,
+        # Otherwise the strongest channels are cut off at the level of the weakest.
+        highlight_mode=rawpy.HighlightMode.Ignore,
+    )
+    return (rgb.astype(np.float32) / 65535 / wb.astype(np.float32)).clip(0, 1)
+
+
 def crops(job):
     path, each, seed = job
     try:
@@ -86,12 +105,7 @@ def crops(job):
         with rawpy.imread(path) as raw:
             if raw.raw_pattern is None or raw.raw_pattern.shape != (2, 2) or raw.num_colors != 3:
                 return path, None, "not Bayer"
-            rgb = raw.postprocess(
-                demosaic_algorithm=rawpy.DemosaicAlgorithm.AHD, output_color=rawpy.ColorSpace.raw, gamma=(1, 1),
-                no_auto_bright=True, adjust_maximum_thr=0.0, user_wb=[1, 1, 1, 1], output_bps=16, user_flip=0,
-                highlight_mode=rawpy.HighlightMode.Clip,
-            )
-        rgb = rgb.astype(np.float32) / 65535
+            rgb = demosaiced(raw)
         out = []
         per = -(-each // len(SCALES))
         for scale in SCALES:
