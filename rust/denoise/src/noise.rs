@@ -214,13 +214,21 @@ fn flattest(g: &Planes, c: usize, white: Option<&[f32]>) -> Quiet {
         }
         let mean = &mean[..g.c];
         let light = mean.iter().sum::<f32>() / g.c as f32;
+        let middle = light > 0.08 && light < 0.92;
         let below = white.map_or(light < 0.92, |white| mean.iter().zip(white).all(|(v, white)| v < white));
-        (light > 0.08 && below, Patch { parity, e: *e })
+        (middle, below, Patch { parity, e: *e })
     });
     // Crushed blacks and blown highlights hide their noise. A bright wall must
     // not decide for the people before it, unless there is hardly anything else.
-    let clear: Vec<&Patch> = all.iter().filter(|v| v.0).map(|v| &v.1).collect();
-    let s = if clear.len() * 25 > all.len() { clear } else { all.iter().map(|v| &v.1).collect() };
+    // A photo that is nearly all dark, though, is about its dark parts.
+    let pick = |f: fn(bool, bool) -> bool| -> Vec<&Patch> { all.iter().filter(|v| f(v.0, v.1)).map(|v| &v.2).collect() };
+    let mut s = pick(|middle, below| middle && below);
+    if s.len() * 10 <= all.len() {
+        s = pick(|_, below| below);
+    }
+    if s.len() * 25 <= all.len() {
+        s = pick(|_, _| true);
+    }
     // JPEG wipes the weakest noise out of whole blocks. Those say nothing
     // about the noise in the rest of the photo.
     let live: Vec<&Patch> = s.iter().copied().filter(|v| v.parity[0] + v.parity[1] > WIPED).collect();

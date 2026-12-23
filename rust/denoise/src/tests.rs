@@ -247,3 +247,18 @@ fn bright_walls_do_not_hide_the_noise() {
         assert!(gain > 7., "{source:?}, {wall}, {share}: {gain} dB");
     }
 }
+
+/// A dark sky over a few lit windows: the noise to remove is that of the sky.
+#[test]
+fn a_few_lights_do_not_decide_for_the_night() {
+    let (w, h) = (300, 300);
+    let light = |x: usize, y: usize| if y > 240 && x < 100 { 0.55 } else { 0.012 };
+    let clean = Planes { w, h, c: 3, d: (0..3 * w * h).map(|i| light(i % w, i / w % h)).collect() };
+    let one = demosaiced(&Planes { d: vec![0.; 3 * w * h], ..clean }, 1.);
+    // The lights are clean and the sky is noisy, as after a tone curve.
+    let noisy = clean.d.iter().zip(&one.d).map(|(v, n)| (v + if *v < 0.1 { 0.03 } else { 0.012 } * n).max(0.)).collect();
+    let z = Planes { d: noisy, ..clean };
+    let x = denoise(z.clone(), None, Source::Raw, &|_| true).unwrap();
+    let gain = psnr(&x, &clean) - psnr(&z, &clean);
+    assert!(gain > 5.5, "{gain} dB");
+}
