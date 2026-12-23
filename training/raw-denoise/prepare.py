@@ -222,7 +222,12 @@ def settle(about):
             these = [v for v in mine if v["iso"] == iso]
             ratio = np.array([v["gain"] / iso / share for v in these])
             read = np.array([max(v["square"], 0) ** 0.5 / (share * iso) for v in these])
-            print(f"  ISO {iso}: {len(these)} photos, gain {np.median(ratio):.3f} (10-90 %: {np.quantile(ratio, 0.1):.3f}-{np.quantile(ratio, 0.9):.3f}), read noise {np.median(read):.2f} electrons")
+            # A camera's highest settings only multiply numbers: no electron has that size.
+            usual = 0.8 < np.median(ratio) < 1.25
+            for v in these:
+                v["usual"] = usual
+            print("  " if usual else "  left out:", end="")
+            print(f"ISO {iso}: {len(these)} photos, gain {np.median(ratio):.3f} (10-90 %: {np.quantile(ratio, 0.1):.3f}-{np.quantile(ratio, 0.9):.3f}), read noise {np.median(read):.2f} electrons")
         read = float(np.median([max(v["square"], 0) ** 0.5 / (share * v["iso"]) for v in mine]))
         for v in mine:
             v["measured"] = [v["gain"], v["square"]]
@@ -299,12 +304,15 @@ def main():
                 print(i, "photos", n, "places" if a.dark else "crops", flush=True)
     info = {"size": DARK if a.dark else SIZE, "count": n, "photos": photos}
     if a.dark:
+        # One photo with places has one entry in `photos`.
         about = [v for v in settle(about) if v["places"]]
+        both = [(p, v) for p, v in zip(photos, about) if v["usual"]]
+        photos[:], about = [p for p, _ in both], [v for _, v in both]
         info |= {"dark": True, "gain": [v["gain"] for v in about], "iso": [v["iso"] for v in about]}
         for iso in sorted(set(info["iso"])):
             print(f"  ISO {iso}: places of", info["iso"].count(iso), "photos")
     (Path(a.out) / f"{a.name}.json").write_text(json.dumps(info))
-    print("done:", len(photos), "photos,", n, "places" if a.dark else "crops")
+    print("done:", len(photos), "photos,", sum(m for _, m in photos), "places" if a.dark else "crops")
 
 
 if __name__ == "__main__":
