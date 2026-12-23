@@ -101,7 +101,7 @@ def main():
         "id": id, "name": name, "version": version,
         "licence": {"name": "Same as Lumen", "commercial": "yes", "url": None, "notice": ""},
         "source": None, "sha256": hashlib.sha256(f.read_bytes()).hexdigest(), "sizeBytes": f.stat().st_size,
-        "provenance": "Trained for Lumen on low-ISO RAW photos with simulated sensor noise.",
+        "provenance": "Trained for Lumen on low-ISO RAW photos, with simulated noise and with the sensor noise of high-ISO photos.",
         "domain": "bayerToRgb", "tile": TILE, "overlap": OVERLAP, "gain": {"kind": "none"},
     }
     (out / "denoise-model.json").write_text(json.dumps(manifest, indent=2))
