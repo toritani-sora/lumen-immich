@@ -47,7 +47,7 @@ $paths = @($files | ForEach-Object {
     }
     $path
 })
-foreach ($path in 'Lumen.exe','static\index.html','static\reset.js','static\meters.wasm','native\lensfun\SHA256SUMS.txt','native\onnxruntime.dll','native\DirectML.dll','models\NAFNet-SIDD-64.onnx','models\model.onnx_data') {
+foreach ($path in 'Lumen.exe','static\index.html','static\reset.js','static\meters.wasm','native\lensfun\SHA256SUMS.txt','native\onnxruntime.dll','native\DirectML.dll','models\NAFNet-SIDD-64.onnx','models\lumen-raw.onnx','models\denoise-model.json','models\model.onnx_data') {
     if ($path -notin $paths) { throw "Missing installer file: $path" }
 }
 $size = [math]::Ceiling(($files | Measure-Object Length -Sum).Sum / 1024)
