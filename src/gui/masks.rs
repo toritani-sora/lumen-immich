@@ -909,7 +909,12 @@ impl Lumen {
         if picking {
             rows.push(self.tiles(&KINDS, cx));
             rows.push(super::layers::heading("形とチャンネル"));
-            let own: Vec<_> = DRAW.parts.iter().copied().filter(|p| p.0 != "saved").collect();
+            let own: Vec<_> = DRAW
+                .parts
+                .iter()
+                .copied()
+                .filter(|p| p.0 != "saved")
+                .collect();
             rows.push(self.tiles(&own, cx));
             let kept = self
                 .photo
@@ -1167,10 +1172,7 @@ impl Lumen {
         );
         if spots {
             let name = "見つけやすさ";
-            rows.push(self.slider(
-                spec(super::scopes::SPOT_LEVEL, name, 0., 100., 1., 50.),
-                cx,
-            ));
+            rows.push(self.slider(spec(super::scopes::SPOT_LEVEL, name, 0., 100., 1., 50.), cx));
         }
         rows.push(super::layers::note(
             "コピースタンプ、パッチ、赤目修正などは、「レイヤー」の「描画と修復」にあります。",

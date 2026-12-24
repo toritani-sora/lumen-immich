@@ -112,8 +112,8 @@ fn inside_of(layers: &[V], i: usize) -> Vec<usize> {
     while next < found.len() {
         let group = &layers[found[next]];
         if group["kind"] == "group" {
-            for k in 0..layers.len() {
-                if !found.contains(&k) && layers[k]["parent"] == group["id"] {
+            for (k, l) in layers.iter().enumerate() {
+                if !found.contains(&k) && l["parent"] == group["id"] {
                     found.push(k);
                 }
             }
@@ -1254,34 +1254,40 @@ impl Lumen {
                 )))
             })
             .child(
-                draw::square("layer-lock", if locked { "lock" } else { "lock-open" }, locked)
-                    .on_click(cx.listener(move |v, _, window, cx| {
-                        let value = if locked { V::Null } else { json!(true) };
-                        v.put_choice("layer", "locked", value, "ロック", window, cx)
-                    })),
+                draw::square(
+                    "layer-lock",
+                    if locked { "lock" } else { "lock-open" },
+                    locked,
+                )
+                .on_click(cx.listener(move |v, _, window, cx| {
+                    let value = if locked { V::Null } else { json!(true) };
+                    v.put_choice("layer", "locked", value, "ロック", window, cx)
+                })),
             )
-            .child(draw::square("layer-del", "trash-2", false).on_click(cx.listener(
-                move |v, _, window, cx| {
-                    if locked {
-                        v.toast("ロックされています。先にロックを解除してください。");
-                        cx.notify();
-                        return;
-                    }
-                    v.rest_layer_tool();
-                    v.edit_layers("レイヤーの削除", window, cx, |a, sel| {
-                        if i >= a.len() {
+            .child(
+                draw::square("layer-del", "trash-2", false).on_click(cx.listener(
+                    move |v, _, window, cx| {
+                        if locked {
+                            v.toast("ロックされています。先にロックを解除してください。");
+                            cx.notify();
                             return;
                         }
-                        let gone: HashSet<usize> = inside_of(a, i).into_iter().collect();
-                        let mut k = 0;
-                        a.retain(|_| {
-                            k += 1;
-                            !gone.contains(&(k - 1))
-                        });
-                        *sel = (*sel).min(a.len().saturating_sub(1));
-                    })
-                },
-            )))
+                        v.rest_layer_tool();
+                        v.edit_layers("レイヤーの削除", window, cx, |a, sel| {
+                            if i >= a.len() {
+                                return;
+                            }
+                            let gone: HashSet<usize> = inside_of(a, i).into_iter().collect();
+                            let mut k = 0;
+                            a.retain(|_| {
+                                k += 1;
+                                !gone.contains(&(k - 1))
+                            });
+                            *sel = (*sel).min(a.len().saturating_sub(1));
+                        })
+                    },
+                )),
+            )
             .into_any_element()
     }
 
@@ -1555,7 +1561,14 @@ impl Lumen {
                 .pt_2()
                 .border_t_1()
                 .border_color(rgb(super::LINE()))
-                .child(title(if own { "切り抜く範囲" } else { "マスク" }, Some(add)))
+                .child(title(
+                    if own {
+                        "切り抜く範囲"
+                    } else {
+                        "マスク"
+                    },
+                    Some(add),
+                ))
                 .into_any_element(),
         ];
         if parts == 0 && !self.mask_new {
@@ -1722,7 +1735,10 @@ mod tests {
             Some(("effect", "r_black"))
         );
         assert_eq!(parse_layer_key("mask0.r"), None);
-        assert_eq!(parse_layer_key("part.text.size"), Some(("part.text", "size")));
+        assert_eq!(
+            parse_layer_key("part.text.size"),
+            Some(("part.text", "size"))
+        );
         assert_eq!(parse_layer_key("gradeSat.x"), None);
         // A piece of the photo keeps its outline with itself.
         let mut e = json!({"layers": [{"kind": "image", "image": {"asset": "@base"}}]});

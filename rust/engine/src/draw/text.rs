@@ -62,8 +62,7 @@ impl Fonts {
     fn has(&self, id: ID, c: char) -> bool {
         self.db
             .with_face_data(id, |data, index| {
-                skrifa::FontRef::from_index(data, index)
-                    .is_ok_and(|f| f.charmap().map(c).is_some())
+                skrifa::FontRef::from_index(data, index).is_ok_and(|f| f.charmap().map(c).is_some())
             })
             .unwrap_or(false)
     }
@@ -136,8 +135,11 @@ pub fn fonts() -> Vec<Value> {
             .map(|(id, name, mut weights, italic, face)| {
                 weights.sort_unstable();
                 let varies = fonts.db.with_face_data(face, |data, index| {
-                    skrifa::FontRef::from_index(data, index)
-                        .is_ok_and(|f| f.axes().iter().any(|a| a.tag() == skrifa::Tag::new(b"wght")))
+                    skrifa::FontRef::from_index(data, index).is_ok_and(|f| {
+                        f.axes()
+                            .iter()
+                            .any(|a| a.tag() == skrifa::Tag::new(b"wght"))
+                    })
                 });
                 if varies == Some(true) {
                     weights = vec![100, 200, 300, 400, 500, 600, 700, 800, 900];
@@ -224,9 +226,7 @@ fn shape(id: ID, text: &str, way: Way, look: &Look) -> Vec<Item> {
             };
             let metrics = face.metrics(Size::unscaled(), skrifa::instance::LocationRef::default());
             let em = f32::from(metrics.units_per_em.max(1));
-            let location = face
-                .axes()
-                .location([("wght", f32::from(look.weight))]);
+            let location = face.axes().location([("wght", f32::from(look.weight))]);
             let instance = harfrust::ShaperInstance::from_variations(
                 &font,
                 [("wght", f32::from(look.weight))],
@@ -245,10 +245,7 @@ fn shape(id: ID, text: &str, way: Way, look: &Look) -> Vec<Item> {
                 (true, Way::Down) => vec![tag(b"vpal"), tag(b"vkrn")],
                 (true, _) => vec![tag(b"palt"), tag(b"kern")],
             };
-            let glyphs = shaper.shape(
-                buffer,
-                harfrust::ShapeOptions::new().features(&features),
-            );
+            let glyphs = shaper.shape(buffer, harfrust::ShapeOptions::new().features(&features));
             let outlines = face.outline_glyphs();
             let slant = if look.slant { 0.21 } else { 0. };
             let middle = (metrics.ascent + metrics.descent) / 2.;
@@ -355,8 +352,7 @@ fn runs(line: &str, main: ID, look: &Look, vertical: bool) -> Vec<(ID, String, W
 
 /// Whether a line may end between two letters.
 fn may_break(a: char, b: char) -> bool {
-    const NOT_FIRST: &str =
-        "、。，．・：；？！゛゜ヽヾゝゞ々ー）］｝〕〉》」』】°′″ぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮヵヶ,.:;?!)]}%";
+    const NOT_FIRST: &str = "、。，．・：；？！゛゜ヽヾゝゞ々ー）］｝〕〉》」』】°′″ぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮヵヶ,.:;?!)]}%";
     const NOT_LAST: &str = "（［｛〔〈《「『【([{";
     if a.is_whitespace() {
         return !b.is_whitespace();
@@ -377,8 +373,11 @@ fn laid(v: &Value, room: Option<f32>) -> Option<Laid> {
     let varies = FONTS
         .db
         .with_face_data(main, |data, index| {
-            skrifa::FontRef::from_index(data, index)
-                .is_ok_and(|f| f.axes().iter().any(|a| a.tag() == skrifa::Tag::new(b"wght")))
+            skrifa::FontRef::from_index(data, index).is_ok_and(|f| {
+                f.axes()
+                    .iter()
+                    .any(|a| a.tag() == skrifa::Tag::new(b"wght"))
+            })
         })
         .unwrap_or(false);
     let look = Look {
@@ -538,8 +537,17 @@ static LAID: Mutex<Kept> = Mutex::new(Vec::new());
 fn layout(v: &Value, room: Option<f32>) -> Option<Arc<Laid>> {
     let mut key = format!("{room:?}");
     for k in [
-        "text", "font", "weight", "italic", "vertical", "tight", "tracking", "leading", "align",
-        "underline", "strike",
+        "text",
+        "font",
+        "weight",
+        "italic",
+        "vertical",
+        "tight",
+        "tracking",
+        "leading",
+        "align",
+        "underline",
+        "strike",
     ] {
         key.push('\u{1}');
         key.push_str(&v[k].to_string());
@@ -572,10 +580,7 @@ fn placed(v: &Value, w: usize, h: usize) -> Option<(Arc<Laid>, (f32, f32), Place
     });
     let laid = layout(v, room)?;
     let mut place = Place::new(v, w, h);
-    (place.w, place.h) = (
-        (laid.w * scale.0).max(0.5),
-        (laid.h * scale.1).max(0.5),
-    );
+    (place.w, place.h) = ((laid.w * scale.0).max(0.5), (laid.h * scale.1).max(0.5));
     // x and y hold the edge that stays when the text grows.
     let side = match v["align"].as_str() {
         Some("center") => 0.,
@@ -713,9 +718,8 @@ mod tests {
             slant: false,
             tight: false,
         };
-        let ways = |t: &str| -> Vec<Way> {
-            runs(t, id, &look, true).into_iter().map(|r| r.2).collect()
-        };
+        let ways =
+            |t: &str| -> Vec<Way> { runs(t, id, &look, true).into_iter().map(|r| r.2).collect() };
         assert_eq!(ways("月12日"), [Way::Down, Way::Packed, Way::Down]);
         assert_eq!(ways("年2026月")[1], Way::Turned);
         assert!(ways("Rust2").iter().all(|w| *w == Way::Turned));

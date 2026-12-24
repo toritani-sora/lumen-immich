@@ -145,9 +145,8 @@ fn likeness(p: &Pic, hole: &[bool], seed: u32) -> Vec<[i32; 2]> {
 /// beside the copied one, fading out into the hole.
 fn seam(p: &Pic, hole: &[bool], to: &[[i32; 2]]) -> Pic {
     let (w, h) = (p.w as i32, p.h as i32);
-    let known = |x: i32, y: i32| {
-        (0..w).contains(&x) && (0..h).contains(&y) && !hole[(y * w + x) as usize]
-    };
+    let known =
+        |x: i32, y: i32| (0..w).contains(&x) && (0..h).contains(&y) && !hole[(y * w + x) as usize];
     let mut d = Pic {
         w: p.w,
         h: p.h,
@@ -270,10 +269,7 @@ pub(crate) fn content(p: &Pic, hole: &[bool], seed: u32) -> Pic {
                 continue;
             }
             let [u, v] = to[gy as usize * done.w + gx as usize];
-            let from = (
-                x + (u - gx) as f32 * s,
-                y + (v - gy) as f32 * s,
-            );
+            let from = (x + (u - gx) as f32 * s, y + (v - gy) as f32 * s);
             let sharp = base.at(from.0, from.1);
             let blurry = soft.at(from.0 / s, from.1 / s);
             let here = soft.at(x / s, y / s);

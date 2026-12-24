@@ -530,8 +530,9 @@ fn layer_mask(
             Some("channel") => channel(base, p),
             Some("saved") => match stored(saved, p) {
                 // A saved selection cannot be made of saved ones.
-                Some(m) => layer_mask(base, print, m, &[])?
-                    .map_or_else(|| vec![1.; w * h], |m| m.to_vec()),
+                Some(m) => {
+                    layer_mask(base, print, m, &[])?.map_or_else(|| vec![1.; w * h], |m| m.to_vec())
+                }
                 None => vec![0.; w * h],
             },
             _ => mask_map(base, p)?,
@@ -642,7 +643,10 @@ fn adjust(img: &mut Work, a: &Value) -> Result<()> {
 
 /// A sheet's pixels as a picture, and what they cover.
 fn sheet(s: &Sheet) -> (Work, Vec<f32>) {
-    let data = s.px.par_iter().flat_map_iter(|c| c.map(|v| v * FULL)).collect();
+    let data =
+        s.px.par_iter()
+            .flat_map_iter(|c| c.map(|v| v * FULL))
+            .collect();
     let img = Work::from_raw(s.w as u32, s.h as u32, data).expect("same dimensions");
     (img, s.a.clone())
 }
@@ -673,7 +677,11 @@ fn clean(top: &mut Work, cover: &[f32], k: f32) {
 }
 
 fn narrow(img: &Work) -> Rgb16Image {
-    let data = img.as_raw().par_iter().map(|v| limit(*v).round() as u16).collect();
+    let data = img
+        .as_raw()
+        .par_iter()
+        .map(|v| limit(*v).round() as u16)
+        .collect();
     Rgb16Image::from_raw(img.width(), img.height(), data).expect("same dimensions")
 }
 fn widen(img: &Rgb16Image) -> Work {
@@ -690,11 +698,18 @@ fn chosen(under: &Work, top: &Work, cover: &mut [f32], pick: &str) {
         let detail = |p: &fx::tools::Pic| {
             let g = p.gray();
             let soft = g.blur((long * 0.0008).max(0.7));
-            let v: Vec<f32> = g.v.iter().zip(&soft.v).map(|(a, b)| (a - b).abs()).collect();
+            let v: Vec<f32> =
+                g.v.iter()
+                    .zip(&soft.v)
+                    .map(|(a, b)| (a - b).abs())
+                    .collect();
             fx::tools::Map { v, ..g }.blur(long * 0.004)
         };
         let (x, y) = (detail(&a), detail(&b));
-        let v = x.v.iter().zip(&y.v).map(|(x, y)| smooth(0.42, 0.58, y / (x + y + 1e-6)));
+        let v =
+            x.v.iter()
+                .zip(&y.v)
+                .map(|(x, y)| smooth(0.42, 0.58, y / (x + y + 1e-6)));
         fx::tools::Map {
             w: a.w,
             h: a.h,
@@ -704,7 +719,10 @@ fn chosen(under: &Work, top: &Work, cover: &mut [f32], pick: &str) {
     } else {
         let k = if pick == "light" { 1. } else { -1. };
         let (x, y) = (a.gray(), b.gray());
-        let v = x.v.iter().zip(&y.v).map(|(x, y)| smooth(-0.02, 0.02, (y - x) * k));
+        let v =
+            x.v.iter()
+                .zip(&y.v)
+                .map(|(x, y)| smooth(-0.02, 0.02, (y - x) * k));
         fx::tools::Map {
             w: a.w,
             h: a.h,
@@ -712,19 +730,16 @@ fn chosen(under: &Work, top: &Work, cover: &mut [f32], pick: &str) {
         }
         .blur(0.6)
     };
-    cover.par_iter_mut().zip(&better.v).for_each(|(c, k)| *c *= k);
+    cover
+        .par_iter_mut()
+        .zip(&better.v)
+        .for_each(|(c, k)| *c *= k);
 }
 
 /// Another photo placed over the canvas: at scale 1 it covers the canvas,
 /// centred, offset by x and y in canvas widths and heights. Returns the
 /// pixels and how much of each canvas pixel the photo covers.
-fn place(
-    w: u32,
-    h: u32,
-    src: &Rgb16Image,
-    alpha: Option<&[f32]>,
-    g: &Value,
-) -> (Work, Vec<f32>) {
+fn place(w: u32, h: u32, src: &Rgb16Image, alpha: Option<&[f32]>, g: &Value) -> (Work, Vec<f32>) {
     let (sw, sh) = (src.width() as f32, src.height() as f32);
     let (wf, hf) = (w as f32, h as f32);
     let cover = (wf / sw).max(hf / sh) * number(g, "scale", 0.05, 10., 1.) as f32;
@@ -754,8 +769,7 @@ fn place(
         let (wide, tall) = (w as usize, h as usize);
         let size = (place.w, place.h);
         let to = |u: f32, v: f32| place.point((u - 0.5) * place.w, (v - 0.5) * place.h);
-        let (px, mut a) =
-            draw::warp::drape(wide, tall, size, to, |u, v| pic.fine(u * sw, v * sh));
+        let (px, mut a) = draw::warp::drape(wide, tall, size, to, |u, v| pic.fine(u * sw, v * sh));
         if let Some(alpha) = alpha {
             let cut = fx::tools::Map {
                 w: src.width() as usize,
@@ -1151,7 +1165,8 @@ impl Stack<'_> {
                     top
                 }
                 "fill" => {
-                    let (top, cover) = sheet(&draw::flood(width as usize, height as usize, &l["fill"]));
+                    let (top, cover) =
+                        sheet(&draw::flood(width as usize, height as usize, &l["fill"]));
                     if cover.iter().any(|a| *a < 1.) {
                         drawn = Some(cover);
                     }
@@ -1707,11 +1722,7 @@ mod tests {
 
     #[test]
     fn drawn_layers_change_what_they_cover() {
-        let photo = || {
-            frame(120, 90, |x, y| {
-                [x as f32 / 160., y as f32 / 120., 0.3]
-            })
-        };
+        let photo = || frame(120, 90, |x, y| [x as f32 / 160., y as f32 / 120., 0.3]);
         for l in [
             json!({"kind": "text", "text": {"text": "あA", "size": 40, "x": 0.5, "y": 0.5,
                 "align": "center", "fill": {"color": "#ffffff"}}}),
@@ -1730,17 +1741,22 @@ mod tests {
             apply(&mut img, &s, -1, &Sources::new()).unwrap();
             let before = photo();
             let differs = |x, y| {
-                (0..3).any(|c| {
-                    (img.get_pixel(x, y).0[c] - before.get_pixel(x, y).0[c]).abs() > 300.
-                })
+                (0..3)
+                    .any(|c| (img.get_pixel(x, y).0[c] - before.get_pixel(x, y).0[c]).abs() > 300.)
             };
             let n = (0..120 * 90).filter(|i| differs(i % 120, i / 120)).count();
             assert!(n > 60, "{l}: {n}");
             assert!(!differs(2, 2) && !differs(117, 87), "{l}");
         }
         for (kind, extra) in [
-            ("text", json!({"text": {"text": "■", "size": 60, "x": 0.5, "y": 0.5}})),
-            ("path", json!({"shape": {"type": "rect", "x": 0.5, "y": 0.5, "w": 0.4, "h": 0.4}})),
+            (
+                "text",
+                json!({"text": {"text": "■", "size": 60, "x": 0.5, "y": 0.5}}),
+            ),
+            (
+                "path",
+                json!({"shape": {"type": "rect", "x": 0.5, "y": 0.5, "w": 0.4, "h": 0.4}}),
+            ),
             ("channel", json!({"channel": "red", "low": 60, "high": 120})),
             ("saved", json!({"id": "s1"})),
         ] {
@@ -1788,7 +1804,9 @@ mod tests {
         validate_layers(&s["layers"]).unwrap();
         assert!(image_assets(&s).is_empty());
         apply(&mut img, &s, -1, &sources).unwrap();
-        let row: Vec<bool> = (0..40).map(|x| img.get_pixel(x, 9).0[0] > 0.5 * FULL).collect();
+        let row: Vec<bool> = (0..40)
+            .map(|x| img.get_pixel(x, 9).0[0] > 0.5 * FULL)
+            .collect();
         assert!(row[4] && !row[14] && row[24] && !row[34], "{row:?}");
         // A missing photo leaves the canvas as it was.
         let mut img = frame(8, 8, |_, _| [0.; 3]);

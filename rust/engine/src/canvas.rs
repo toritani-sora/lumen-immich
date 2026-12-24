@@ -152,9 +152,7 @@ fn seams(energy: &Map, ratio: f32, amount: f32) -> Spread {
     let mut sum = vec![0f32; w * h];
     let mut wide = w;
     for _ in 0..n {
-        for x in 0..wide {
-            sum[x] = e[x];
-        }
+        sum[..wide].copy_from_slice(&e[..wide]);
         for y in 1..h {
             let (above, row) = sum.split_at_mut(y * w);
             let above = &above[(y - 1) * w..(y - 1) * w + wide];
@@ -171,7 +169,9 @@ fn seams(energy: &Map, ratio: f32, amount: f32) -> Spread {
             }
         }
         let last = &sum[(h - 1) * w..(h - 1) * w + wide];
-        let mut x = (0..wide).min_by(|a, b| last[*a].total_cmp(&last[*b])).unwrap_or(0);
+        let mut x = (0..wide)
+            .min_by(|a, b| last[*a].total_cmp(&last[*b]))
+            .unwrap_or(0);
         for y in (0..h).rev() {
             let at = y * w;
             gone[at + cols[at + x] as usize] = true;
@@ -181,7 +181,9 @@ fn seams(energy: &Map, ratio: f32, amount: f32) -> Spread {
                 let above = &sum[(y - 1) * w..(y - 1) * w + wide];
                 let lo = x.saturating_sub(1);
                 let hi = (x + 1).min(wide - 1);
-                x = (lo..=hi).min_by(|a, b| above[*a].total_cmp(&above[*b])).unwrap_or(x);
+                x = (lo..=hi)
+                    .min_by(|a, b| above[*a].total_cmp(&above[*b]))
+                    .unwrap_or(x);
             }
         }
         wide -= 1;
@@ -260,14 +262,21 @@ fn scaled(rgb: &Rgb16Image, keep: &Map, ratio: f32, upright: bool, v: &Value) ->
         (sw, sh, ratio.to_bits(), upright, amount.to_bits(), skin).hash(&mut s);
         s.finish()
     };
-    let kept = KEPT.lock().unwrap().iter().find(|k| k.0 == key).map(|k| k.1.clone());
+    let kept = KEPT
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|k| k.0 == key)
+        .map(|k| k.1.clone());
     let spread = kept.unwrap_or_else(|| {
         let at = |x: usize, y: usize| if upright { x * sw + y } else { y * sw + x };
         let (a, b) = if upright { (sh, sw) } else { (sw, sh) };
         let light = Map {
             w: a,
             h: b,
-            v: (0..a * b).map(|i| luma(small[at(i % a, i / a)]).sqrt()).collect(),
+            v: (0..a * b)
+                .map(|i| luma(small[at(i % a, i / a)]).sqrt())
+                .collect(),
         };
         let mut energy = light.edges(0.6);
         for (i, e) in energy.v.iter_mut().enumerate() {
@@ -310,13 +319,21 @@ fn scaled(rgb: &Rgb16Image, keep: &Map, ratio: f32, upright: bool, v: &Value) ->
         .for_each(|(y, row)| {
             for (x, c) in row.as_chunks_mut::<3>().0.iter_mut().enumerate() {
                 let (u, v) = ((x as f32 + 0.5) / ow as f32, (y as f32 + 0.5) / oh as f32);
-                let (sx, sy) = if upright { (u, from(v, u)) } else { (from(u, v), v) };
+                let (sx, sy) = if upright {
+                    (u, from(v, u))
+                } else {
+                    (from(u, v), v)
+                };
                 *c = fine(rgb, sx * w as f32, sy * h as f32);
             }
         });
     let moved = keep.make(|x, y| {
         let (u, v) = (x / sw as f32, y / sh as f32);
-        let (sx, sy) = if upright { (u, from(v, u)) } else { (from(u, v), v) };
+        let (sx, sy) = if upright {
+            (u, from(v, u))
+        } else {
+            (from(u, v), v)
+        };
         keep.at(sx * sw as f32, sy * sh as f32)
     });
     (out, moved)
@@ -325,9 +342,8 @@ fn scaled(rgb: &Rgb16Image, keep: &Map, ratio: f32, upright: bool, v: &Value) ->
 /// The room around the photo in pixels: left, top, right, bottom.
 fn margins(s: &Value, w: u32, h: u32) -> Option<[u32; 4]> {
     let c = &s["canvas"];
-    let n = |k: &str, side: u32| {
-        (number(c, k, 0., 200., 0.) / 100. * f64::from(side)).ceil() as u32
-    };
+    let n =
+        |k: &str, side: u32| (number(c, k, 0., 200., 0.) / 100. * f64::from(side)).ceil() as u32;
     let m = [n("left", w), n("top", h), n("right", w), n("bottom", h)];
     m.iter().any(|v| *v > 0).then_some(m)
 }
@@ -386,7 +402,9 @@ pub(crate) fn apply(mut rgb: Rgb16Image, s: &Value) -> Result<Rgb16Image> {
             x < l || y < t || x >= l + w || y >= t + h
         };
         if c["fill"] == "ai" {
-            let mask: Vec<u8> = (0..(ow * oh) as usize).map(|i| u8::from(hole(i)) * 255).collect();
+            let mask: Vec<u8> = (0..(ow * oh) as usize)
+                .map(|i| u8::from(hole(i)) * 255)
+                .collect();
             // The model works on what is there: begin with a likely colour.
             for (x, y, p) in out.enumerate_pixels_mut() {
                 if hole((y * ow + x) as usize) {

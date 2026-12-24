@@ -73,10 +73,7 @@ pub fn align(base: &Rgb16Image, other: &Rgb16Image) -> Option<[[f64; 2]; 4]> {
     let mut out = [[0.; 2]; 4];
     for (o, (u, v)) in out.iter_mut().zip([(0., 0.), (1., 0.), (1., 1.), (0., 1.)]) {
         let p = fit.h.apply(Point::new(u * ow, v * oh));
-        *o = [
-            (p.x - w / 2.) / bw + 0.5 - u,
-            (p.y - h / 2.) / bh + 0.5 - v,
-        ];
+        *o = [(p.x - w / 2.) / bw + 0.5 - u, (p.y - h / 2.) / bh + 0.5 - v];
         if o.iter().any(|n| !n.is_finite() || n.abs() > 2.) {
             return None;
         }
@@ -109,7 +106,10 @@ mod tests {
         };
         let c = align(&shot(0., 0.), &shot(12., -8.)).unwrap();
         for p in c {
-            assert!((p[0] - 0.02).abs() < 0.002 && (p[1] + 0.02).abs() < 0.003, "{p:?}");
+            assert!(
+                (p[0] - 0.02).abs() < 0.002 && (p[1] + 0.02).abs() < 0.003,
+                "{p:?}"
+            );
         }
     }
 }

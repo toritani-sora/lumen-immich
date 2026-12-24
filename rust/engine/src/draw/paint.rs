@@ -319,10 +319,12 @@ impl Tip {
             "heart" => Some(json!({"type": "heart"})),
             "drop" => Some(json!({"type": "drop"})),
             // A cherry petal, notched at its tip.
-            "petal" => Some(json!({"type": "path", "paths": [{"closed": true, "points": [
+            "petal" => Some(
+                json!({"type": "path", "paths": [{"closed": true, "points": [
                 [0.5, 1.0, 0.0, 0.0, -0.18, -0.12], [0.2, 0.4, 0.0, 0.22, 0.0, -0.2],
                 [0.4, 0.02, -0.08, 0.02, 0.0, 0.0], [0.5, 0.16],
-                [0.6, 0.02, 0.0, 0.0, 0.08, 0.02], [0.8, 0.4, 0.0, -0.2, 0.0, 0.22]]}]})),
+                [0.6, 0.02, 0.0, 0.0, 0.08, 0.02], [0.8, 0.4, 0.0, -0.2, 0.0, 0.22]]}]}),
+            ),
             _ => None,
         };
         let a = figure.map_or_else(Vec::new, |mut f| {
@@ -414,10 +416,7 @@ impl Tip {
 }
 
 fn color(v: &Value, key: &str) -> Option<Px> {
-    v[key]
-        .as_str()
-        .and_then(hex)
-        .map(|c| c.map(|v| v / FULL))
+    v[key].as_str().and_then(hex).map(|c| c.map(|v| v / FULL))
 }
 
 impl Canvas<'_> {
@@ -568,10 +567,7 @@ impl Canvas<'_> {
             px: (0..a.w * a.h)
                 .into_par_iter()
                 .map(|i| {
-                    let (x, y) = from(
-                        (a.x + i % a.w) as f32 + 0.5,
-                        (a.y + i / a.w) as f32 + 0.5,
-                    );
+                    let (x, y) = from((a.x + i % a.w) as f32 + 0.5, (a.y + i / a.w) as f32 + 0.5);
                     all.at(x, y)
                 })
                 .collect(),
@@ -730,10 +726,7 @@ impl Canvas<'_> {
             let len = dx.hypot(dy);
             while left <= len {
                 let t = if len > 0. { left / len } else { 0. };
-                let (cx, cy) = (
-                    p[0] + dx * t - a.x as f32,
-                    p[1] + dy * t - a.y as f32,
-                );
+                let (cx, cy) = (p[0] + dx * t - a.x as f32, p[1] + dy * t - a.y as f32);
                 let rad = lerp(r0, r1, t);
                 let (x0, y0) = (cx - side as f32 / 2., cy - side as f32 / 2.);
                 let (ox, oy) = (x0.round() as i64, y0.round() as i64);
@@ -907,10 +900,7 @@ impl Canvas<'_> {
                 let (mid, size) = if kind == "linear" {
                     let d = (way.cos().abs(), way.sin().abs());
                     let side = len / (d.0 + d.1);
-                    (
-                        ((p[0] + q[0]) / 2., (p[1] + q[1]) / 2.),
-                        (side, side),
-                    )
+                    (((p[0] + q[0]) / 2., (p[1] + q[1]) / 2.), (side, side))
                 } else if kind == "reflected" {
                     let side = 2. * len / (way.cos().abs() + way.sin().abs());
                     ((p[0], p[1]), (side, side))
@@ -966,13 +956,7 @@ impl Canvas<'_> {
                     json!({"color": v["color"], "color2": v["color2"]})
                 };
                 ink["type"] = json!("pattern");
-                let ink = Ink::new(
-                    &ink,
-                    (0., 0.),
-                    (w as f32, h as f32),
-                    (0., 1.),
-                    self.short,
-                );
+                let ink = Ink::new(&ink, (0., 0.), (w as f32, h as f32), (0., 1.), self.short);
                 a.a.iter_mut().enumerate().for_each(|(i, m)| {
                     let (x, y) = ((a.x + i % a.w) as f32, (a.y + i / a.w) as f32);
                     *m *= ink.at(x + 0.5, y + 0.5).1;
@@ -1044,9 +1028,7 @@ impl Canvas<'_> {
                     let edge = 0.03 + tol * 0.7;
                     *m *= 1. - smooth(edge * 0.6, edge, far);
                 }
-                self.lay(a, s.k, |i, _, _| {
-                    blend_px(mode, unit(pic.px[i]), s.color)
-                });
+                self.lay(a, s.k, |i, _, _| blend_px(mode, unit(pic.px[i]), s.color));
             }
             "history" => {
                 let base = self.base;
@@ -1059,8 +1041,7 @@ impl Canvas<'_> {
                     h: wide.h,
                     px: (0..wide.a.len())
                         .map(|i| {
-                            self.base.px
-                                [(wide.y + i / wide.w) * self.base.w + wide.x + i % wide.w]
+                            self.base.px[(wide.y + i / wide.w) * self.base.w + wide.x + i % wide.w]
                         })
                         .collect(),
                 };
@@ -1182,9 +1163,8 @@ pub(crate) fn draw(
 pub(crate) fn valid(v: &Value) -> bool {
     let num = |x: &Value, lo: f64, hi: f64| x.as_f64().is_some_and(|n| (lo..=hi).contains(&n));
     let point = |x: &Value, lo: usize, hi: usize| {
-        x.as_array().is_some_and(|p| {
-            (lo..=hi).contains(&p.len()) && p.iter().all(|n| num(n, -5., 6.))
-        })
+        x.as_array()
+            .is_some_and(|p| (lo..=hi).contains(&p.len()) && p.iter().all(|n| num(n, -5., 6.)))
     };
     let stroke = |o: &serde_json::Map<String, Value>| {
         o.iter().all(|(k, x)| match k.as_str() {

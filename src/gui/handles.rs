@@ -317,10 +317,7 @@ fn pinned(pins: &[(P, P)], loose: bool, p: P) -> P {
         s *= k;
     }
     let q = [p[0] - a[0], p[1] - a[1]];
-    [
-        b[0] + q[0] * c - q[1] * s,
-        b[1] + q[0] * s + q[1] * c,
-    ]
+    [b[0] + q[0] * c - q[1] * s, b[1] + q[0] * s + q[1] * c]
 }
 
 // ---- The pen
@@ -350,7 +347,11 @@ fn on_curve(a: &Knot, b: &Knot, t: f64) -> P {
 fn pieces(part: &V) -> Vec<(Knot, Knot, usize)> {
     let p: Vec<Knot> = array(&part["points"]).iter().map(knot).collect();
     let n = p.len();
-    let last = if part["closed"] == true { n } else { n.saturating_sub(1) };
+    let last = if part["closed"] == true {
+        n
+    } else {
+        n.saturating_sub(1)
+    };
     (0..last).map(|i| (p[i], p[(i + 1) % n], i)).collect()
 }
 /// Splits the piece between `a` and `b` at `t`: changes the handles of both
@@ -601,7 +602,7 @@ fn thousands(n: u64) -> String {
     let s = n.to_string();
     let mut out = String::new();
     for (i, c) in s.chars().enumerate() {
-        if i > 0 && (s.len() - i) % 3 == 0 {
+        if i > 0 && (s.len() - i).is_multiple_of(3) {
             out.push(',');
         }
         out.push(c);
@@ -647,7 +648,13 @@ fn film(strokes: &[(&V, bool)], w: usize, h: usize) -> Option<Arc<RenderImage>> 
     }
     let px: Vec<u8> = on
         .iter()
-        .flat_map(|on| if *on { [0x32, 0x48, 0xfc, 0x60] } else { [0; 4] })
+        .flat_map(|on| {
+            if *on {
+                [0x32, 0x48, 0xfc, 0x60]
+            } else {
+                [0; 4]
+            }
+        })
         .collect();
     let image = image::RgbaImage::from_raw(w as u32, h as u32, px)?;
     Some(Arc::new(RenderImage::new([image::Frame::new(image)])))
@@ -1055,10 +1062,7 @@ impl Lumen {
             }
             Work::Puppet => {
                 for (i, p) in array(&v["pins"]).iter().enumerate() {
-                    let q = [
-                        (at(p, 0) + at(p, 2)) * s[0],
-                        (at(p, 1) + at(p, 3)) * s[1],
-                    ];
+                    let q = [(at(p, 0) + at(p, 2)) * s[0], (at(p, 1) + at(p, 3)) * s[1]];
                     add(q, Look::Pin, Grip::Pin(i), self.draw.pin == Some(i));
                 }
             }
@@ -1195,7 +1199,9 @@ impl Lumen {
         if let Grip::Knot(n, i) = grip {
             self.draw.knot = Some((n, i));
         }
-        let Some(v) = self.spot_mut(sub.at) else { return };
+        let Some(v) = self.spot_mut(sub.at) else {
+            return;
+        };
         let offset = |q: P, u: P| {
             json!([
                 r4((q[0] - u[0]).clamp(-4., 4.)),
@@ -1777,11 +1783,7 @@ impl Lumen {
                 }
             }
             Drag::Stroke { live, .. } => {
-                let stroke = if live {
-                    None
-                } else {
-                    self.draw.trail.clone()
-                };
+                let stroke = if live { None } else { self.draw.trail.clone() };
                 let list = match &stroke {
                     Some(s) => &s["p"],
                     None => &array(&self.spot("paint")["strokes"])
@@ -2211,9 +2213,7 @@ impl Lumen {
             Some(Work::Paint) if self.sized() => {
                 self.draw.value("size").as_f64().unwrap_or(0.) * short
             }
-            Some(Work::Liquify) if self.draw.grip != "face" => {
-                self.draw.push_value("size") * short
-            }
+            Some(Work::Liquify) if self.draw.grip != "face" => self.draw.push_value("size") * short,
             _ => 0.,
         }
     }
@@ -2438,13 +2438,19 @@ impl Lumen {
                     .top(r.origin.y - o.y)
                     .w(r.size.width)
                     .h(r.size.height)
-                    .child(img(film.clone()).size_full().object_fit(gpui::ObjectFit::Fill))
+                    .child(
+                        img(film.clone())
+                            .size_full()
+                            .object_fit(gpui::ObjectFit::Fill),
+                    )
                     .into_any_element(),
             );
         }
         if let Some(t) = &self.draw.trail {
             let quick = matches!(t["tool"].as_str(), Some("brush" | "pencil"));
-            let color = t["color"].as_str().and_then(|c| theme::parse_hex(&c.to_lowercase()));
+            let color = t["color"]
+                .as_str()
+                .and_then(|c| theme::parse_hex(&c.to_lowercase()));
             let (color, strength) = if quick {
                 (color.unwrap_or(0xffffff), num(t, "opacity", 100.) / 100.)
             } else {
@@ -2789,7 +2795,12 @@ impl Lumen {
         let k = usize::from(down);
         let mut all: Vec<(usize, P)> = super::layers::siblings(&layers, self.layer_sel)
             .into_iter()
-            .filter(|i| matches!(layers[*i]["kind"].as_str(), Some("text" | "shape" | "image")))
+            .filter(|i| {
+                matches!(
+                    layers[*i]["kind"].as_str(),
+                    Some("text" | "shape" | "image")
+                )
+            })
             .filter_map(|i| Some((i, self.reach(&layers[i])?[k])))
             .collect();
         if all.len() < 3 {
@@ -2983,6 +2994,9 @@ mod tests {
         }
         let l = json!({"kind": "image", "image": {"asset": lumen_engine::OWN_PHOTO}});
         assert!(crate::gui::draw::own_photo(&l));
-        assert_eq!(crate::gui::draw::pin_home(&l).as_deref(), Some("image.warp"));
+        assert_eq!(
+            crate::gui::draw::pin_home(&l).as_deref(),
+            Some("image.warp")
+        );
     }
 }

@@ -179,9 +179,7 @@ impl Ink {
             .to_radians()
             .sin_cos();
         let half = match kind {
-            Kind::Linear | Kind::Reflected => {
-                (cs * w).abs().max(1.) * 0.5 + (sn * h).abs() * 0.5
-            }
+            Kind::Linear | Kind::Reflected => (cs * w).abs().max(1.) * 0.5 + (sn * h).abs() * 0.5,
             Kind::Pattern => short * 0.05,
             _ => w.max(h).max(1.) * 0.5,
         } * scale;
@@ -193,10 +191,7 @@ impl Ink {
         );
         Self {
             kind,
-            mid: (
-                cx + off.0 * tc - off.1 * ts,
-                cy + off.0 * ts + off.1 * tc,
-            ),
+            mid: (cx + off.0 * tc - off.1 * ts, cy + off.0 * ts + off.1 * tc),
             dir: (cs * tc - sn * ts, sn * tc + cs * ts),
             half: half.max(0.5),
             back: (!flag(v, "open")).then(|| (c2.unwrap_or([1.; 3]), 1.)),
@@ -276,8 +271,11 @@ pub(crate) fn valid_ink(v: &Value) -> bool {
             "reverse" | "open" => x.is_boolean(),
             "stops" => x.as_array().is_some_and(|l| {
                 l.len() <= 16
-                    && l.iter()
-                        .all(|s| num(&s[0], 0., 100.) && color(&s[1]) && (s[2].is_null() || num(&s[2], 0., 100.)))
+                    && l.iter().all(|s| {
+                        num(&s[0], 0., 100.)
+                            && color(&s[1])
+                            && (s[2].is_null() || num(&s[2], 0., 100.))
+                    })
             }),
             _ => false,
         })
@@ -352,7 +350,8 @@ pub(crate) fn mapped(
             out.push(Command::LineTo(go(f(i as f32 / n as f32))));
         }
     };
-    let mix = |a: Vector, b: Vector, t: f32| Vector::new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t);
+    let mix =
+        |a: Vector, b: Vector, t: f32| Vector::new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t);
     for c in path {
         match *c {
             Command::MoveTo(p) => {
@@ -443,7 +442,11 @@ impl Line {
     /// on one side needs.
     pub fn draw(&self, sheet: &mut Sheet, path: &[Command], area: Option<&(Vec<u8>, Placement)>) {
         let side = if area.is_some() { self.side } else { 0 };
-        let width = if side == 0 { self.width } else { self.width * 2. };
+        let width = if side == 0 {
+            self.width
+        } else {
+            self.width * 2.
+        };
         let mut stroke = zeno::Stroke::new(width);
         stroke.join(if self.round {
             zeno::Join::Round
@@ -522,7 +525,10 @@ mod tests {
             .iter()
             .map(|p| {
                 if let Some(a) = p.as_array() {
-                    return (a[0].as_str().unwrap().into(), vec![a[5].clone(), a[2].clone(), a[3].clone()]);
+                    return (
+                        a[0].as_str().unwrap().into(),
+                        vec![a[5].clone(), a[2].clone(), a[3].clone()],
+                    );
                 }
                 let all = if let Some(r) = p["range"].as_array() {
                     vec![p["def"].clone(), r[0].clone(), r[1].clone()]
@@ -584,7 +590,9 @@ mod tests {
         all_fit(&c["shape"], |v| shape::valid(&v));
         all_fit(&c["radii"], |v| shape::valid(&v));
         all_fit(&c["free"], |v| reshape::valid(&v));
-        all_fit(&c["liquify"]["params"], |v| reshape::valid(&json!({"strokes": [v]})));
+        all_fit(&c["liquify"]["params"], |v| {
+            reshape::valid(&json!({"strokes": [v]}))
+        });
         for t in c["tools"].as_array().unwrap() {
             all_fit(&t["params"], |v| paint::valid(&json!({"strokes": [v]})));
             if t["more"].is_array() {
@@ -607,7 +615,11 @@ mod tests {
             let l = json!([{"kind": "adjust", "mask": {"parts": [v]}}]);
             crate::validate_layers(&l).is_ok()
         });
-        all_fit(&c["scale"], |v| crate::validate_canvas("contentScale", &v).is_ok());
-        all_fit(&c["canvas"], |v| crate::validate_canvas("canvas", &v).is_ok());
+        all_fit(&c["scale"], |v| {
+            crate::validate_canvas("contentScale", &v).is_ok()
+        });
+        all_fit(&c["canvas"], |v| {
+            crate::validate_canvas("canvas", &v).is_ok()
+        });
     }
 }

@@ -282,7 +282,10 @@ async fn write(State(s): State<App>, Route(path): Route<String>, Json(body): Jso
             "boxes" => {
                 let side = |k: &str| body[k].as_u64().unwrap_or(1600).clamp(1, 20000) as usize;
                 let (w, h) = (side("w"), side("h"));
-                let all = body["layers"].as_array().map(Vec::as_slice).unwrap_or_default();
+                let all = body["layers"]
+                    .as_array()
+                    .map(Vec::as_slice)
+                    .unwrap_or_default();
                 all.iter()
                     .take(lumen_engine::MAX_LAYERS)
                     .map(|l| json!(s.layer_box(l, w, h)))

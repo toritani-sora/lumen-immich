@@ -77,7 +77,13 @@ impl Field {
     fn at(&self, x: f32, y: f32) -> [f32; 2] {
         let (x, y) = (x - 0.5, y - 0.5);
         let (cx, cy) = (x.round(), y.round());
-        let k = |t: f32| [0.5 * (0.5 - t).powi(2), 0.75 - t * t, 0.5 * (0.5 + t).powi(2)];
+        let k = |t: f32| {
+            [
+                0.5 * (0.5 - t).powi(2),
+                0.75 - t * t,
+                0.5 * (0.5 + t).powi(2),
+            ]
+        };
         let (kx, ky) = (k(x - cx), k(y - cy));
         let mut out = [0.; 2];
         for (j, wy) in ky.iter().enumerate() {
@@ -159,10 +165,7 @@ impl Field {
             let n = (dx.hypot(dy) / step).ceil().max(1.);
             for i in 1..=(n as usize).min(2000) {
                 let t = i as f32 / n;
-                dabs.push((
-                    [q[0][0] + dx * t, q[0][1] + dy * t],
-                    [dx / n, dy / n],
-                ));
+                dabs.push(([q[0][0] + dx * t, q[0][1] + dy * t], [dx / n, dy / n]));
             }
         }
         for (c, m) in dabs {
@@ -602,9 +605,8 @@ pub(crate) fn valid(v: &Value) -> bool {
             .is_some_and(|l| l.len() == n && l.iter().all(|p| point(p, 2)))
     };
     let list = |x: &Value, max: usize, ok: &dyn Fn(&serde_json::Map<String, Value>) -> bool| {
-        x.as_array().is_some_and(|l| {
-            l.len() <= max && l.iter().all(|o| o.as_object().is_some_and(ok))
-        })
+        x.as_array()
+            .is_some_and(|l| l.len() <= max && l.iter().all(|o| o.as_object().is_some_and(ok)))
     };
     v.as_object().is_some_and(|o| {
         o.iter().all(|(k, x)| match k.as_str() {
@@ -699,7 +701,10 @@ mod tests {
             [0.1, 0.9, 0.0, 0.0], [0.9, 0.9, 0.0, 0.0], [0.5, 0.5, 0.1, 0.05]]});
         let p = go(v, 300, 240);
         let c = at(&p, 0.6, 0.55);
-        assert!((c[0] - 0.5).abs() < 0.02 && (c[1] - 0.5).abs() < 0.02, "{c:?}");
+        assert!(
+            (c[0] - 0.5).abs() < 0.02 && (c[1] - 0.5).abs() < 0.02,
+            "{c:?}"
+        );
         let c = at(&p, 0.1, 0.1);
         assert!((c[0] - 0.1).abs() < 0.02, "{c:?}");
     }
@@ -711,7 +716,10 @@ mod tests {
             "to": [[0.2, 0.2], [0.8, 0.2], [0.8, 0.8], [0.2, 0.8]]}]});
         let p = go(v, 300, 300);
         let c = at(&p, 0.21, 0.21);
-        assert!((c[0] - 0.305).abs() < 0.02 && (c[1] - 0.21).abs() < 0.02, "{c:?}");
+        assert!(
+            (c[0] - 0.305).abs() < 0.02 && (c[1] - 0.21).abs() < 0.02,
+            "{c:?}"
+        );
     }
 
     #[test]
@@ -720,12 +728,11 @@ mod tests {
             "eyeSize": 100, "smile": 60, "jaw": -80, "chin": 50, "noseWidth": -50}]});
         let p = go(v, 400, 300);
         let still = ramp(400, 300);
-        let moved = p
-            .px
-            .iter()
-            .zip(&still.px)
-            .filter(|(a, b)| (a[0] - b[0]).abs() + (a[1] - b[1]).abs() > 0.003)
-            .count();
+        let moved =
+            p.px.iter()
+                .zip(&still.px)
+                .filter(|(a, b)| (a[0] - b[0]).abs() + (a[1] - b[1]).abs() > 0.003)
+                .count();
         assert!(moved > 2000, "{moved}");
         assert!((at(&p, 0.05, 0.1)[0] - 0.05).abs() < 0.004);
         // Larger eyes: near the eye the source is closer to its middle.
@@ -739,8 +746,11 @@ mod tests {
         let v = json!({"type": "free", "angle": 10, "edge": "smooth"});
         let p = go(v, 200, 160);
         assert!(p.px.iter().all(|c| c[2] > 0.1));
-        let (_, cover) =
-            draw(&json!({"type": "free", "angle": 10, "edge": "clear"}), &ramp(200, 160)).unwrap();
+        let (_, cover) = draw(
+            &json!({"type": "free", "angle": 10, "edge": "clear"}),
+            &ramp(200, 160),
+        )
+        .unwrap();
         assert_eq!(cover.unwrap()[0], 0.);
         assert!(draw(&json!({"type": "free"}), &ramp(20, 20)).is_none());
     }

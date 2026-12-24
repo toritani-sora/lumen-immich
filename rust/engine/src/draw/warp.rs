@@ -217,8 +217,11 @@ impl Warp {
             loose: v["mode"] == "similar",
         };
         let still = (out.style == 0 || out.bend == 0.) && out.side == 0. && out.tall == 0.;
-        (!still || out.net.is_some() || out.corners.is_some() || out.pins.iter().any(|p| p.0 != p.1))
-            .then_some(out)
+        (!still
+            || out.net.is_some()
+            || out.corners.is_some()
+            || out.pins.iter().any(|p| p.0 != p.1))
+        .then_some(out)
     }
 
     /// Where the point (u, v) of a box of `w` × `h` pixels goes, both in
@@ -287,10 +290,7 @@ impl Warp {
             "arch" => back(s, t - b * hump),
             "bulge" => back(s, t * (1. + b * hump * 0.9)),
             "shell-lower" => back(s * (1. + b * v * 0.5), t + b * hump * v * 0.9),
-            "shell-upper" => back(
-                s * (1. + b * (1. - v) * 0.5),
-                t - b * hump * (1. - v) * 0.9,
-            ),
+            "shell-upper" => back(s * (1. + b * (1. - v) * 0.5), t - b * hump * (1. - v) * 0.9),
             "flag" => back(s, t + b * 0.7 * (PI * s).sin()),
             "wave" => back(s, t + b * 0.7 * (PI * s).sin() * (1. - t * t)),
             "fish" => back(
@@ -443,8 +443,7 @@ pub(crate) fn drape(
                         }
                         let uv = |k: usize| a * t[0].1[k] + b * t[1].1[k] + c * t[2].1[k];
                         let (u, v) = (uv(0), uv(1));
-                        let far =
-                            (u.min(1. - u) * size.0).min(v.min(1. - v) * size.1);
+                        let far = (u.min(1. - u) * size.0).min(v.min(1. - v) * size.1);
                         let k = (far + 0.5).clamp(0., 1.);
                         if k > 0. {
                             let i = y * w + x;
@@ -464,9 +463,7 @@ pub(crate) fn valid(v: &Value) -> bool {
             l.len() == n
                 && l.iter().all(|p| {
                     p.as_array().is_some_and(|p| {
-                        p.len() == 2
-                            && p.iter()
-                                .all(|n| n.as_f64().is_some_and(|n| n.abs() <= 4.))
+                        p.len() == 2 && p.iter().all(|n| n.as_f64().is_some_and(|n| n.abs() <= 4.))
                     })
                 })
         })
@@ -501,7 +498,10 @@ mod tests {
             ((0., 1.), (0., 0.7)),
         ] {
             let r = w.at(p.0, p.1, 100., 80.);
-            assert!((r.0 - q.0).abs() < 1e-4 && (r.1 - q.1).abs() < 1e-4, "{r:?}");
+            assert!(
+                (r.0 - q.0).abs() < 1e-4 && (r.1 - q.1).abs() < 1e-4,
+                "{r:?}"
+            );
         }
         assert!(Warp::new(&json!({"style": "arc", "bend": 0})).is_none());
     }

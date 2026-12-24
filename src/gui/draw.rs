@@ -299,9 +299,9 @@ pub(super) fn first_settings(kind: &str, layer: &mut V, below: Option<&V>, color
         "paint" => layer["paint"] = json!({"strokes": []}),
         "reshape" => layer["reshape"] = json!({"type": "liquify"}),
         "cut" => {
-            let from = below.map(mask_of).filter(|m| {
-                m["parts"].as_array().is_some_and(|p| !p.is_empty())
-            });
+            let from = below
+                .map(mask_of)
+                .filter(|m| m["parts"].as_array().is_some_and(|p| !p.is_empty()));
             layer["kind"] = json!("image");
             layer["image"] = json!({"asset": lumen_engine::OWN_PHOTO,
                 "cut": from.cloned().unwrap_or_else(|| json!({}))});
@@ -327,7 +327,12 @@ fn row() -> gpui::Div {
 }
 
 /// A small tile of a grid to choose from.
-fn choice(id: String, glyph: &'static str, name: &'static str, on: bool) -> gpui::Stateful<gpui::Div> {
+fn choice(
+    id: String,
+    glyph: &'static str,
+    name: &'static str,
+    on: bool,
+) -> gpui::Stateful<gpui::Div> {
     let glass = theme::STYLE_NOW() == theme::GLASS;
     let (fill, hover, ink) = theme::control_colors(on);
     div()
@@ -424,12 +429,8 @@ impl Lumen {
     pub(super) fn spot_mut(&mut self, section: &str) -> Option<&mut V> {
         let (root, rest) = section.split_once('.').unwrap_or((section, ""));
         let tool = self.draw.tool().id;
-        let (pin, face, part, layer) = (
-            self.draw.pin,
-            self.draw.face,
-            self.mask_sel,
-            self.layer_sel,
-        );
+        let (pin, face, part, layer) =
+            (self.draw.pin, self.draw.face, self.mask_sel, self.layer_sel);
         let at = match root {
             "tool" => walk(&mut self.draw.kept["set"], tool),
             "toolInk" => walk(&mut self.draw.kept["ink"], tool),
@@ -471,7 +472,11 @@ impl Lumen {
         // The painting colour is one for all tools.
         if section == "tool" && field == "color" {
             let color = self.draw.value("color");
-            for t in DRAW.tools.iter().filter(|t| t.params.iter().any(|p| p.key() == "color")) {
+            for t in DRAW
+                .tools
+                .iter()
+                .filter(|t| t.params.iter().any(|p| p.key() == "color"))
+            {
                 walk(&mut self.draw.kept["set"], t.id)["color"] = color.clone();
             }
         }
@@ -561,11 +566,12 @@ impl Lumen {
         for &(key, glyph, name) in list {
             let pick = pick.clone();
             grid = grid.child(
-                choice(format!("{id}-{key}"), glyph, name, on == key)
-                    .on_click(cx.listener(move |v, _, window, cx| {
+                choice(format!("{id}-{key}"), glyph, name, on == key).on_click(cx.listener(
+                    move |v, _, window, cx| {
                         pick(v, key, window, cx);
                         cx.notify();
-                    })),
+                    },
+                )),
             );
         }
         grid.into_any_element()
@@ -612,8 +618,22 @@ impl Lumen {
             self.segments(
                 "edit-mask",
                 &[
-                    ("0", if own { "位置と大きさ" } else { "レイヤー" }),
-                    ("1", if own { "切り抜く範囲" } else { "マスク" }),
+                    (
+                        "0",
+                        if own {
+                            "位置と大きさ"
+                        } else {
+                            "レイヤー"
+                        },
+                    ),
+                    (
+                        "1",
+                        if own {
+                            "切り抜く範囲"
+                        } else {
+                            "マスク"
+                        },
+                    ),
                 ],
                 on,
                 cx,
@@ -662,17 +682,29 @@ impl Lumen {
                 let mut rows = self.ink_folds(s, "shape", cx);
                 if s["type"].as_str().unwrap_or("rect") == "rect" {
                     let all = s["radius"].as_f64().unwrap_or(0.) as f32;
-                    rows.push(self.fold("shape-radii", "角ごとの丸み", String::new(), cx, |v, cx| {
-                        DRAW.radii
-                            .iter()
-                            .filter_map(|p| match p {
-                                Param::Slider { key, name, range: (a, b, c), .. } => Some(
-                                    v.slider(spec(format!("shape.{key}"), name, *a, *b, *c, all), cx),
-                                ),
-                                _ => None,
-                            })
-                            .collect()
-                    }));
+                    rows.push(self.fold(
+                        "shape-radii",
+                        "角ごとの丸み",
+                        String::new(),
+                        cx,
+                        |v, cx| {
+                            DRAW.radii
+                                .iter()
+                                .filter_map(|p| match p {
+                                    Param::Slider {
+                                        key,
+                                        name,
+                                        range: (a, b, c),
+                                        ..
+                                    } => Some(v.slider(
+                                        spec(format!("shape.{key}"), name, *a, *b, *c, all),
+                                        cx,
+                                    )),
+                                    _ => None,
+                                })
+                                .collect()
+                        },
+                    ));
                 }
                 rows.push(self.warp_fold(s, "shape", cx));
                 rows
@@ -863,16 +895,18 @@ impl Lumen {
             );
         }
         if count > 0 {
-            line = line.child(button("pin-clear", "すべて抜く", false).on_click(cx.listener(
-                move |v, _, window, cx| {
-                    v.draw.pin = None;
-                    v.change("ピン", window, cx, |l| {
-                        if let Some(o) = walk(l, &home).as_object_mut() {
-                            o.remove("pins");
-                        }
-                    });
-                },
-            )));
+            line = line.child(
+                button("pin-clear", "すべて抜く", false).on_click(cx.listener(
+                    move |v, _, window, cx| {
+                        v.draw.pin = None;
+                        v.change("ピン", window, cx, |l| {
+                            if let Some(o) = walk(l, &home).as_object_mut() {
+                                o.remove("pins");
+                            }
+                        });
+                    },
+                )),
+            );
         }
         rows.push(line.into_any_element());
         rows
@@ -903,7 +937,8 @@ impl Lumen {
                     let s = walk(l, "shape");
                     s["type"] = json!(k);
                     if k == "path" && s["paths"].as_array().is_none_or(Vec::is_empty) {
-                        for (k, n) in [("x", 0.5), ("y", 0.5), ("w", 1.), ("h", 1.), ("angle", 0.)] {
+                        for (k, n) in [("x", 0.5), ("y", 0.5), ("w", 1.), ("h", 1.), ("angle", 0.)]
+                        {
                             s[k] = json!(n);
                         }
                         s["paths"] = json!([]);
@@ -926,7 +961,9 @@ impl Lumen {
                     .on_click(cx.listener(move |v, _, _, cx| {
                         v.draw.shape_draw = !on;
                         if !on {
-                            v.toast("写真の上をドラッグして描いてください（Shift で縦横を同じ長さに）");
+                            v.toast(
+                                "写真の上をドラッグして描いてください（Shift で縦横を同じ長さに）",
+                            );
                         }
                         cx.notify();
                     }))
@@ -957,7 +994,9 @@ impl Lumen {
                     }
                 },
             ),
-            note("クリックで角、ドラッグで曲線の点を置きます。最初の点をクリックすると閉じます。点をダブルクリックすると、角と曲線が入れ替わります。"),
+            note(
+                "クリックで角、ドラッグで曲線の点を置きます。最初の点をクリックすると閉じます。点をダブルクリックすると、角と曲線が入れ替わります。",
+            ),
         ];
         let mut buttons = vec![("remove", "点を削除"), ("undo", "1 点戻す")];
         if open {
@@ -1015,11 +1054,21 @@ impl Lumen {
         let list: Vec<&'static Brush> = DRAW.tools.iter().filter(|b| b.group == group).collect();
         let mut rows = vec![
             heading("描画と修復"),
-            self.segments("paint-group", &DRAW.groups, group, cx, |v, k, window, cx| {
-                let last = v.draw.kept["last"][k].as_str().map(str::to_owned);
-                let first = DRAW.tools.iter().find(|t| t.group == k).map_or("brush", |t| t.id);
-                v.choose_tool(&last.unwrap_or_else(|| first.into()), window, cx);
-            }),
+            self.segments(
+                "paint-group",
+                &DRAW.groups,
+                group,
+                cx,
+                |v, k, window, cx| {
+                    let last = v.draw.kept["last"][k].as_str().map(str::to_owned);
+                    let first = DRAW
+                        .tools
+                        .iter()
+                        .find(|t| t.group == k)
+                        .map_or("brush", |t| t.id);
+                    v.choose_tool(&last.unwrap_or_else(|| first.into()), window, cx);
+                },
+            ),
         ];
         let mut grid = div().grid().grid_cols(3).gap(px(6.)).py_1();
         for b in list {
@@ -1038,12 +1087,14 @@ impl Lumen {
             let on = self.draw.src_pick;
             rows.push(
                 row()
-                    .child(button("src-pick", "コピー元を指定", on).on_click(cx.listener(
-                        move |v, _, _, cx| {
-                            v.draw.src_pick = !on;
-                            cx.notify();
-                        },
-                    )))
+                    .child(
+                        button("src-pick", "コピー元を指定", on).on_click(cx.listener(
+                            move |v, _, _, cx| {
+                                v.draw.src_pick = !on;
+                                cx.notify();
+                            },
+                        )),
+                    )
                     .child(note(if on {
                         "写真をクリック"
                     } else if self.draw.source.is_some() {
@@ -1077,12 +1128,14 @@ impl Lumen {
                             .text_color(rgb(DIM()))
                             .child("囲んだ範囲をドラッグしてください"),
                     )
-                    .child(button("area-clear", "囲み直す", false).on_click(cx.listener(
-                        |v, _, _, cx| {
-                            v.draw.area.clear();
-                            cx.notify();
-                        },
-                    )))
+                    .child(
+                        button("area-clear", "囲み直す", false).on_click(cx.listener(
+                            |v, _, _, cx| {
+                                v.draw.area.clear();
+                                cx.notify();
+                            },
+                        )),
+                    )
                     .into_any_element(),
             );
         }
@@ -1109,93 +1162,108 @@ impl Lumen {
         let t = self.draw.tool();
         let mut rows = Vec::new();
         if !t.more.is_empty() {
-            rows.push(self.fold("paint-more", "ブラシの詳細", String::new(), cx, |v, cx| {
-                v.params(&t.more, "tool", cx)
-            }));
+            rows.push(self.fold(
+                "paint-more",
+                "ブラシの詳細",
+                String::new(),
+                cx,
+                |v, cx| v.params(&t.more, "tool", cx),
+            ));
         }
-        let strokes = l["paint"]["strokes"].as_array().cloned().unwrap_or_default();
+        let strokes = l["paint"]["strokes"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
         let n = strokes.len();
-        let mark = if n > 0 { format!("{n} 個") } else { String::new() };
-        rows.push(self.fold("paint-list", "描いたもの", mark, cx, move |_, cx| {
-            if n == 0 {
-                return vec![note("まだ何も描いていません。")];
-            }
-            let mut rows = vec![
-                row()
-                    .child(button("stroke-undo", "1 つ戻す", false).on_click(cx.listener(
-                        |v, _, window, cx| {
-                            v.change("1 つ戻す", window, cx, |l| {
-                                list_of(walk(l, "paint"), "strokes").pop();
-                            })
-                        },
-                    )))
-                    .child(button("stroke-clear", "すべて消す", false).on_click(cx.listener(
-                        |v, _, window, cx| {
-                            v.change("すべて消す", window, cx, |l| {
-                                l["paint"]["strokes"] = json!([]);
-                            })
-                        },
-                    )))
-                    .into_any_element(),
-            ];
-            let from = n.saturating_sub(60);
-            for (i, s) in strokes.iter().enumerate().skip(from).rev() {
-                let b = catalog::brush(s["tool"].as_str().unwrap_or_default());
-                let hidden = s["hidden"] == true;
-                let color = s["color"]
-                    .as_str()
-                    .and_then(|c| theme::parse_hex(&c.to_lowercase()));
-                rows.push(
-                    row()
-                        .py(px(1.))
-                        .child(icon(b.icon, 14.).text_color(rgb(DIM())))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .text_xs()
-                                .child(format!("{} {}", b.name, i + 1)),
-                        )
-                        .children(color.map(|c| dot(c)))
-                        .child(
-                            layers::small(
-                                format!("stroke-eye-{i}"),
-                                if hidden { "eye-off" } else { "eye" },
+        let mark = if n > 0 {
+            format!("{n} 個")
+        } else {
+            String::new()
+        };
+        rows.push(
+            self.fold("paint-list", "描いたもの", mark, cx, move |_, cx| {
+                if n == 0 {
+                    return vec![note("まだ何も描いていません。")];
+                }
+                let mut rows =
+                    vec![
+                        row()
+                            .child(
+                                button("stroke-undo", "1 つ戻す", false).on_click(cx.listener(
+                                    |v, _, window, cx| {
+                                        v.change("1 つ戻す", window, cx, |l| {
+                                            list_of(walk(l, "paint"), "strokes").pop();
+                                        })
+                                    },
+                                )),
                             )
-                            .on_click(cx.listener(
-                                move |v, _, window, cx| {
-                                    v.change("描いたものの表示", window, cx, |l| {
-                                        let s = &mut l["paint"]["strokes"][i];
-                                        if let Some(o) = s.as_object_mut() {
-                                            if hidden {
-                                                o.remove("hidden");
-                                            } else {
-                                                o.insert("hidden".into(), json!(true));
-                                            }
-                                        }
+                            .child(button("stroke-clear", "すべて消す", false).on_click(
+                                cx.listener(|v, _, window, cx| {
+                                    v.change("すべて消す", window, cx, |l| {
+                                        l["paint"]["strokes"] = json!([]);
                                     })
-                                },
-                            )),
-                        )
-                        .child(layers::small(format!("stroke-del-{i}"), "trash-2").on_click(
-                            cx.listener(move |v, _, window, cx| {
-                                v.change("描いたものを削除", window, cx, |l| {
-                                    let a = list_of(walk(l, "paint"), "strokes");
-                                    if i < a.len() {
-                                        a.remove(i);
-                                    }
-                                })
-                            }),
-                        ))
-                        .into_any_element(),
-                );
-            }
-            if from > 0 {
-                rows.push(note(format!("ほかに {from} 個あります。")));
-            }
-            rows
-        }));
+                                }),
+                            ))
+                            .into_any_element(),
+                    ];
+                let from = n.saturating_sub(60);
+                for (i, s) in strokes.iter().enumerate().skip(from).rev() {
+                    let b = catalog::brush(s["tool"].as_str().unwrap_or_default());
+                    let hidden = s["hidden"] == true;
+                    let color = s["color"]
+                        .as_str()
+                        .and_then(|c| theme::parse_hex(&c.to_lowercase()));
+                    rows.push(
+                        row()
+                            .py(px(1.))
+                            .child(icon(b.icon, 14.).text_color(rgb(DIM())))
+                            .child(div().flex_1().min_w_0().truncate().text_xs().child(format!(
+                                "{} {}",
+                                b.name,
+                                i + 1
+                            )))
+                            .children(color.map(dot))
+                            .child(
+                                layers::small(
+                                    format!("stroke-eye-{i}"),
+                                    if hidden { "eye-off" } else { "eye" },
+                                )
+                                .on_click(cx.listener(
+                                    move |v, _, window, cx| {
+                                        v.change("描いたものの表示", window, cx, |l| {
+                                            let s = &mut l["paint"]["strokes"][i];
+                                            if let Some(o) = s.as_object_mut() {
+                                                if hidden {
+                                                    o.remove("hidden");
+                                                } else {
+                                                    o.insert("hidden".into(), json!(true));
+                                                }
+                                            }
+                                        })
+                                    },
+                                )),
+                            )
+                            .child(
+                                layers::small(format!("stroke-del-{i}"), "trash-2").on_click(
+                                    cx.listener(move |v, _, window, cx| {
+                                        v.change("描いたものを削除", window, cx, |l| {
+                                            let a = list_of(walk(l, "paint"), "strokes");
+                                            if i < a.len() {
+                                                a.remove(i);
+                                            }
+                                        })
+                                    }),
+                                ),
+                            )
+                            .into_any_element(),
+                    );
+                }
+                if from > 0 {
+                    rows.push(note(format!("ほかに {from} 個あります。")));
+                }
+                rows
+            }),
+        );
         rows
     }
 
@@ -1311,7 +1379,11 @@ impl Lumen {
                 );
             }
             _ => {
-                let push = if self.draw.grip == "face" { "" } else { self.draw.push() };
+                let push = if self.draw.grip == "face" {
+                    ""
+                } else {
+                    self.draw.push()
+                };
                 let strokes = r["strokes"].as_array().is_some_and(|a| !a.is_empty());
                 let undo = strokes.then(|| {
                     row()
@@ -1341,7 +1413,11 @@ impl Lumen {
             _ => return Vec::new(),
         }
         let n = r["faces"].as_array().map_or(0, Vec::len);
-        let mark = if n > 0 { format!("{n} 人") } else { String::new() };
+        let mark = if n > 0 {
+            format!("{n} 人")
+        } else {
+            String::new()
+        };
         vec![self.fold("faces", "顔のパーツ", mark, cx, move |v, cx| {
             let (at, gripped) = (v.draw.face, v.draw.grip == "face");
             let mut line = row().flex_wrap();
@@ -1421,7 +1497,11 @@ impl Lumen {
             .map_or("", |v| v.1);
         self.fold(
             "layer-place",
-            if here { "整列と目印" } else { "色の目印" },
+            if here {
+                "整列と目印"
+            } else {
+                "色の目印"
+            },
             mark.into(),
             cx,
             move |_, cx| {
@@ -1442,15 +1522,17 @@ impl Lumen {
                     }
                     if near > 2 {
                         for (k, glyph) in [("x", "columns-3"), ("y", "rows-3")] {
-                            line = line.child(square(format!("spread-{k}"), glyph, false).on_click(
-                                cx.listener(move |v, _, window, cx| {
-                                    v.spread_layers(k == "y", window, cx)
-                                }),
-                            ));
+                            line = line.child(
+                                square(format!("spread-{k}"), glyph, false).on_click(cx.listener(
+                                    move |v, _, window, cx| v.spread_layers(k == "y", window, cx),
+                                )),
+                            );
                         }
                     }
                     rows.push(line.into_any_element());
-                    rows.push(note("写真の端や中央にそろえます。3 枚以上あるときは、等間隔にも並べられます。"));
+                    rows.push(note(
+                        "写真の端や中央にそろえます。3 枚以上あるときは、等間隔にも並べられます。",
+                    ));
                 }
                 let mut line = row().flex_wrap().py_1();
                 for i in 0..=DRAW.labels.len() {
@@ -1520,22 +1602,28 @@ impl Lumen {
                 let gone = id.clone();
                 let name = self.saved_name(m);
                 let mut rows = vec![
-                    note("保存した範囲をそのまま使います。元の範囲を保存し直すと、ここにも反映されます。"),
+                    note(
+                        "保存した範囲をそのまま使います。元の範囲を保存し直すと、ここにも反映されます。",
+                    ),
                     row()
-                        .child(button("saved-rename", "名前を変更", false).on_click(
-                            cx.listener(move |v, _, window, cx| {
-                                v.start_naming(Naming::SavedMask, name.clone(), window, cx)
-                            }),
-                        ))
-                        .child(button("saved-remove", "保存から削除", false).on_click(
-                            cx.listener(move |v, _, window, cx| {
-                                let gone = gone.clone();
-                                v.mask_sel = 0;
-                                v.patch("保存した範囲を削除", window, cx, |e| {
-                                    forget_selection(e, &gone);
-                                });
-                            }),
-                        ))
+                        .child(
+                            button("saved-rename", "名前を変更", false).on_click(cx.listener(
+                                move |v, _, window, cx| {
+                                    v.start_naming(Naming::SavedMask, name.clone(), window, cx)
+                                },
+                            )),
+                        )
+                        .child(
+                            button("saved-remove", "保存から削除", false).on_click(cx.listener(
+                                move |v, _, window, cx| {
+                                    let gone = gone.clone();
+                                    v.mask_sel = 0;
+                                    v.patch("保存した範囲を削除", window, cx, |e| {
+                                        forget_selection(e, &gone);
+                                    });
+                                },
+                            )),
+                        )
                         .into_any_element(),
                 ];
                 rows.extend(self.name_row(Naming::SavedMask, cx));
@@ -1647,7 +1735,10 @@ impl Lumen {
     ) {
         let n = self.masks().len();
         if n >= layers::MAX_PARTS {
-            self.toast(format!("マスクの部品は最大 {} 個までです", layers::MAX_PARTS));
+            self.toast(format!(
+                "マスクの部品は最大 {} 個までです",
+                layers::MAX_PARTS
+            ));
             return;
         }
         self.change("保存した範囲", window, cx, |l| {
@@ -1669,73 +1760,94 @@ impl Lumen {
             .and_then(|p| p.edits["comps"].as_array().cloned())
             .unwrap_or_default();
         let n = list.len();
-        let mark = if n > 0 { format!("{n} 件") } else { String::new() };
-        self.fold("layer-comps", "レイヤーカンプ", mark, cx, move |v, cx| {
-            let mut rows = vec![note(
-                "今のレイヤーの並び、表示、設定をまとめて残し、いつでも切り替えられます。",
-            )];
-            for (i, c) in list.iter().enumerate() {
-                let name = text(c, "name");
+        let mark = if n > 0 {
+            format!("{n} 件")
+        } else {
+            String::new()
+        };
+        self.fold(
+            "layer-comps",
+            "レイヤーカンプ",
+            mark,
+            cx,
+            move |v, cx| {
+                let mut rows = vec![note(
+                    "今のレイヤーの並び、表示、設定をまとめて残し、いつでも切り替えられます。",
+                )];
+                for (i, c) in list.iter().enumerate() {
+                    let name = text(c, "name");
+                    rows.push(
+                        row()
+                            .child(
+                                button(format!("comp-{i}"), name.clone(), false)
+                                    .flex_1()
+                                    .min_w_0()
+                                    .on_click(cx.listener(move |v, _, window, cx| {
+                                        v.rest_layer_tool();
+                                        v.patch(
+                                            &format!("レイヤーカンプ：{name}"),
+                                            window,
+                                            cx,
+                                            |e| {
+                                                let layers = e["comps"][i]["layers"].clone();
+                                                e.insert("layers".into(), layers);
+                                            },
+                                        );
+                                        v.layer_sel =
+                                            v.layer_sel.min(v.layers().len().saturating_sub(1));
+                                        v.sync_sliders(window, cx);
+                                    })),
+                            )
+                            .child(
+                                layers::small(format!("comp-save-{i}"), "refresh-cw").on_click(
+                                    cx.listener(move |v, _, window, cx| {
+                                        v.patch(
+                                            "レイヤーカンプを上書き",
+                                            window,
+                                            cx,
+                                            |e| {
+                                                let layers = e
+                                                    .get("layers")
+                                                    .cloned()
+                                                    .unwrap_or_else(|| json!([]));
+                                                e["comps"][i]["layers"] = layers;
+                                            },
+                                        );
+                                        v.toast("今の状態で上書きしました");
+                                    }),
+                                ),
+                            )
+                            .child(layers::small(format!("comp-del-{i}"), "trash-2").on_click(
+                                cx.listener(move |v, _, window, cx| {
+                                    v.patch("レイヤーカンプを削除", window, cx, |e| {
+                                        remove_from(e, "comps", i)
+                                    })
+                                }),
+                            ))
+                            .into_any_element(),
+                    );
+                }
                 rows.push(
-                    row()
-                        .child(
-                            button(format!("comp-{i}"), name.clone(), false)
-                                .flex_1()
-                                .min_w_0()
-                                .on_click(cx.listener(move |v, _, window, cx| {
-                                    v.rest_layer_tool();
-                                    v.patch(
-                                        &format!("レイヤーカンプ：{name}"),
-                                        window,
-                                        cx,
-                                        |e| {
-                                            let layers = e["comps"][i]["layers"].clone();
-                                            e.insert("layers".into(), layers);
-                                        },
-                                    );
-                                    v.layer_sel =
-                                        v.layer_sel.min(v.layers().len().saturating_sub(1));
-                                    v.sync_sliders(window, cx);
-                                })),
-                        )
-                        .child(layers::small(format!("comp-save-{i}"), "refresh-cw").on_click(
-                            cx.listener(move |v, _, window, cx| {
-                                v.patch("レイヤーカンプを上書き", window, cx, |e| {
-                                    let layers =
-                                        e.get("layers").cloned().unwrap_or_else(|| json!([]));
-                                    e["comps"][i]["layers"] = layers;
-                                });
-                                v.toast("今の状態で上書きしました");
-                            }),
-                        ))
-                        .child(layers::small(format!("comp-del-{i}"), "trash-2").on_click(
-                            cx.listener(move |v, _, window, cx| {
-                                v.patch("レイヤーカンプを削除", window, cx, |e| {
-                                    remove_from(e, "comps", i)
-                                })
-                            }),
-                        ))
+                    button("comp-add", "今の状態を残す", false)
+                        .text_center()
+                        .on_click(cx.listener(move |v, _, window, cx| {
+                            v.start_naming(Naming::Comp, format!("カンプ {}", n + 1), window, cx)
+                        }))
                         .into_any_element(),
                 );
-            }
-            rows.push(
-                button("comp-add", "今の状態を残す", false)
-                    .text_center()
-                    .on_click(cx.listener(move |v, _, window, cx| {
-                        v.start_naming(Naming::Comp, format!("カンプ {}", n + 1), window, cx)
-                    }))
-                    .into_any_element(),
-            );
-            rows.extend(v.name_row(Naming::Comp, cx));
-            rows
-        })
+                rows.extend(v.name_row(Naming::Comp, cx));
+                rows
+            },
+        )
     }
 
     // ----- the crop tool -----------------------------------------------------
 
     /// What the crop tool can do beyond a box.
     pub(super) fn crop_extras(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let Some(p) = &self.photo else { return Vec::new() };
+        let Some(p) = &self.photo else {
+            return Vec::new();
+        };
         let quad = p.edits["cropQuad"].is_array();
         let (scale, canvas) = (p.edits["contentScale"].clone(), p.edits["canvas"].clone());
         let view = self.draw.crop_view;
@@ -1746,31 +1858,37 @@ impl Lumen {
                 row()
                     .flex_wrap()
                     .my_2()
-                    .child(button("ruler", "線で傾きを直す", ruler).on_click(cx.listener(
-                        move |v, _, _, cx| {
-                            v.draw.ruler = !ruler;
-                            cx.notify();
-                        },
-                    )))
-                    .child(button("crop-quad", "遠近法の切り抜き", quad).on_click(
-                        cx.listener(move |v, _, window, cx| {
-                            v.draw.ruler = false;
-                            v.patch("遠近法の切り抜き", window, cx, |e| {
-                                if quad {
-                                    e.remove("cropQuad");
-                                } else {
-                                    e.insert(
-                                        "cropQuad".into(),
-                                        json!([[0.1, 0.1], [0.9, 0.1], [0.9, 0.9], [0.1, 0.9]]),
-                                    );
-                                }
-                            });
-                        }),
-                    ))
+                    .child(
+                        button("ruler", "線で傾きを直す", ruler).on_click(cx.listener(
+                            move |v, _, _, cx| {
+                                v.draw.ruler = !ruler;
+                                cx.notify();
+                            },
+                        )),
+                    )
+                    .child(
+                        button("crop-quad", "遠近法の切り抜き", quad).on_click(cx.listener(
+                            move |v, _, window, cx| {
+                                v.draw.ruler = false;
+                                v.patch("遠近法の切り抜き", window, cx, |e| {
+                                    if quad {
+                                        e.remove("cropQuad");
+                                    } else {
+                                        e.insert(
+                                            "cropQuad".into(),
+                                            json!([[0.1, 0.1], [0.9, 0.1], [0.9, 0.9], [0.1, 0.9]]),
+                                        );
+                                    }
+                                });
+                            },
+                        )),
+                    )
                     .into_any_element(),
             );
             if ruler {
-                rows.push(note("水平または垂直にしたい線を、写真の上でドラッグします。"));
+                rows.push(note(
+                    "水平または垂直にしたい線を、写真の上でドラッグします。",
+                ));
             } else if quad {
                 rows.push(note("4 つの点を、まっすぐにしたい面の角に合わせます。"));
             }
@@ -1801,41 +1919,49 @@ impl Lumen {
             scale.is_object(),
             scale["keep"].as_array().is_some_and(|a| !a.is_empty()),
         );
-        rows.push(self.fold("crop-scale", "内容に応じた拡大・縮小", mark, cx, move |v, cx| {
-            let mut rows = v.params(&DRAW.scale, "scale", cx);
-            let painting = v.draw.crop_view == "keep";
-            let mut line = row().flex_wrap().child(
-                button("keep-brush", "残す所を塗る", painting).on_click(cx.listener(
-                    move |v, _, _, cx| {
-                        v.draw.crop_view = if painting { "result" } else { "keep" };
-                        v.send_render(Want::Exact);
-                        cx.notify();
-                    },
-                )),
-            );
-            if kept {
-                line = line.child(button("keep-clear", "塗りを消す", false).on_click(
-                    cx.listener(|v, _, window, cx| {
-                        v.patch("残す所を消す", window, cx, |e| {
-                            if let Some(o) =
-                                e.get_mut("contentScale").and_then(V::as_object_mut)
-                            {
-                                o.remove("keep");
-                            }
-                        })
-                    }),
+        rows.push(self.fold(
+            "crop-scale",
+            "内容に応じた拡大・縮小",
+            mark,
+            cx,
+            move |v, cx| {
+                let mut rows = v.params(&DRAW.scale, "scale", cx);
+                let painting = v.draw.crop_view == "keep";
+                let mut line = row().flex_wrap().child(
+                    button("keep-brush", "残す所を塗る", painting).on_click(cx.listener(
+                        move |v, _, _, cx| {
+                            v.draw.crop_view = if painting { "result" } else { "keep" };
+                            v.send_render(Want::Exact);
+                            cx.notify();
+                        },
+                    )),
+                );
+                if kept {
+                    line = line.child(button("keep-clear", "塗りを消す", false).on_click(
+                        cx.listener(|v, _, window, cx| {
+                            v.patch("残す所を消す", window, cx, |e| {
+                                if let Some(o) =
+                                    e.get_mut("contentScale").and_then(V::as_object_mut)
+                                {
+                                    o.remove("keep");
+                                }
+                            })
+                        }),
+                    ));
+                }
+                if scaled {
+                    line = line.child(v.crop_reset("contentScale", "元に戻す", "大きさを戻す", cx));
+                }
+                rows.push(line.into_any_element());
+                if painting {
+                    rows.extend(v.brush_controls(cx));
+                }
+                rows.push(note(
+                    "人や建物の形をなるべく保ったまま、幅や高さを変えます。",
                 ));
-            }
-            if scaled {
-                line = line.child(v.crop_reset("contentScale", "元に戻す", "大きさを戻す", cx));
-            }
-            rows.push(line.into_any_element());
-            if painting {
-                rows.extend(v.brush_controls(cx));
-            }
-            rows.push(note("人や建物の形をなるべく保ったまま、幅や高さを変えます。"));
-            rows
-        }));
+                rows
+            },
+        ));
         let used = ["left", "top", "right", "bottom"]
             .iter()
             .any(|k| canvas[*k].as_f64().unwrap_or(0.) > 0.);
@@ -1885,7 +2011,11 @@ impl Lumen {
             .and_then(|p| p.edits["notes"].as_array().cloned())
             .unwrap_or_default();
         let n = list.len();
-        let mark = if n > 0 { format!("{n} 件") } else { String::new() };
+        let mark = if n > 0 {
+            format!("{n} 件")
+        } else {
+            String::new()
+        };
         vec![self.fold("notes", "注釈と計測", mark, cx, move |v, cx| {
             let on = v.draw.note_tool;
             let mut rows = vec![
@@ -1894,7 +2024,9 @@ impl Lumen {
                 }),
                 note(match on {
                     "ruler" => "写真の上をドラッグして、長さと角度を測ります。",
-                    "" => "種類を選んでから、写真の上をクリックします。書き出した写真には入りません。",
+                    "" => {
+                        "種類を選んでから、写真の上をクリックします。書き出した写真には入りません。"
+                    }
                     _ => "写真の上をクリックします。",
                 }),
             ];
@@ -1925,10 +2057,15 @@ impl Lumen {
                     "sample" => {
                         let c = v.color_at(m);
                         line.children(c.map(dot)).child(
-                            div().flex_1().min_w_0().truncate().text_xs().children(c.map(|c| {
-                                let [r, g, b] = [c >> 16, c >> 8, c].map(|x| x & 255);
-                                format!("{}　R{r} G{g} B{b}", theme::hex(c))
-                            })),
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_xs()
+                                .children(c.map(|c| {
+                                    let [r, g, b] = [c >> 16, c >> 8, c].map(|x| x & 255);
+                                    format!("{}　R{r} G{g} B{b}", theme::hex(c))
+                                })),
                         )
                     }
                     "ruler" => {
@@ -1948,7 +2085,9 @@ impl Lumen {
                 rows.push(
                     line.child(layers::small(format!("note-del-{i}"), "trash-2").on_click(
                         cx.listener(move |v, _, window, cx| {
-                            v.patch("注釈を削除", window, cx, |e| remove_from(e, "notes", i))
+                            v.patch("注釈を削除", window, cx, |e| {
+                                remove_from(e, "notes", i)
+                            })
                         }),
                     ))
                     .into_any_element(),
@@ -1976,10 +2115,13 @@ impl Lumen {
     /// Makes sure that the text being edited has a field with its words.
     pub(super) fn sync_words(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let l = self.current_layer().clone();
-        let photo = self.photo.as_ref().map(|p| p.id.clone()).unwrap_or_default();
+        let photo = self
+            .photo
+            .as_ref()
+            .map(|p| p.id.clone())
+            .unwrap_or_default();
         for section in ["text", "part.text"] {
-            let has = self.spot(section).is_object()
-                && (section != "text" || l["kind"] == "text");
+            let has = self.spot(section).is_object() && (section != "text" || l["kind"] == "text");
             if !has {
                 self.draw.words.remove(section);
                 continue;
@@ -2001,14 +2143,18 @@ impl Lumen {
                 s.set_value(stored, window, cx);
                 s
             });
-            cx.subscribe_in(&input, window, move |v, input, ev: &InputEvent, _, cx| match ev {
-                InputEvent::Change => {
-                    let words = input.read(cx).value().to_string();
-                    v.type_words(section, input.entity_id(), words, cx);
-                }
-                InputEvent::Blur => v.words_done(cx),
-                _ => {}
-            })
+            cx.subscribe_in(
+                &input,
+                window,
+                move |v, input, ev: &InputEvent, _, cx| match ev {
+                    InputEvent::Change => {
+                        let words = input.read(cx).value().to_string();
+                        v.type_words(section, input.entity_id(), words, cx);
+                    }
+                    InputEvent::Blur => v.words_done(cx),
+                    _ => {}
+                },
+            )
             .detach();
             self.draw.words.insert(section, Words { of, input });
         }
@@ -2023,7 +2169,11 @@ impl Lumen {
     ) {
         // A field that was replaced may still have something to say.
         let current = self.draw.words.get(section).map(|w| w.input.entity_id());
-        let words = if words.is_empty() { " ".to_owned() } else { words };
+        let words = if words.is_empty() {
+            " ".to_owned()
+        } else {
+            words
+        };
         if current != Some(from) || self.spot(section)["text"] == words.as_str() {
             return;
         }
@@ -2093,7 +2243,10 @@ impl Lumen {
     pub(super) fn font_page(&mut self, cx: &mut Context<Self>) -> Option<Vec<AnyElement>> {
         let f = self.draw.fonts.as_ref()?;
         let (section, search, ja) = (f.section.clone(), f.search.clone(), f.ja);
-        let current = self.spot(&section)["font"].as_str().unwrap_or("").to_owned();
+        let current = self.spot(&section)["font"]
+            .as_str()
+            .unwrap_or("")
+            .to_owned();
         let query = search.read(cx).value().trim().to_lowercase();
         let back = button("font-back", "戻る", false)
             .on_click(cx.listener(|v, _, _, cx| {
@@ -2104,12 +2257,18 @@ impl Lumen {
         let mut rows = vec![
             layers::title("書体を選択", Some(back)),
             Input::new(&search).small().into_any_element(),
-            self.tick("font-ja".into(), "日本語が使える書体だけ", ja, cx, move |v, _, cx| {
-                if let Some(f) = &mut v.draw.fonts {
-                    f.ja = !ja;
-                }
-                cx.notify();
-            }),
+            self.tick(
+                "font-ja".into(),
+                "日本語が使える書体だけ",
+                ja,
+                cx,
+                move |v, _, cx| {
+                    if let Some(f) = &mut v.draw.fonts {
+                        f.ja = !ja;
+                    }
+                    cx.notify();
+                },
+            ),
         ];
         let standard = json!({"id": "", "name": "標準の書体", "ja": true});
         let found: Vec<&V> = std::iter::once(&standard)
@@ -2134,7 +2293,11 @@ impl Lumen {
                     .py(px(5.))
                     .rounded_md()
                     .border_1()
-                    .border_color(if on { rgb(ACCENT()).into() } else { gpui::transparent_black() })
+                    .border_color(if on {
+                        rgb(ACCENT()).into()
+                    } else {
+                        gpui::transparent_black()
+                    })
                     .hover(move |s| s.bg(hover))
                     .cursor_pointer()
                     .child(
@@ -2146,9 +2309,7 @@ impl Lumen {
                             .when(!id.is_empty(), |d| d.font_family(id.clone()))
                             .child(name),
                     )
-                    .when(weights > 1, |d| {
-                        d.child(note(format!("太さ {weights} 種")))
-                    })
+                    .when(weights > 1, |d| d.child(note(format!("太さ {weights} 種"))))
                     .on_click(cx.listener(move |v, _, window, cx| {
                         let value = if id.is_empty() { V::Null } else { json!(id) };
                         v.put_choice(&section, "font", value, "書体", window, cx);
@@ -2157,7 +2318,9 @@ impl Lumen {
             );
         }
         if more > 0 {
-            rows.push(note(format!("ほかに {more} 種あります。名前で絞り込んでください。")));
+            rows.push(note(format!(
+                "ほかに {more} 種あります。名前で絞り込んでください。"
+            )));
         }
         Some(rows)
     }
@@ -2166,8 +2329,10 @@ impl Lumen {
 
     fn auto_align(&mut self, cx: &mut Context<Self>) {
         let l = self.current_layer();
-        let (Some(asset), layer) = (l["image"]["asset"].as_str().map(str::to_owned), text(l, "id"))
-        else {
+        let (Some(asset), layer) = (
+            l["image"]["asset"].as_str().map(str::to_owned),
+            text(l, "id"),
+        ) else {
             return;
         };
         let Some(p) = &self.photo else { return };

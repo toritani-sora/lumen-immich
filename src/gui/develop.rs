@@ -68,7 +68,7 @@ const WB: [(&str, &str); 8] = [
 ];
 
 /// Keys a group's reset clears.
-fn group_keys(id: &str) -> Vec<String> {
+pub(super) fn group_keys(id: &str) -> Vec<String> {
     let list: &[&str] = match id {
         "light" => &[
             "exposure",

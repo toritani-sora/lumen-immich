@@ -1331,9 +1331,7 @@ impl Lumen {
             }
             Msg::Sample { key, id, image } => self.on_sample(&key, id, image),
             Msg::Upright { id, result } => self.on_upright(&id, result, window, cx),
-            Msg::Aligned { id, layer, result } => {
-                self.on_aligned(&id, &layer, result, window, cx)
-            }
+            Msg::Aligned { id, layer, result } => self.on_aligned(&id, &layer, result, window, cx),
             Msg::Boxed { key, value } => {
                 self.draw.boxes.borrow_mut().insert(key, Some(value));
             }

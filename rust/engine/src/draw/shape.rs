@@ -17,7 +17,10 @@ fn v(x: f32, y: f32) -> Vector {
     Vector::new(x, y)
 }
 fn polygon(points: &[(f32, f32)]) -> Vec<Command> {
-    let mut out: Vec<Command> = points.iter().map(|p| Command::LineTo(v(p.0, p.1))).collect();
+    let mut out: Vec<Command> = points
+        .iter()
+        .map(|p| Command::LineTo(v(p.0, p.1)))
+        .collect();
     if let Some(p) = points.first() {
         out[0] = Command::MoveTo(v(p.0, p.1));
         out.push(Command::Close);
@@ -105,7 +108,12 @@ pub(crate) fn outline(s: &Value, w: f32, h: f32, short: f32) -> (Vec<Command>, b
             ),
             r,
         ),
-        "line" => return (vec![Command::MoveTo(v(-a, 0.)), Command::LineTo(v(a, 0.))], false),
+        "line" => {
+            return (
+                vec![Command::MoveTo(v(-a, 0.)), Command::LineTo(v(a, 0.))],
+                false,
+            );
+        }
         "arrow" => {
             let head = (n("head", 5., 100., 40.) / 100. * w).min(w);
             let bar = b * n("bar", 5., 100., 40.) / 100.;
@@ -261,12 +269,7 @@ fn drawn(parts: &Value, w: f32, h: f32) -> (Vec<Command>, bool) {
             .filter_map(|p| {
                 let n = |i: usize| p[i].as_f64().map(|v| v as f32);
                 let (x, y) = ((n(0)? - 0.5) * w, (n(1)? - 0.5) * h);
-                let side = |i: usize| {
-                    (
-                        n(i).unwrap_or(0.) * w,
-                        n(i + 1).unwrap_or(0.) * h,
-                    )
-                };
+                let side = |i: usize| (n(i).unwrap_or(0.) * w, n(i + 1).unwrap_or(0.) * h);
                 let (i, o) = (side(2), side(4));
                 Some([x, y, x + i.0, y + i.1, x + o.0, y + o.1])
             })
@@ -380,9 +383,8 @@ pub(crate) fn valid_paths(v: &Value) -> bool {
                                 && l.iter().all(|p| {
                                     p.as_array().is_some_and(|p| {
                                         matches!(p.len(), 2 | 6)
-                                            && p.iter().all(|n| {
-                                                n.as_f64().is_some_and(|n| n.abs() <= 50.)
-                                            })
+                                            && p.iter()
+                                                .all(|n| n.as_f64().is_some_and(|n| n.abs() <= 50.))
                                     })
                                 })
                         }),
