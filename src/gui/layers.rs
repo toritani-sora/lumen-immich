@@ -3,8 +3,9 @@
 //! mask tools in masks.rs). Effects, blend modes and styles come from the
 //! catalogue the engine and the browser read. The data format and ranges are
 //! those of `lumen_engine::validate_layers`.
-use super::catalog::{self, CATALOG, Entry, Param};
+use super::catalog::{self, CATALOG, DRAW, Entry, Param};
 use super::develop::spec;
+use super::draw::{self, mask_of, own_photo, walk};
 use super::tools::{Naming, icon, tile};
 use super::{ACCENT, DIM, Lumen, Msg, TEXT, Thumb, Want, button, text};
 use gpui::{
@@ -13,20 +14,12 @@ use gpui::{
 };
 use gpui_component::Sizable;
 use gpui_component::input::{Input, InputEvent, InputState};
-use serde_json::{Map, Value as V, json};
+use serde_json::{Value as V, json};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 pub(super) const MAX_LAYERS: usize = 60;
 pub(super) const MAX_PARTS: usize = 8;
-
-const KINDS: [(&str, &str, &str); 5] = [
-    ("adjust", "sliders-horizontal", "調整レイヤー"),
-    ("effect", "wand-sparkles", "フィルター"),
-    ("fill", "palette", "塗りつぶし"),
-    ("image", "image", "画像レイヤー"),
-    ("group", "folder", "グループ"),
-];
 
 pub(super) const OPS: [(&str, &str); 3] =
     [("add", "追加"), ("subtract", "除外"), ("intersect", "交差")];
@@ -54,12 +47,14 @@ pub(super) enum Choose {
     Change,
 }
 
-fn kind_name(kind: &str) -> &'static str {
-    KINDS
-        .iter()
-        .find(|k| k.0 == kind)
-        .map(|k| k.2)
-        .unwrap_or("レイヤー")
+/// The tile of a layer's kind: its id, icon and name.
+fn kind_of(l: &V) -> Option<&'static catalog::Tile> {
+    let kind = if own_photo(l) {
+        "cut"
+    } else {
+        l["kind"].as_str()?
+    };
+    DRAW.kinds.iter().find(|k| k.0 == kind)
 }
 
 pub(super) fn effect_of(l: &V) -> Option<&'static Entry> {
@@ -74,10 +69,16 @@ pub(super) fn layer_name(l: &V, i: usize) -> String {
         .filter(|n| !n.is_empty())
         .map(str::to_owned)
         .or_else(|| effect_of(l).map(|e| e.name.to_owned()))
-        .unwrap_or_else(|| format!("{} {}", kind_name(l["kind"].as_str().unwrap_or("")), i + 1))
+        .or_else(|| {
+            // A text shows its first words.
+            let words = l["text"]["text"].as_str().filter(|_| l["kind"] == "text")?;
+            let line = words.trim().lines().next()?;
+            Some(line.chars().take(24).collect())
+        })
+        .unwrap_or_else(|| format!("{} {}", kind_of(l).map_or("レイヤー", |k| k.2), i + 1))
 }
 
-fn new_id() -> String {
+pub(super) fn new_id() -> String {
     static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -97,7 +98,7 @@ fn parent_of(layers: &[V], i: usize) -> Option<&str> {
 }
 
 /// The layers beside layer `i`, in drawing order.
-fn siblings(layers: &[V], i: usize) -> Vec<usize> {
+pub(super) fn siblings(layers: &[V], i: usize) -> Vec<usize> {
     let parent = parent_of(layers, i);
     (0..layers.len())
         .filter(|&k| parent_of(layers, k) == parent)
@@ -111,8 +112,8 @@ fn inside_of(layers: &[V], i: usize) -> Vec<usize> {
     while next < found.len() {
         let group = &layers[found[next]];
         if group["kind"] == "group" {
-            for k in 0..layers.len() {
-                if !found.contains(&k) && layers[k]["parent"] == group["id"] {
+            for (k, l) in layers.iter().enumerate() {
+                if !found.contains(&k) && l["parent"] == group["id"] {
                     found.push(k);
                 }
             }
@@ -196,46 +197,53 @@ fn place(layers: &mut Vec<V>, sel: &mut usize, mut layer: V) {
     layers.insert(*sel, layer);
 }
 
-/// Slider keys of the selected layer: `layer.opacity`, `adjust.<field>`,
-/// `effect.<field>`, `image.<field>`, `fill.angle`, `lmask.density`,
-/// `blendIf.<field>` and `style.<id>.<field>`.
+/// Slider keys of the selected layer, such as `layer.opacity`,
+/// `text.warp.bend` or `style.shadow.size`, of the selected mask part
+/// (`part.feather`), the selected pin and face, the tools (`tool.size`) and
+/// the canvas. `Lumen::spot` finds the object that the part before the last
+/// dot names.
 pub(super) fn parse_layer_key(key: &str) -> Option<(&str, &str)> {
     let (section, field) = key.rsplit_once('.')?;
-    (matches!(
-        section,
-        "layer" | "adjust" | "effect" | "image" | "fill" | "lmask" | "blendIf"
-    ) || section.starts_with("style."))
+    let root = section.split('.').next()?;
+    matches!(
+        root,
+        "layer"
+            | "adjust"
+            | "effect"
+            | "image"
+            | "fill"
+            | "lmask"
+            | "blendIf"
+            | "style"
+            | "text"
+            | "shape"
+            | "reshape"
+            | "part"
+            | "pin"
+            | "face"
+            | "tool"
+            | "toolInk"
+            | "liquify"
+            | "scale"
+            | "canvas"
+    )
     .then_some((section, field))
 }
 
-/// The object a section names inside layer `l`, created when missing.
-fn section_mut<'a>(edits: &'a mut V, l: usize, section: &str) -> Option<&'a mut Map<String, V>> {
-    let mut at = edits.get_mut("layers")?.get_mut(l)?.as_object_mut()?;
-    if section == "layer" {
-        return Some(at);
-    }
-    let section = if section == "lmask" { "mask" } else { section };
-    for name in section.split('.') {
-        let slot = at.entry(name).or_insert_with(|| json!({}));
-        if !slot.is_object() {
-            *slot = json!({});
-        }
-        at = slot.as_object_mut()?;
-    }
-    Some(at)
+/// The mask of a layer, or the outline of a piece of the photo, created when
+/// missing.
+pub(super) fn mask_mut(l: &mut V) -> &mut V {
+    let home = if own_photo(l) { "image.cut" } else { "mask" };
+    walk(l, home)
 }
 
 /// The parts of layer `l`'s mask, created when missing.
 pub(super) fn parts_mut(edits: &mut V, l: usize) -> Option<&mut Vec<V>> {
-    let mask = section_mut(edits, l, "lmask")?;
-    let parts = mask.entry("parts").or_insert_with(|| json!([]));
-    if !parts.is_array() {
-        *parts = json!([]);
-    }
-    parts.as_array_mut()
+    let mask = mask_mut(edits.get_mut("layers")?.get_mut(l)?);
+    Some(draw::list_of(mask, "parts"))
 }
 
-fn note(s: impl Into<SharedString>) -> AnyElement {
+pub(super) fn note(s: impl Into<SharedString>) -> AnyElement {
     div()
         .text_xs()
         .text_color(rgb(DIM()))
@@ -243,7 +251,7 @@ fn note(s: impl Into<SharedString>) -> AnyElement {
         .into_any_element()
 }
 
-fn heading(name: impl Into<SharedString>) -> AnyElement {
+pub(super) fn heading(name: impl Into<SharedString>) -> AnyElement {
     div()
         .mt_2()
         .text_sm()
@@ -253,7 +261,7 @@ fn heading(name: impl Into<SharedString>) -> AnyElement {
 }
 
 /// A panel title with one button at its right.
-fn title(name: &'static str, side: Option<AnyElement>) -> AnyElement {
+pub(super) fn title(name: &'static str, side: Option<AnyElement>) -> AnyElement {
     div()
         .flex()
         .flex_row()
@@ -269,7 +277,7 @@ fn title(name: &'static str, side: Option<AnyElement>) -> AnyElement {
         .into_any_element()
 }
 
-fn small(id: String, glyph: &'static str) -> gpui::Stateful<gpui::Div> {
+pub(super) fn small(id: String, glyph: &'static str) -> gpui::Stateful<gpui::Div> {
     div()
         .id(SharedString::from(id))
         .flex_none()
@@ -288,18 +296,12 @@ impl Lumen {
 
     /// A value of the selected layer, by the same names as the sliders.
     pub(super) fn layer_value(&self, section: &str, field: &str) -> V {
-        let Some(p) = &self.photo else { return V::Null };
-        let mut at = &p.edits["layers"][self.layer_sel];
-        match section {
-            "layer" => {}
-            "lmask" => at = &at["mask"],
-            s => {
-                for name in s.split('.') {
-                    at = &at[name];
-                }
-            }
+        let at = self.spot(section);
+        // A pin is a list of numbers.
+        match field.parse::<usize>() {
+            Ok(i) if at.is_array() => at[i].clone(),
+            _ => at[field].clone(),
         }
-        at[field].clone()
     }
 
     pub(super) fn layer_num(&self, section: &str, field: &str, def: f32) -> f32 {
@@ -310,17 +312,25 @@ impl Lumen {
     }
 
     pub(super) fn layer_put(&mut self, section: &str, field: &str, v: V) {
-        let l = self.layer_sel;
-        if let Some(o) = self
-            .photo
-            .as_mut()
-            .and_then(|p| section_mut(&mut p.edits, l, section))
-        {
+        let Some(at) = self.spot_mut(section) else {
+            return;
+        };
+        if let (Some(list), Ok(i)) = (at.as_array_mut(), field.parse::<usize>()) {
+            // The turn of a pin, which it has only once it is set.
+            list.truncate(if v.is_null() { i } else { i + 1 });
+            if !v.is_null() {
+                list.resize(i + 1, json!(0));
+                list[i] = v;
+            }
+        } else if let Some(o) = at.as_object_mut() {
             if v.is_null() {
                 o.remove(field);
             } else {
                 o.insert(field.into(), v);
             }
+        }
+        if Self::is_ui_only(section) {
+            self.spot_changed(section, field);
         }
     }
 
@@ -360,10 +370,26 @@ impl Lumen {
             "adjust" => layer["adjust"] = json!({}),
             "fill" => layer["fill"] = json!({"color": "#203060"}),
             "image" => layer["image"] = json!({}),
-            _ => {}
+            _ => {
+                let below = self.layers().get(self.layer_sel).cloned();
+                let color = self.draw.value("color");
+                let color = if color.is_string() {
+                    color
+                } else {
+                    json!("#e03a2f")
+                };
+                draw::first_settings(kind, &mut layer, below.as_ref(), color);
+            }
         }
         self.insert_layer("レイヤーの追加", layer, window, cx);
+        self.inspect = false;
+        self.draw.edit_mask = Some(false);
+        self.draw.shape_draw = kind == "shape";
         self.layer_pick = kind == "image";
+        if kind == "text" {
+            self.focus_words("text", window, cx);
+        }
+        self.send_render(Want::Exact);
     }
 
     fn insert_layer(&mut self, name: &str, layer: V, window: &mut Window, cx: &mut Context<Self>) {
@@ -392,6 +418,7 @@ impl Lumen {
         self.fx.page = "";
         self.fx.point = false;
         self.fx.poly = None;
+        self.draw.rest();
     }
 
     fn edit_layers(
@@ -462,12 +489,13 @@ impl Lumen {
         let kind = l["kind"].as_str().unwrap_or("");
         let glyph = match kind {
             "group" if !closed => "folder-open",
-            k => KINDS
-                .iter()
-                .find(|x| x.0 == k)
-                .map(|x| x.1)
-                .unwrap_or("layers"),
+            _ if l["locked"] == true => "lock",
+            _ => kind_of(l).map_or("layers", |k| k.1),
         };
+        let mark = l["label"]
+            .as_u64()
+            .and_then(|n| DRAW.labels.get(n.checked_sub(1)? as usize))
+            .and_then(|c| super::theme::parse_hex(c.0));
         let flag = |key: &'static str, name: &'static str, set: bool| {
             move |v: &mut Lumen, window: &mut Window, cx: &mut Context<Lumen>| {
                 v.edit_layers(name, window, cx, |a, _| {
@@ -496,6 +524,16 @@ impl Lumen {
                 .on_click(cx.listener(move |v, _, window, cx| show(v, window, cx))),
             )
             .child(div().flex_none().w(px(depth.min(6) as f32 * 12.)))
+            .when_some(mark, |d, c| {
+                d.child(
+                    div()
+                        .flex_none()
+                        .w(px(4.))
+                        .h(px(20.))
+                        .rounded_full()
+                        .bg(rgb(c)),
+                )
+            })
             .when(group, |d| {
                 d.child(
                     small(
@@ -819,7 +857,7 @@ impl Lumen {
     }
 
     /// A part of the panel that opens and closes, with a note at its right.
-    fn fold(
+    pub(super) fn fold(
         &mut self,
         id: &'static str,
         name: &'static str,
@@ -881,25 +919,20 @@ impl Lumen {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let l = self.layer_sel;
-        self.patch(name, window, cx, |e| {
-            let mut edits = V::Object(std::mem::take(e));
-            if let Some(o) = section_mut(&mut edits, l, section) {
-                if value.is_null() {
-                    o.remove(field);
-                } else {
-                    o.insert(field.into(), value);
-                }
-            }
-            if let V::Object(m) = edits {
-                *e = m;
-            }
-        });
+        if !Self::is_ui_only(section) {
+            self.begin();
+        }
+        self.layer_put(section, field, value);
+        self.sync_sliders(window, cx);
+        if self.spot_changed(section, field) {
+            self.commit(name);
+        }
+        cx.notify();
     }
 
     /// An on/off value of the selected layer. `keep_off` stores "off" too, for
     /// values that are on unless something else is stored.
-    fn lay_check(
+    pub(super) fn lay_check(
         &mut self,
         path: String,
         name: &'static str,
@@ -953,15 +986,16 @@ impl Lumen {
             }
             rows.push(tabs.into_any_element());
         }
+        let values = self.spot(section).clone();
         for (list, prefix) in [(&e.params, prefix.as_str()), (&e.common, "")] {
-            for p in list {
+            for p in list.iter().filter(|p| p.shown(&values)) {
                 rows.push(self.catalog_control(p, section, prefix, at, cx));
             }
         }
         rows
     }
 
-    fn catalog_control(
+    pub(super) fn catalog_control(
         &mut self,
         p: &'static Param,
         section: &str,
@@ -970,7 +1004,8 @@ impl Lumen {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let path = |key: &str| format!("{section}.{prefix}{key}");
-        match p {
+        match p.inner() {
+            Param::When { .. } => div().into_any_element(),
             Param::Slider {
                 key,
                 name,
@@ -1025,7 +1060,7 @@ impl Lumen {
         }
     }
 
-    fn photo_row(&mut self, label: String, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn photo_row(&mut self, label: String, cx: &mut Context<Self>) -> AnyElement {
         div()
             .flex()
             .flex_row()
@@ -1044,6 +1079,9 @@ impl Lumen {
     // ----- the selected layer ----------------------------------------------
 
     fn layer_body(&mut self, l: &V, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        if let Some(rows) = self.draw_body(l, cx) {
+            return rows;
+        }
         let mut rows = Vec::new();
         match l["kind"].as_str().unwrap_or("") {
             "group" => {
@@ -1117,69 +1155,6 @@ impl Lumen {
                         .into_any_element()
                 });
             }
-            "fill" => {
-                rows.push(heading("塗りつぶし"));
-                let word = |k: &str, def: &str| l["fill"][k].as_str().unwrap_or(def).to_owned();
-                let gradient = l["fill"]["color2"].is_string();
-                rows.push(self.color_field(
-                    "fill.color".into(),
-                    "色",
-                    &word("color", "#808080"),
-                    cx,
-                ));
-                if gradient {
-                    rows.push(self.color_field(
-                        "fill.color2".into(),
-                        "終わりの色",
-                        &word("color2", "#000000"),
-                        cx,
-                    ));
-                }
-                rows.push(self.tick(
-                    "fill-gradient".into(),
-                    "グラデーション",
-                    gradient,
-                    cx,
-                    move |v, window, cx| {
-                        v.color = None;
-                        v.edit_layers("塗りつぶし", window, cx, |a, sel| {
-                            let Some(l) = a.get_mut(*sel) else { return };
-                            if !gradient {
-                                l["fill"]["color2"] = json!("#000000");
-                            } else if let Some(o) = l["fill"].as_object_mut() {
-                                o.remove("color2");
-                                o.remove("angle");
-                            }
-                        })
-                    },
-                ));
-                if gradient {
-                    rows.push(self.slider(
-                        spec("fill.angle", "グラデーションの角度", -180., 180., 1., 90.),
-                        cx,
-                    ));
-                }
-            }
-            "image" => {
-                rows.push(heading("画像"));
-                let name = match l["image"]["name"].as_str() {
-                    Some(n) if !n.is_empty() => n.to_owned(),
-                    _ if l["image"]["asset"].is_string() => "選択した写真".into(),
-                    _ => "写真が選ばれていません".into(),
-                };
-                rows.push(self.photo_row(name, cx));
-                for (f, n, (min, max, step, def)) in [
-                    ("scale", "拡大", (0.05, 4., 0.01, 1.)),
-                    ("x", "横の位置", (-1., 1., 0.01, 0.)),
-                    ("y", "縦の位置", (-1., 1., 0.01, 0.)),
-                    ("angle", "回転", (-180., 180., 0.1, 0.)),
-                ] {
-                    rows.push(self.slider(spec(format!("image.{f}"), n, min, max, step, def), cx));
-                }
-                let flip = l["image"]["flip"] == true;
-                rows.push(self.lay_check("image.flip".into(), "左右反転", flip, false, cx));
-                rows.push(note("選んだ写真に保存してある編集を反映して重ねます。"));
-            }
             _ => {
                 rows.push(heading("調整"));
                 for (f, n, (min, max, step)) in [
@@ -1203,6 +1178,7 @@ impl Lumen {
     }
 
     fn layer_buttons(&mut self, i: usize, group: bool, cx: &mut Context<Self>) -> AnyElement {
+        let locked = self.current_layer()["locked"] == true;
         div()
             .flex()
             .flex_row()
@@ -1277,28 +1253,49 @@ impl Lumen {
                     },
                 )))
             })
-            .child(button("layer-del", "削除", false).on_click(cx.listener(
-                move |v, _, window, cx| {
-                    v.rest_layer_tool();
-                    v.edit_layers("レイヤーの削除", window, cx, |a, sel| {
-                        if i >= a.len() {
+            .child(
+                draw::square(
+                    "layer-lock",
+                    if locked { "lock" } else { "lock-open" },
+                    locked,
+                )
+                .on_click(cx.listener(move |v, _, window, cx| {
+                    let value = if locked { V::Null } else { json!(true) };
+                    v.put_choice("layer", "locked", value, "ロック", window, cx)
+                })),
+            )
+            .child(
+                draw::square("layer-del", "trash-2", false).on_click(cx.listener(
+                    move |v, _, window, cx| {
+                        if locked {
+                            v.toast("ロックされています。先にロックを解除してください。");
+                            cx.notify();
                             return;
                         }
-                        let gone: HashSet<usize> = inside_of(a, i).into_iter().collect();
-                        let mut k = 0;
-                        a.retain(|_| {
-                            k += 1;
-                            !gone.contains(&(k - 1))
-                        });
-                        *sel = (*sel).min(a.len().saturating_sub(1));
-                    })
-                },
-            )))
+                        v.rest_layer_tool();
+                        v.edit_layers("レイヤーの削除", window, cx, |a, sel| {
+                            if i >= a.len() {
+                                return;
+                            }
+                            let gone: HashSet<usize> = inside_of(a, i).into_iter().collect();
+                            let mut k = 0;
+                            a.retain(|_| {
+                                k += 1;
+                                !gone.contains(&(k - 1))
+                            });
+                            *sel = (*sel).min(a.len().saturating_sub(1));
+                        })
+                    },
+                )),
+            )
             .into_any_element()
     }
 
     /// The layer tool: the list (top layer first), then the selected layer.
     pub(super) fn layer_tool(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        if let Some(rows) = self.font_page(cx) {
+            return rows;
+        }
         let layers = self.layers();
         if self.layer_sel >= layers.len() {
             self.layer_sel = layers.len().saturating_sub(1);
@@ -1338,7 +1335,7 @@ impl Lumen {
         self.layer_tree(&layers, None, 0, &mut rows, cx);
         if picking {
             let mut grid = div().flex().flex_row().flex_wrap().gap_1().mt_2();
-            for &(kind, glyph, name) in &KINDS {
+            for &(kind, glyph, name) in &DRAW.kinds {
                 grid =
                     grid.child(tile(format!("layer-kind-{kind}"), glyph, name).on_click(
                         cx.listener(move |v, _, window, cx| v.add_layer(kind, window, cx)),
@@ -1346,8 +1343,9 @@ impl Lumen {
             }
             rows.push(grid.into_any_element());
             rows.push(note(
-                "調整レイヤーで部分的な補正、フィルターでぼかしや絵画調などの加工、塗りつぶしで色やグラデーション、画像レイヤーで別の写真を重ねます。どのレイヤーも後から設定を変えられ、マスクで範囲を限定できます。",
+                "調整レイヤーで部分的な補正、フィルターでぼかしや絵画調などの加工、塗りつぶしで色やグラデーション、画像レイヤーで別の写真を重ねます。「描画と修復」にはコピースタンプや赤目修正、「ゆがみと変形」には顔の調整もあります。文字、図形、ブラシで描いたものも、すべて後から変えられます。",
             ));
+            rows.push(self.comps_part(cx));
             return rows;
         }
         let i = self.layer_sel;
@@ -1415,10 +1413,14 @@ impl Lumen {
                 },
             ));
         }
+        rows.extend(self.target_row(cx));
         rows.extend(self.layer_body(&l, cx));
+        rows.extend(self.layer_folds(&l, cx));
+        rows.push(self.place_fold(&l, cx));
         rows.push(self.style_part(&l, cx));
         rows.push(self.blend_if_part(&l, cx));
         rows.extend(self.mask_section(&l, cx));
+        rows.push(self.comps_part(cx));
         rows
     }
 
@@ -1542,8 +1544,10 @@ impl Lumen {
     }
 
     fn mask_section(&mut self, l: &V, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let parts = l["mask"]["parts"].as_array().map_or(0, Vec::len);
-        let invert = l["mask"]["invert"] == true;
+        let mask = mask_of(l);
+        let parts = mask["parts"].as_array().map_or(0, Vec::len);
+        let invert = mask["invert"] == true;
+        let own = own_photo(l);
         let add = button("part-new", "部品を追加", self.mask_new)
             .on_click(cx.listener(|v, _, _, cx| {
                 v.mask_new = !v.mask_new;
@@ -1557,11 +1561,22 @@ impl Lumen {
                 .pt_2()
                 .border_t_1()
                 .border_color(rgb(super::LINE()))
-                .child(title("マスク", Some(add)))
+                .child(title(
+                    if own {
+                        "切り抜く範囲"
+                    } else {
+                        "マスク"
+                    },
+                    Some(add),
+                ))
                 .into_any_element(),
         ];
         if parts == 0 && !self.mask_new {
-            rows.push(note("マスクがないため、写真全体にかかります。"));
+            rows.push(note(if own {
+                "写真全体を写しています。"
+            } else {
+                "マスクがないため、写真全体にかかります。"
+            }));
         }
         rows.push(
             div()
@@ -1583,8 +1598,22 @@ impl Lumen {
                         v.put_choice("lmask", "invert", value, "マスクの反転", window, cx)
                     },
                 )))
+                .when(parts > 0, |d| {
+                    d.child(button("mask-store", "保存", false).on_click(cx.listener(
+                        |v, _, window, cx| {
+                            let n = v
+                                .photo
+                                .as_ref()
+                                .and_then(|p| p.edits["selections"].as_array().map(Vec::len))
+                                .unwrap_or(0);
+                            let name = format!("選択範囲 {}", n + 1);
+                            v.start_naming(Naming::Mask, name, window, cx)
+                        },
+                    )))
+                })
                 .into_any_element(),
         );
+        rows.extend(self.name_row(Naming::Mask, cx));
         if parts > 0 {
             for (k, n, min, def) in [
                 ("density", "マスクの濃度", 0., 100.),
@@ -1594,6 +1623,10 @@ impl Lumen {
                 ("border", "境界線だけにする（幅）", 0., 0.),
             ] {
                 rows.push(self.slider(spec(format!("lmask.{k}"), n, min, 100., 1., def), cx));
+            }
+            if l["kind"] == "image" {
+                let name = "縁に残った背景の色を消す";
+                rows.push(self.slider(spec("lmask.clean", name, 0., 100., 1., 0.), cx));
             }
         }
         rows.extend(self.part_rows(cx));
@@ -1702,10 +1735,14 @@ mod tests {
             Some(("effect", "r_black"))
         );
         assert_eq!(parse_layer_key("mask0.r"), None);
-        let mut e = json!({"layers": [{"id": "a", "kind": "fill"}]});
-        section_mut(&mut e, 0, "style.shadow")
-            .unwrap()
-            .insert("size".into(), json!(3));
-        assert_eq!(e["layers"][0]["style"]["shadow"]["size"], 3);
+        assert_eq!(
+            parse_layer_key("part.text.size"),
+            Some(("part.text", "size"))
+        );
+        assert_eq!(parse_layer_key("gradeSat.x"), None);
+        // A piece of the photo keeps its outline with itself.
+        let mut e = json!({"layers": [{"kind": "image", "image": {"asset": "@base"}}]});
+        parts_mut(&mut e, 0).unwrap().push(json!({"kind": "luma"}));
+        assert_eq!(e["layers"][0]["image"]["cut"]["parts"][0]["kind"], "luma");
     }
 }

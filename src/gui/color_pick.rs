@@ -162,8 +162,16 @@ impl Lumen {
         let Some((section, field)) = super::layers::parse_layer_key(&path) else {
             return;
         };
-        self.begin();
+        let photo = !Self::is_ui_only(section);
+        if photo {
+            self.begin();
+        }
         self.layer_put(section, field, json!(theme::hex(to_rgb(hsv))));
+        if !photo {
+            cx.notify();
+            return;
+        }
+        self.spot_changed(section, field);
         if done {
             self.commit(name);
         } else {

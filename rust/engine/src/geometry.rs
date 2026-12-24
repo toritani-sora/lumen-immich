@@ -61,20 +61,30 @@ fn straighten(input: &Rgb16Image, angle: f32) -> Rgb16Image {
 pub(crate) fn transform(rgb: Rgb16Image, s: &Value) -> Result<Rgb16Image> {
     let angle = number(s, "angle", -45., 45., 0.) as f32;
     let rgb = turn_and_flip(rgb, s)?;
-    let rgb = if angle != 0. { straighten(&rgb, angle) } else { rgb };
-    crop(rgb, s)
+    let rgb = if angle != 0. {
+        straighten(&rgb, angle)
+    } else {
+        rgb
+    };
+    crate::canvas::apply(crop(rgb, s)?, s)
 }
 
 /// Turns, flips and the crop, which copy pixels exactly, for any pixel type.
 /// Straightening is left out: callers check that the angle is zero.
-pub(crate) fn transform_exact<P>(rgb: ImageBuffer<P, Vec<P::Subpixel>>, s: &Value) -> Result<ImageBuffer<P, Vec<P::Subpixel>>>
+pub(crate) fn transform_exact<P>(
+    rgb: ImageBuffer<P, Vec<P::Subpixel>>,
+    s: &Value,
+) -> Result<ImageBuffer<P, Vec<P::Subpixel>>>
 where
     P: Pixel + 'static,
 {
     crop(turn_and_flip(rgb, s)?, s)
 }
 
-fn turn_and_flip<P>(rgb: ImageBuffer<P, Vec<P::Subpixel>>, s: &Value) -> Result<ImageBuffer<P, Vec<P::Subpixel>>>
+fn turn_and_flip<P>(
+    rgb: ImageBuffer<P, Vec<P::Subpixel>>,
+    s: &Value,
+) -> Result<ImageBuffer<P, Vec<P::Subpixel>>>
 where
     P: Pixel + 'static,
 {
@@ -97,7 +107,10 @@ where
     Ok(rgb)
 }
 
-fn crop<P>(rgb: ImageBuffer<P, Vec<P::Subpixel>>, s: &Value) -> Result<ImageBuffer<P, Vec<P::Subpixel>>>
+fn crop<P>(
+    rgb: ImageBuffer<P, Vec<P::Subpixel>>,
+    s: &Value,
+) -> Result<ImageBuffer<P, Vec<P::Subpixel>>>
 where
     P: Pixel + 'static,
 {

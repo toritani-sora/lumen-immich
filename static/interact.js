@@ -2,6 +2,8 @@
 function setControl(c,value,instant=false){
  if(!c)return;
  const v=clamp(value,c.min,c.max);
+ // What a path names may only come into being with its first change.
+ if(c.id.includes('.')){const {at}=layerPath(c.id);if(at)c.parent=at}
  if(c.parent===S.s){
   if(c.key==='temp')delete S.s.tempKelvin;
   if(c.key==='tempKelvin')delete S.s.temp;
@@ -12,8 +14,9 @@ function setControl(c,value,instant=false){
  if(other&&c.parent===S.s&&v>0&&S.s[other])S.s[other]=0;
  $$('[data-key="'+c.id+'"]').forEach(el=>{if(el!==document.activeElement||el.type==='range')el.value=c.step<1?v.toFixed(c.step<.01?3:c.step<.1?2:1):Math.round(v)});
  $$('[data-dial="'+c.id+'"]').forEach(el=>el.style.setProperty('--v',dialTurn(v,c.min,c.max)));
- if(c.parent===S)return;
- if(S.tool==='mask'&&/^(layer|adjust|effect|fill|image|style|blendIf)\./.test(c.id)){
+ if(uiOnly(c.parent)){if(c.parent!==S)keepTools(c.parent,c.key);drawOverlay();return}
+ if(/^(scale|canvas)\./.test(c.id))S.cropView='result';
+ if(S.tool==='mask'&&/^(layer|adjust|effect|fill|image|style|blendIf|text|shape|reshape|face|pin)\./.test(c.id)){
   S.inspect=false;$('[data-do=inspect]')?.classList.remove('on')
  }
  if(c.key.startsWith('grade'))drawWheel();
@@ -22,17 +25,17 @@ function setControl(c,value,instant=false){
 }
 editor.addEventListener('input',e=>{
  const el=e.target;
- if(S.tool==='mask'&&layerInput(el,false))return;
+ if(['mask','crop','info'].includes(S.tool)&&layerInput(el,false))return;
  if(!el.dataset.key||el.value===''||!Number.isFinite(el.valueAsNumber))return;
  setControl(controls[el.dataset.key],el.valueAsNumber)
 });
 editor.addEventListener('change',e=>{
  const el=e.target,key=el.dataset.key;
  if(key){
-  const c=controls[key];if(c.parent===S)return;
-  setControl(c,Number(el.value)||0,true);commit(c.name,null,key==='ai'||key==='denoise');
+  const c=controls[key];if(uiOnly(c.parent))return;
+  setControl(c,Number(el.value)||0,true);commit(c.name,null,key==='ai'||key==='denoise'||/^(scale|canvas)\./.test(key));
   if(key==='ai'&&!aiCleans())toast(S.server.ai.error);
- }else if(S.tool==='mask'&&layerInput(el,true))return;
+ }else if(['mask','crop','info'].includes(S.tool)&&layerInput(el,true))return;
  else if(el.dataset.check)patch({[el.dataset.check]:el.checked},el.parentElement.textContent);
  else if(el.dataset.meta)mark(el.dataset.meta,el.value).catch(failed);
  else if(el.id==='profile')patch({profile:el.value,bw:false},'プロファイル');
@@ -58,7 +61,7 @@ editor.addEventListener('change',e=>{
 });
 function resetControl(c){
  if(!c)return;
- if(c.parent===S){S[c.key]=c.def;drawPanel();return}
+ if(uiOnly(c.parent)){c.parent[c.key]=c.def;keepTools();drawPanel();drawOverlay();return}
  if(c.parent===S.s){
   // Missing means use the renderer's own default. In particular RAW white
   // balance must use the original metadata, not a new custom Kelvin override.
@@ -166,7 +169,9 @@ box.onpointerdown=e=>{
  if(S.compare===1){
   S.split=x;drawOverlay();drag(box,e,ev=>{S.split=localPoint(ev)[0];drawOverlay()});return
  }
+ if(S.tool==='info'&&S.noteTool&&e.button===0){noteDown(e);return}
  if(pocket&&!['crop','mask','heal'].includes(S.tool)){phoneGesture(e);return}
+ if(S.tool==='crop'&&e.button===0&&cropDown(e))return;
  if(S.tool==='crop'&&e.button===0){
   const orig=S.draft||S.s.crop||[0,0,1,1], [l,t,r,b]=orig;
   const moveMode=x>l+.035&&x<r-.035&&y>t+.035&&y<b-.035&&(r-l<.999||b-t<.999);
@@ -187,7 +192,7 @@ box.onpointerdown=e=>{
   });return
  }
  if(e.button===0&&S.tool==='mask'&&layerPointer(e,x,y))return;
- const mask=curPart();
+ const mask=maskPart();
  if(e.button===0&&S.tool==='mask'&&mask&&['rect','ellipse','object','lasso','magnetic','wand'].includes(mask.kind)){selectDown(e,mask,x,y);return}
  if(e.button===0&&(S.tool==='heal'||S.tool==='mask'&&(mask?.kind==='brush'||mask?.kind==='quick'))){
   const prev=copy(S.s);

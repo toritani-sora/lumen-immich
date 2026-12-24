@@ -12,12 +12,14 @@ mod crop;
 mod curve;
 mod develop;
 mod dialogs;
+mod draw;
 mod export_presets;
 mod filter_model;
 mod filters;
 mod glass;
 mod grade;
 mod grade_extra;
+mod handles;
 mod layers;
 mod library;
 mod masks;
@@ -138,6 +140,17 @@ pub(crate) enum Msg {
         id: String,
         result: Result<V>,
     },
+    /// Where a photo lies over the open one, for the layer that places it.
+    Aligned {
+        id: String,
+        layer: String,
+        result: Result<V>,
+    },
+    /// How large a placed photo is.
+    Boxed {
+        key: String,
+        value: Option<[f64; 5]>,
+    },
     /// Settings to merge into a photo (auto tone, settings restored from Immich).
     Apply {
         id: String,
@@ -208,6 +221,7 @@ pub(crate) struct Lumen {
     layer_new: bool,
     layer_pick: bool,
     fx: layers::LayerUi,
+    draw: draw::DrawUi,
     /// The layer colour being chosen.
     color: Option<color_pick::ColorEdit>,
     on_photo: on_photo::OnPhoto,
@@ -540,6 +554,7 @@ impl Lumen {
             source = "sample".into();
         }
         let prefs = prefs::Prefs::load(&s.home);
+        let draw = draw::DrawUi::load(&s.home);
         theme::apply(prefs.theme, &prefs.colors);
         theme::set_style(prefs.style);
         let album = last.as_ref().map(|l| text(l, "album")).unwrap_or_default();
@@ -608,6 +623,7 @@ impl Lumen {
             layer_new: false,
             layer_pick: false,
             fx: Default::default(),
+            draw,
             color: None,
             on_photo: Default::default(),
             inspect: false,
@@ -952,11 +968,23 @@ impl Lumen {
             (!self.show_before && self.grade_preview(&mut edits)) || point_view.is_some();
         // The crop tool shows the whole frame.
         let cropping = self.tool == Tool::Crop || self.show_before;
-        if cropping && let Some(o) = edits.as_object_mut() {
-            o.remove("crop");
-            o.remove("masks");
-            o.remove("layers");
-            o.remove("heal");
+        // Or the finished size, where the canvas and the scaling are set.
+        let result = self.tool == Tool::Crop && !self.draw.crop_view.is_empty();
+        if cropping
+            && !result
+            && let Some(o) = edits.as_object_mut()
+        {
+            for k in [
+                "crop",
+                "cropQuad",
+                "contentScale",
+                "canvas",
+                "masks",
+                "layers",
+                "heal",
+            ] {
+                o.remove(k);
+            }
         }
         // Guides are drawn on the photo as it was taken.
         let guides = self.on_photo.guides && self.tool == Tool::Edit;
@@ -1087,12 +1115,16 @@ impl Lumen {
                 self.frame_size = f.size;
                 self.histogram = Some(f.histogram);
                 self.mean = Some(f.mean);
+                if r.seq >= self.draw.trail_until {
+                    self.draw.trail = None;
+                }
                 if let Some(old) = self.frame.replace(f.image) {
                     cx.drop_image(old, None);
                 }
                 if !r.live {
                     self.last_rgb = f.rgb;
                     self.refresh_backdrop(cx);
+                    self.refresh_spots(cx);
                     if self.peaking
                         || self.clip_lo
                         || self.clip_hi
@@ -1250,6 +1282,7 @@ impl Lumen {
                             self.grade_matte = false;
                             self.rest_layer_tool();
                             self.rest_on_photo();
+                            self.draw.leave_photo();
                             self.layer_sel = self
                                 .photo
                                 .as_ref()
@@ -1298,6 +1331,10 @@ impl Lumen {
             }
             Msg::Sample { key, id, image } => self.on_sample(&key, id, image),
             Msg::Upright { id, result } => self.on_upright(&id, result, window, cx),
+            Msg::Aligned { id, layer, result } => self.on_aligned(&id, &layer, result, window, cx),
+            Msg::Boxed { key, value } => {
+                self.draw.boxes.borrow_mut().insert(key, Some(value));
+            }
             Msg::Done(result) => {
                 self.busy = None;
                 match result {
@@ -1541,6 +1578,7 @@ impl Lumen {
                         || v.picker_down(ev, window, cx)
                         || v.color_down(ev, window, cx)
                         || v.on_photo_down(ev, cx)
+                        || v.draw_down(ev, window, cx)
                     {
                         cx.notify();
                         return;
@@ -1574,13 +1612,21 @@ impl Lumen {
             .children(self.overlay_layer(zoomed))
             .children(self.pair_side())
             .children(self.issue_panel(cx))
-            .when(self.tool == Tool::Crop && self.frame.is_some(), |d| {
-                d.child(self.crop_overlay())
-            })
+            .when(
+                self.tool == Tool::Crop
+                    && self.draw.crop_view.is_empty()
+                    && self.frame.is_some()
+                    && !self
+                        .photo
+                        .as_ref()
+                        .is_some_and(|p| p.edits["cropQuad"].is_array()),
+                |d| d.child(self.crop_overlay()),
+            )
             .when_some(
                 self.frame.as_ref().and_then(|_| self.mask_overlay()),
                 |d, overlay| d.child(overlay),
             )
+            .children(self.draw_overlay(cx))
             .children(self.frame.as_ref().and_then(|_| self.guide_overlay()))
             // The top bar may be too narrow for this, and it can take minutes.
             .when_some(self.cleaning, |d, n| {
@@ -1772,10 +1818,15 @@ impl Render for Lumen {
                     v.on_photo_move(ev.position, window, cx)
                 }
                 v.pointer = Some(ev.position);
+                if v.draw_busy() {
+                    v.draw_move(ev.position, ev.modifiers, window, cx)
+                }
                 if !v.stroke.is_empty() || v.mask_drag || v.sel_box.is_some() || !v.lasso.is_empty()
                 {
                     v.mask_move(ev.position, cx)
-                } else if matches!(v.tool, Tool::Heal | Tool::Mask) {
+                } else if matches!(v.tool, Tool::Heal | Tool::Mask)
+                    || v.tool == Tool::Crop && v.draw.crop_view == "keep"
+                {
                     // The brush ring follows the pointer.
                     cx.notify()
                 }
@@ -1787,6 +1838,7 @@ impl Render for Lumen {
                     v.curve_up(cx);
                     v.crop_up(cx);
                     v.mask_up(window, cx);
+                    v.draw_up(window, cx);
                     v.color_up(window, cx);
                     v.on_photo_up(window, cx);
                     v.wheel_up(window, cx);

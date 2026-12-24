@@ -159,7 +159,7 @@ function cropPanel(){
  `<div class="space"><div class="between">${btn('rotate','rotate-ccw','左に回転',false,'','-1')}${btn('rotate','rotate-cw','右に回転',false,'','1')}${btn('flip','flip-horizontal','水平方向に反転',false,'','flipX')}${btn('flip','flip-vertical','垂直方向に反転',false,'','flipY')}</div>
  <hr><label class="field">縦横比${panelSelect('ratio',[[0,'自由形式'],[-1,'元の比率'],[1,'1 × 1'],[1.5,'3 × 2'],[4/3,'4 × 3'],[16/9,'16 × 9'],[.8,'4 × 5'],[2/3,'2 × 3'],[9/16,'9 × 16']],S.ratio,'縦横比')}</label>
  ${slider('angle','角度',-45,45,.1)}<p class="note">写真をドラッグして範囲を指定します。選択した範囲はドラッグで移動できます。</p>
- <div class="between">${btn('resetBox',null,'範囲を解除',false,'範囲を解除')}${btn('cropApply','check','切り抜きを適用（Enter）',false,'完了','','primary')}</div></div>`
+ <div class="between">${btn('resetBox',null,'範囲を解除',false,'範囲を解除')}${btn('cropApply','check','切り抜きを適用（Enter）',false,'完了','','primary')}</div></div>${cropExtras()}`
 }
 function brushControls(){
  return slider('brush','ブラシサイズ',.005,.25,.005,.04,'',S)+`<div class="row">${btn('brushMode','brush','描画',!S.brushEraser,'描画','draw')}${btn('brushMode','eraser','消しゴム',S.brushEraser,'消去','erase')}</div>`
@@ -177,7 +177,7 @@ function infoPanel(){
  <label class="field">説明<textarea data-meta="caption">${esc(v.caption||e.caption||e.description)}</textarea></label>
  <label class="field">キーワード<input type="text" data-meta="tags" value="${esc(v.tags||(e.keywords||[]).join(', '))}"></label>
  <div class="small">カラーラベル</div><div class="swatches">${['#e66061','#eac146','#4eb752','#5083d5','#b479d2','#777'].map((c,i)=>`<button class="swatch ${v.label===i?'on':''}" style="--c:${c}" data-do="label" data-v="${i}" aria-label="${['赤','黄','緑','青','紫','解除'][i]}"></button>`).join('')}</div>
- <p class="note">評価、フラグ、ラベル、説明はこの PC に保存します。</p></div>`
+ <p class="note">評価、フラグ、ラベル、説明はこの PC に保存します。</p></div>${notesPart()}`
 }
 function presetsPanel(){
  return title('プリセット',btn('createPreset','plus','プリセットを作成'))+`<div class="body"><h3>ユーザー</h3>${S.presets.map((a,i)=>`<div class="row">${btn('preset',null,a.name,false,a.name,i,'flex item ellipsis')}${btn('deletePreset','trash-2','削除',false,'',i)}</div>`).join('')||'<p class="note">＋ で現在の編集設定を保存できます。</p>'}<hr><h3>プロファイル</h3><div class="presetgrid">${profileNames.map(([v,n])=>`<button class="${(S.s.profile||'color')===v?'on':''}" data-do="profile" data-v="${v}"><img alt="" src="${thumb(S.photo)}" data-profile="${v}">${n}</button>`).join('')}</div></div>`
@@ -213,7 +213,7 @@ function drawPanel(){
  const scroll=editor.scrollTop;
  if(!S.photo||S.grid||!S.tool){editor.hidden=true;return}
  controls={};editor.hidden=false;
- const heal=()=>title('削除',btn('clearHeal','trash-2','すべて消去'))+`<div class="body"><h3>修復ブラシ</h3>${check('aiHeal','AI で削除（LaMa）')}<p class="note">${S.s.aiHeal?'不要なものの輪郭より少し広く塗ると、周囲に合わせて補完します。':'ゴミや小さな傷をなぞると周辺の画素で補います。'}</p>${brushControls()}<hr>${btn('undo','undo-2','取り消し',false,'取り消し')}${btn('tool','check','完了',false,'完了','edit','primary')}</div>`;
+ const heal=()=>title('削除',btn('clearHeal','trash-2','すべて消去'))+`<div class="body"><h3>修復ブラシ</h3>${check('aiHeal','AI で削除（LaMa）')}<p class="note">${S.s.aiHeal?'不要なものの輪郭より少し広く塗ると、周囲に合わせて補完します。':'ゴミや小さな傷をなぞると周辺の画素で補います。'}</p>${brushControls()}${btn('showSpots','scan-search','ゴミや小さな傷を、黒い画面に白い点で表示',S.spots,'ゴミを見つけやすく表示','','outline')}${S.spots?slider('spotLevel','見つけやすさ',0,100,1,50,'',S):''}<p class="note">コピースタンプ、パッチ、赤目修正などは、「レイヤー」の「描画と修復」にあります。</p><hr>${btn('undo','undo-2','取り消し',false,'取り消し')}${btn('tool','check','完了',false,'完了','edit','primary')}</div>`;
  const favoriteTools=()=>{
   editPanel();const c=Object.values(controls);
   return title('お気に入り',btn('pinEdit','settings-2','コントロールを選択'))+`<div class="body">${S.pins.map(k=>controls[k]).filter(Boolean).map(v=>slider(v.key,v.name,v.min,v.max,v.step,v.def,v.gradient)).join('')||'<p class="note">よく使う調整を選ぶと、このパネルから操作できます。</p>'}${btn('pinEdit','plus','選択',false,'コントロールを選択','','outline')}</div>`

@@ -241,6 +241,7 @@ async fn read(
             "workspaces" => s.workspaces(None)?,
             "palettes" => s.palettes(None)?,
             "cache" => s.cached_bytes(false)?,
+            "fonts" => V::Array(lumen_engine::fonts()),
             "thumb" => {
                 let p = s.photo(id)?;
                 let (v, m) = s.thumbnail(&p, q.get("preview").is_some_and(|x| x == "true"))?;
@@ -275,6 +276,20 @@ async fn write(State(s): State<App>, Route(path): Route<String>, Json(body): Jso
             "upright" => {
                 let mode = body["mode"].as_str().unwrap_or("");
                 s.upright(&s.photo(id)?, &body["edits"], mode)?
+            }
+            "align" => s.align(&s.photo(id)?, &body["edits"], text(&body, "asset"))?,
+            // The boxes of text, shape and image layers on a canvas of this size.
+            "boxes" => {
+                let side = |k: &str| body[k].as_u64().unwrap_or(1600).clamp(1, 20000) as usize;
+                let (w, h) = (side("w"), side("h"));
+                let all = body["layers"]
+                    .as_array()
+                    .map(Vec::as_slice)
+                    .unwrap_or_default();
+                all.iter()
+                    .take(lumen_engine::MAX_LAYERS)
+                    .map(|l| json!(s.layer_box(l, w, h)))
+                    .collect()
             }
             "merge" => s.merge(&body)?,
             "export" => match s.export(&body)? {

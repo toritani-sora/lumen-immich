@@ -1,7 +1,7 @@
 //! Layers composited over the developed photo, bottom first.
 //!
-//! Each layer has a kind (`adjust`, `effect`, `fill`, `image` or `group`), an
-//! opacity, a blend mode and an optional mask. A mask is built from parts, each
+//! Each layer has a kind (`adjust`, `effect`, `fill`, `image`, `text`, `shape`,
+//! `paint`, `reshape` or `group`), an opacity, a blend mode and an optional mask. A mask is built from parts, each
 //! one of the mask kinds the editor already knows (AI selections, gradients,
 //! brush, selection tools), combined in order by adding, subtracting or
 //! intersecting.
@@ -16,6 +16,7 @@
 //! changed is reused between renders.
 use crate::{
     Rgb16Image,
+    draw::{self, Sheet},
     effects::{FULL, Glow, Work, curves, limit, mask_map},
     fx::{self, Shape},
     settings::{flag, number},
@@ -68,7 +69,7 @@ pub(crate) enum Blend {
     Luminosity,
 }
 impl Blend {
-    fn named(name: &str) -> Self {
+    pub(crate) fn named(name: &str) -> Self {
         use Blend::*;
         match name {
             "dissolve" => Dissolve,
@@ -102,7 +103,7 @@ impl Blend {
     }
 }
 /// Mask kinds a part may use: the same as the editor's masks.
-pub const PART_KINDS: [&str; 28] = [
+pub const PART_KINDS: [&str; 32] = [
     "subject",
     "background",
     "depth",
@@ -131,7 +132,13 @@ pub const PART_KINDS: [&str; 28] = [
     "magnetic",
     "color",
     "focus",
+    "text",
+    "path",
+    "channel",
+    "saved",
 ];
+/// The channels a mask part can be made of.
+pub const CHANNELS: [&str; 7] = ["luma", "red", "green", "blue", "hue", "saturation", "value"];
 /// Adjustment sliders of an adjustment layer: key, minimum, maximum.
 pub const ADJUST: [(&str, f64, f64); 12] = [
     ("exposure", -5., 5.),
@@ -147,6 +154,10 @@ pub const ADJUST: [(&str, f64, f64); 12] = [
     ("glow", 0., 100.),
     ("radius", 1., 100.),
 ];
+
+/// The asset name of the photo itself, as it is below its layers: a layer can
+/// hold a piece of it that is moved, bent or repeated.
+pub const OWN: &str = "@base";
 
 /// Decoded pixels of other photos, keyed by the asset id an image layer names.
 pub type Sources = HashMap<String, Rgb16Image>;
@@ -169,6 +180,7 @@ pub fn image_assets(settings: &Value) -> Vec<String> {
             "effect" => l["effect"]["asset"].as_str(),
             _ => None,
         })
+        .filter(|id| *id != OWN)
         .map(str::to_owned)
         .collect();
     ids.sort();
@@ -197,14 +209,26 @@ pub fn validate_layers(v: &Value) -> Result<()> {
         };
         let kind = l["kind"].as_str().unwrap_or_default();
         ensure!(
-            matches!(kind, "adjust" | "effect" | "fill" | "image" | "group"),
+            matches!(
+                kind,
+                "adjust"
+                    | "effect"
+                    | "fill"
+                    | "image"
+                    | "group"
+                    | "text"
+                    | "shape"
+                    | "paint"
+                    | "reshape"
+            ),
             "{BAD}"
         );
         for (k, x) in fields {
             let ok = match k.as_str() {
                 "kind" => true,
                 "id" | "name" | "parent" => x.as_str().is_some_and(|s| s.chars().count() <= 80),
-                "hidden" | "clip" | "closed" => x.is_boolean(),
+                "hidden" | "clip" | "closed" | "locked" => x.is_boolean(),
+                "label" => x.as_u64().is_some_and(|n| n <= 8),
                 "opacity" | "fillOpacity" => num(x, 0., 100.),
                 "blend" => x.as_str().is_some_and(|b| {
                     fx::blends().iter().any(|m| m == b) || b == "pass" && kind == "group"
@@ -214,7 +238,11 @@ pub fn validate_layers(v: &Value) -> Result<()> {
                 "style" => fx::valid_style(x),
                 "adjust" => kind == "adjust" && valid_adjust(x),
                 "effect" => kind == "effect" && fx::valid_effect(x),
-                "fill" => kind == "fill" && valid_fill(x),
+                "fill" => kind == "fill" && draw::valid_ink(x),
+                "text" => kind == "text" && draw::text::valid(x),
+                "shape" => kind == "shape" && draw::shape::valid(x),
+                "paint" => kind == "paint" && draw::paint::valid(x),
+                "reshape" => kind == "reshape" && draw::reshape::valid(x),
                 "image" => kind == "image" && valid_image(x),
                 _ => false,
             };
@@ -259,16 +287,6 @@ fn valid_adjust(v: &Value) -> bool {
     })
 }
 
-fn valid_fill(v: &Value) -> bool {
-    v.as_object().is_some_and(|fields| {
-        fields.iter().all(|(k, x)| match k.as_str() {
-            "color" | "color2" => x.as_str().and_then(hex).is_some(),
-            "angle" => x.as_f64().is_some_and(|n| (-180. ..=180.).contains(&n)),
-            _ => false,
-        })
-    })
-}
-
 fn valid_image(v: &Value) -> bool {
     v.as_object().is_some_and(|fields| {
         fields.iter().all(|(k, x)| match k.as_str() {
@@ -278,9 +296,71 @@ fn valid_image(v: &Value) -> bool {
             "scale" => x.as_f64().is_some_and(|n| (0.05..=10.).contains(&n)),
             "angle" => x.as_f64().is_some_and(|n| (-180. ..=180.).contains(&n)),
             "flip" => x.is_boolean(),
+            "warp" => draw::warp::valid(x),
+            // What is cut out of the photo, in its own coordinates.
+            "cut" => valid_mask(x),
+            "pick" => matches!(x.as_str(), Some("sharp" | "light" | "dark")),
             _ => false,
         })
     })
+}
+
+/// Check layer comps: `[{name, layers}]`.
+pub fn validate_comps(v: &Value) -> Result<()> {
+    let ok = v.as_array().is_some_and(|l| {
+        l.len() <= 24
+            && l.iter().all(|c| {
+                c.as_object().is_some_and(|o| {
+                    o.iter().all(|(k, x)| match k.as_str() {
+                        "name" => x.as_str().is_some_and(|s| s.chars().count() <= 80),
+                        "layers" => validate_layers(x).is_ok(),
+                        _ => false,
+                    })
+                })
+            })
+    });
+    ensure!(ok, "レイヤーカンプが無効です。");
+    Ok(())
+}
+
+/// Check the marks set on a photo: `[{kind, x, y, x2, y2, text}]`. They are
+/// shown while editing and never drawn into the picture.
+pub fn validate_notes(v: &Value) -> Result<()> {
+    let ok = v.as_array().is_some_and(|l| {
+        l.len() <= 500
+            && l.iter().all(|n| {
+                n.as_object().is_some_and(|o| {
+                    o.iter().all(|(k, x)| match k.as_str() {
+                        "kind" => matches!(x.as_str(), Some("note" | "count" | "sample" | "ruler")),
+                        "x" | "y" | "x2" | "y2" => {
+                            x.as_f64().is_some_and(|n| (0. ..=1.).contains(&n))
+                        }
+                        "text" => x.as_str().is_some_and(|s| s.chars().count() <= 1000),
+                        _ => false,
+                    })
+                })
+            })
+    });
+    ensure!(ok, "注釈の設定が無効です。");
+    Ok(())
+}
+
+/// Check saved selections: `[{id, name, mask}]`.
+pub fn validate_saved(v: &Value) -> Result<()> {
+    let ok = v.as_array().is_some_and(|l| {
+        l.len() <= 24
+            && l.iter().all(|s| {
+                s.as_object().is_some_and(|o| {
+                    o.iter().all(|(k, x)| match k.as_str() {
+                        "id" | "name" => x.as_str().is_some_and(|s| s.chars().count() <= 80),
+                        "mask" => valid_mask(x),
+                        _ => false,
+                    })
+                })
+            })
+    });
+    ensure!(ok, "保存した選択範囲が無効です。");
+    Ok(())
 }
 
 fn valid_mask(v: &Value) -> bool {
@@ -289,7 +369,7 @@ fn valid_mask(v: &Value) -> bool {
     };
     fields.iter().all(|(k, x)| match k.as_str() {
         "invert" => x.is_boolean(),
-        "feather" | "refine" | "density" | "smooth" | "border" => {
+        "feather" | "refine" | "density" | "smooth" | "border" | "clean" => {
             x.as_f64().is_some_and(|n| (0. ..=100.).contains(&n))
         }
         "grow" => x.as_f64().is_some_and(|n| (-100. ..=100.).contains(&n)),
@@ -302,7 +382,11 @@ fn valid_mask(v: &Value) -> bool {
                                 p["op"].as_str(),
                                 None | Some("add" | "subtract" | "intersect")
                             )
-                            && f.values().all(|x| x.to_string().len() <= 2_000_000)
+                            && f.iter().all(|(k, x)| match k.as_str() {
+                                "text" => draw::text::valid(x),
+                                "shape" => draw::shape::valid(x),
+                                _ => x.to_string().len() <= 2_000_000,
+                            })
                     })
                 })
         }),
@@ -342,12 +426,60 @@ static MASKS: MaskCache = Mutex::new(Vec::new());
 fn needs_pixels(part: &Value) -> bool {
     !matches!(
         part["kind"].as_str().unwrap_or_default(),
-        "brush" | "linear" | "radial" | "rect" | "lasso" | "all" | "ellipse" | "polygon"
+        "brush"
+            | "linear"
+            | "radial"
+            | "rect"
+            | "lasso"
+            | "all"
+            | "ellipse"
+            | "polygon"
+            | "text"
+            | "path"
     )
 }
 
+/// One channel of the picture as a mask, between a darkest and a brightest
+/// value.
+fn channel(img: &Work, p: &Value) -> Vec<f32> {
+    let kind = CHANNELS
+        .iter()
+        .position(|c| p["channel"] == *c)
+        .unwrap_or(0);
+    let low = number(p, "low", 0., 255., 0.) as f32 / 255.;
+    let high = (number(p, "high", 0., 255., 255.) as f32 / 255.).max(low + 1. / 255.);
+    let mid = number(p, "gamma", 0.1, 9.9, 1.) as f32;
+    img.as_raw()
+        .par_chunks_exact(3)
+        .map(|c| {
+            let c = [c[0], c[1], c[2]].map(|v| (v / FULL).clamp(0., 1.));
+            let v = match kind {
+                0 => lum(c),
+                1..=3 => c[kind - 1],
+                4 => fx::tools::to_hsl(c)[0] / 360.,
+                5 => fx::tools::to_hsl(c)[1],
+                _ => c[0].max(c[1]).max(c[2]),
+            };
+            ((v - low) / (high - low)).clamp(0., 1.).powf(1. / mid)
+        })
+        .collect()
+}
+
+fn stored<'a>(saved: &'a [Value], part: &Value) -> Option<&'a Value> {
+    saved
+        .iter()
+        .find(|s| s["id"].is_string() && s["id"] == part["id"])
+        .map(|s| &s["mask"])
+}
+
 /// The combined mask of one layer, or None when it covers everything.
-fn layer_mask(base: &Work, print: u64, mask: &Value) -> Result<Option<Arc<Vec<f32>>>> {
+/// `saved` holds the selections that parts can name.
+fn layer_mask(
+    base: &Work,
+    print: u64,
+    mask: &Value,
+    saved: &[Value],
+) -> Result<Option<Arc<Vec<f32>>>> {
     if !mask.is_object() {
         return Ok(None);
     }
@@ -367,6 +499,9 @@ fn layer_mask(base: &Work, print: u64, mask: &Value) -> Result<Option<Arc<Vec<f3
         let mut h = std::collections::hash_map::DefaultHasher::new();
         mask.to_string().hash(&mut h);
         (base.width(), base.height()).hash(&mut h);
+        for p in parts.iter().filter(|p| p["kind"] == "saved") {
+            stored(saved, p).map(Value::to_string).hash(&mut h);
+        }
         if parts.iter().any(|p| needs_pixels(p)) || number(mask, "refine", 0., 100., 0.) > 0. {
             print.hash(&mut h);
         }
@@ -388,10 +523,19 @@ fn layer_mask(base: &Work, print: u64, mask: &Value) -> Result<Option<Arc<Vec<f3
         w * h
     ];
     for p in parts {
-        let part = if p["kind"] == "all" {
-            vec![1.; w * h]
-        } else {
-            mask_map(base, p)?
+        let part = match p["kind"].as_str() {
+            Some("all") => vec![1.; w * h],
+            Some("text") => draw::text::cover(&p["text"], w, h),
+            Some("path") => draw::shape::cover(&p["shape"], w, h),
+            Some("channel") => channel(base, p),
+            Some("saved") => match stored(saved, p) {
+                // A saved selection cannot be made of saved ones.
+                Some(m) => {
+                    layer_mask(base, print, m, &[])?.map_or_else(|| vec![1.; w * h], |m| m.to_vec())
+                }
+                None => vec![0.; w * h],
+            },
+            _ => mask_map(base, p)?,
         };
         let op = p["op"].as_str().unwrap_or("add");
         alpha
@@ -497,36 +641,105 @@ fn adjust(img: &mut Work, a: &Value) -> Result<()> {
     Ok(())
 }
 
-fn fill(w: u32, h: u32, f: &Value) -> Work {
-    let c1 = f["color"].as_str().and_then(hex).unwrap_or([0.; 3]);
-    let c2 = f["color2"].as_str().and_then(hex);
-    let (sn, cs) = (number(f, "angle", -180., 180., 90.) as f32)
-        .to_radians()
-        .sin_cos();
-    let (wf, hf) = (w as f32, h as f32);
-    let half = (cs * wf).abs().max(1.) * 0.5 + (sn * hf).abs() * 0.5;
-    let data = (0..(w * h) as usize)
-        .into_par_iter()
-        .flat_map_iter(|i| {
-            let c = match c2 {
-                None => c1,
-                Some(c2) => {
-                    let x = (i % w as usize) as f32 + 0.5 - wf * 0.5;
-                    let y = (i / w as usize) as f32 + 0.5 - hf * 0.5;
-                    let t = ((x * cs + y * sn) / (2. * half) + 0.5).clamp(0., 1.);
-                    [0, 1, 2].map(|k| c1[k] + (c2[k] - c1[k]) * t)
+/// A sheet's pixels as a picture, and what they cover.
+fn sheet(s: &Sheet) -> (Work, Vec<f32>) {
+    let data =
+        s.px.par_iter()
+            .flat_map_iter(|c| c.map(|v| v * FULL))
+            .collect();
+    let img = Work::from_raw(s.w as u32, s.h as u32, data).expect("same dimensions");
+    (img, s.a.clone())
+}
+
+/// At soft edges of a mask, take the colour from where the layer is whole:
+/// it removes the colour of an old background from hair and outlines.
+fn clean(top: &mut Work, cover: &[f32], k: f32) {
+    let (w, h) = (top.width() as usize, top.height() as usize);
+    let sigma = (w.max(h) as f32 * 0.004).max(1.);
+    let raw = top.as_raw();
+    let inside = crate::blur::Field::new(w, h, sigma, |i| {
+        let a = smooth(0.9, 1., cover[i]) + 1e-5;
+        [raw[3 * i] * a, raw[3 * i + 1] * a, raw[3 * i + 2] * a, a]
+    });
+    top.as_mut()
+        .par_chunks_exact_mut(3)
+        .enumerate()
+        .for_each(|(i, p)| {
+            if cover[i] > 0. && cover[i] < 0.99 {
+                let [r, g, b, a] = inside.sample(i);
+                // Far from anything whole there is nothing to take.
+                let k = k * (a / 0.02).min(1.);
+                for (p, c) in p.iter_mut().zip([r, g, b]) {
+                    *p += (c / a - *p) * k;
                 }
-            };
-            c.into_iter()
-        })
+            }
+        });
+}
+
+fn narrow(img: &Work) -> Rgb16Image {
+    let data = img
+        .as_raw()
+        .par_iter()
+        .map(|v| limit(*v).round() as u16)
         .collect();
-    Work::from_raw(w, h, data).expect("same dimensions")
+    Rgb16Image::from_raw(img.width(), img.height(), data).expect("same dimensions")
+}
+fn widen(img: &Rgb16Image) -> Work {
+    let data = img.as_raw().par_iter().map(|v| f32::from(*v)).collect();
+    Work::from_raw(img.width(), img.height(), data).expect("same dimensions")
+}
+
+/// 自動合成: keep a placed photo only where it is sharper, lighter or darker
+/// than the picture below.
+fn chosen(under: &Work, top: &Work, cover: &mut [f32], pick: &str) {
+    let (a, b) = (fx::picture(under), fx::picture(top));
+    let long = a.long();
+    let better = if pick == "sharp" {
+        let detail = |p: &fx::tools::Pic| {
+            let g = p.gray();
+            let soft = g.blur((long * 0.0008).max(0.7));
+            let v: Vec<f32> =
+                g.v.iter()
+                    .zip(&soft.v)
+                    .map(|(a, b)| (a - b).abs())
+                    .collect();
+            fx::tools::Map { v, ..g }.blur(long * 0.004)
+        };
+        let (x, y) = (detail(&a), detail(&b));
+        let v =
+            x.v.iter()
+                .zip(&y.v)
+                .map(|(x, y)| smooth(0.42, 0.58, y / (x + y + 1e-6)));
+        fx::tools::Map {
+            w: a.w,
+            h: a.h,
+            v: v.collect(),
+        }
+        .blur(long * 0.0015)
+    } else {
+        let k = if pick == "light" { 1. } else { -1. };
+        let (x, y) = (a.gray(), b.gray());
+        let v =
+            x.v.iter()
+                .zip(&y.v)
+                .map(|(x, y)| smooth(-0.02, 0.02, (y - x) * k));
+        fx::tools::Map {
+            w: a.w,
+            h: a.h,
+            v: v.collect(),
+        }
+        .blur(0.6)
+    };
+    cover
+        .par_iter_mut()
+        .zip(&better.v)
+        .for_each(|(c, k)| *c *= k);
 }
 
 /// Another photo placed over the canvas: at scale 1 it covers the canvas,
 /// centred, offset by x and y in canvas widths and heights. Returns the
 /// pixels and how much of each canvas pixel the photo covers.
-fn place(w: u32, h: u32, src: &Rgb16Image, g: &Value) -> (Work, Vec<f32>) {
+fn place(w: u32, h: u32, src: &Rgb16Image, alpha: Option<&[f32]>, g: &Value) -> (Work, Vec<f32>) {
     let (sw, sh) = (src.width() as f32, src.height() as f32);
     let (wf, hf) = (w as f32, h as f32);
     let cover = (wf / sw).max(hf / sh) * number(g, "scale", 0.05, 10., 1.) as f32;
@@ -536,6 +749,44 @@ fn place(w: u32, h: u32, src: &Rgb16Image, g: &Value) -> (Work, Vec<f32>) {
         .to_radians()
         .sin_cos();
     let flip = flag(g, "flip");
+    if let Some(warp) = draw::warp::Warp::new(&g["warp"]) {
+        let pic = fx::frame(src);
+        let place = draw::warp::Place {
+            cx,
+            cy,
+            w: sw * cover,
+            h: sh * cover,
+            turn: (sn, cs),
+            flip: (flip, false),
+            warp: Some(warp),
+        };
+        // A photo made much smaller is softened first, or it would flicker.
+        let pic = if cover < 0.6 {
+            pic.blur(0.35 / cover)
+        } else {
+            pic
+        };
+        let (wide, tall) = (w as usize, h as usize);
+        let size = (place.w, place.h);
+        let to = |u: f32, v: f32| place.point((u - 0.5) * place.w, (v - 0.5) * place.h);
+        let (px, mut a) = draw::warp::drape(wide, tall, size, to, |u, v| pic.fine(u * sw, v * sh));
+        if let Some(alpha) = alpha {
+            let cut = fx::tools::Map {
+                w: src.width() as usize,
+                h: src.height() as usize,
+                v: alpha.to_vec(),
+            };
+            let (own, _) =
+                draw::warp::drape(wide, tall, size, to, |u, v| [cut.at(u * sw, v * sh); 3]);
+            a.par_iter_mut().zip(&own).for_each(|(a, c)| *a *= c[0]);
+        }
+        return sheet(&Sheet {
+            w: w as usize,
+            h: h as usize,
+            px,
+            a,
+        });
+    }
     let raw = src.as_raw();
     let at = |x: usize, y: usize, c: usize| f32::from(raw[(y * src.width() as usize + x) * 3 + c]);
     let n = (w * h) as usize;
@@ -565,6 +816,12 @@ fn place(w: u32, h: u32, src: &Rgb16Image, g: &Value) -> (Work, Vec<f32>) {
                 (y0 + 1).min(src.height() as usize - 1),
             );
             let (tx, ty) = (fx - x0 as f32, fy - y0 as f32);
+            if let Some(alpha) = alpha {
+                let row = src.width() as usize;
+                let top = alpha[y0 * row + x0] * (1. - tx) + alpha[y0 * row + x1] * tx;
+                let bottom = alpha[y1 * row + x0] * (1. - tx) + alpha[y1 * row + x1] * tx;
+                *a *= top * (1. - ty) + bottom * ty;
+            }
             for (c, p) in p.iter_mut().enumerate() {
                 let top = at(x0, y0, c) * (1. - tx) + at(x1, y0, c) * tx;
                 let bottom = at(x0, y1, c) * (1. - tx) + at(x1, y1, c) * tx;
@@ -802,6 +1059,7 @@ struct Stack<'a> {
     print: u64,
     sources: &'a Sources,
     view: Option<usize>,
+    saved: &'a [Value],
 }
 
 impl Stack<'_> {
@@ -823,7 +1081,38 @@ impl Stack<'_> {
     }
 
     fn mask(&self, i: usize) -> Result<Option<Arc<Vec<f32>>>> {
-        layer_mask(self.base, self.print, &self.all[i]["mask"])
+        layer_mask(self.base, self.print, &self.all[i]["mask"], self.saved)
+    }
+
+    /// The part of a placed photo that its cut-out keeps, and the photo with
+    /// cleaned edges when that is asked for.
+    #[allow(clippy::type_complexity)]
+    fn cut(
+        &self,
+        src: &Rgb16Image,
+        own: bool,
+        cut: &Value,
+    ) -> Result<Option<(Arc<Vec<f32>>, Option<Rgb16Image>)>> {
+        if !cut.is_object() {
+            return Ok(None);
+        }
+        let other;
+        let (img, print) = if own {
+            (self.base, self.print)
+        } else {
+            other = widen(src);
+            (&other, fingerprint(&other))
+        };
+        let Some(alpha) = layer_mask(img, print, cut, self.saved)? else {
+            return Ok(None);
+        };
+        let k = number(cut, "clean", 0., 100., 0.) as f32 / 100.;
+        let neat = (k > 0.).then(|| {
+            let mut neat = img.clone();
+            clean(&mut neat, &alpha, k);
+            narrow(&neat)
+        });
+        Ok(Some((alpha, neat)))
     }
 
     /// Lay the layers in `parent` over `img`, bottom first. `seen` collects
@@ -861,7 +1150,7 @@ impl Stack<'_> {
             let mut drawn: Option<Vec<f32>> = None;
             let mut mode = Blend::named(l["blend"].as_str().unwrap_or("normal"));
             let mut adjusts = false;
-            let top = match l["kind"].as_str().unwrap_or_default() {
+            let mut top = match l["kind"].as_str().unwrap_or_default() {
                 "adjust" => {
                     adjusts = true;
                     let mut top = img.clone();
@@ -875,18 +1164,61 @@ impl Stack<'_> {
                     };
                     top
                 }
-                "fill" => fill(width, height, &l["fill"]),
-                "image" => {
-                    let Some(src) = l["image"]["asset"]
-                        .as_str()
-                        .and_then(|id| self.sources.get(id))
+                "fill" => {
+                    let (top, cover) =
+                        sheet(&draw::flood(width as usize, height as usize, &l["fill"]));
+                    if cover.iter().any(|a| *a < 1.) {
+                        drawn = Some(cover);
+                    }
+                    top
+                }
+                "text" | "shape" | "paint" => {
+                    let (w, h) = (width as usize, height as usize);
+                    let s = match l["kind"].as_str() {
+                        Some("text") => Arc::new(draw::text::draw(&l["text"], w, h)),
+                        Some("shape") => Arc::new(draw::shape::draw(&l["shape"], w, h)),
+                        _ => {
+                            let under = fx::picture(img);
+                            let print = fingerprint(img);
+                            if print == self.print {
+                                draw::paint::draw(&l["paint"], &under, &under, print, print)?
+                            } else {
+                                let base = fx::picture(self.base);
+                                draw::paint::draw(&l["paint"], &under, &base, print, self.print)?
+                            }
+                        }
+                    };
+                    let (top, cover) = sheet(&s);
+                    drawn = Some(cover);
+                    top
+                }
+                "reshape" => {
+                    let Some((pic, cover)) = draw::reshape::draw(&l["reshape"], &fx::picture(img))
                     else {
+                        continue;
+                    };
+                    adjusts = true;
+                    drawn = cover;
+                    fx::work(pic)?
+                }
+                "image" => {
+                    let v = &l["image"];
+                    let id = v["asset"].as_str().unwrap_or_default();
+                    let own = (id == OWN).then(|| narrow(self.base));
+                    let Some(src) = own.as_ref().or_else(|| self.sources.get(id)) else {
                         continue;
                     };
                     if src.width() == 0 || src.height() == 0 {
                         continue;
                     }
-                    let (top, cover) = place(width, height, src, &l["image"]);
+                    let (top, mut cover) = match self.cut(src, own.is_some(), &v["cut"])? {
+                        Some((alpha, None)) => place(width, height, src, Some(&alpha), v),
+                        Some((alpha, Some(src))) => place(width, height, &src, Some(&alpha), v),
+                        None => place(width, height, src, None, v),
+                    };
+                    if let Some(pick) = v["pick"].as_str() {
+                        chosen(img, &top, &mut cover, pick);
+                    }
                     drawn = Some(cover);
                     top
                 }
@@ -934,6 +1266,10 @@ impl Stack<'_> {
                 });
             };
             if let Some(m) = self.mask(i)? {
+                let k = number(&l["mask"], "clean", 0., 100., 0.) as f32 / 100.;
+                if k > 0. {
+                    clean(&mut top, &m, k);
+                }
                 limit_to(&m);
             }
             if clip && let Some(m) = &below {
@@ -1010,16 +1346,27 @@ pub(crate) fn apply(
         .contains(&inspect)
         .then(|| (inspect - VIEW) as usize);
     let base = img.clone();
+    let saved = settings["selections"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
     let stack = Stack {
         all,
         base: &base,
         print: fingerprint(&base),
         sources,
         view,
+        saved,
     };
     stack.run(img, None, None, 0)?;
     if let Some(i) = view {
-        let mask = stack.mask(i)?;
+        // A piece of the photo itself is chosen by its cut-out.
+        let own = &all[i]["image"];
+        let mask = if own["asset"] == OWN && own["cut"].is_object() {
+            layer_mask(&base, stack.print, &own["cut"], saved)?
+        } else {
+            stack.mask(i)?
+        };
         img.as_mut()
             .par_chunks_exact_mut(3)
             .enumerate()
@@ -1097,7 +1444,9 @@ mod tests {
             {"kind":"image","image":{"asset":"abc","scale":1.2,"x":0.1}}]);
         validate_layers(&ok).unwrap();
         for bad in [
-            json!([{"kind":"paint"}]),
+            json!([{"kind":"nope"}]),
+            json!([{"kind":"paint","paint":{"strokes":[{"tool":"nope"}]}}]),
+            json!([{"kind":"text","shape":{"type":"rect"}}]),
             json!([{"kind":"adjust","blend":"melt"}]),
             json!([{"kind":"adjust","blend":"pass"}]),
             json!([{"kind":"adjust","adjust":{"exposure":9}}]),
@@ -1106,6 +1455,22 @@ mod tests {
             json!([{"kind":"adjust","extra":1}]),
         ] {
             assert!(validate_layers(&bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_channel_selects_by_its_value() {
+        let img = frame(4, 4, |_, _| [0.2, 0.4, 0.8]);
+        for (name, want) in [
+            ("luma", 0.4),
+            ("red", 0.2),
+            ("blue", 0.8),
+            ("hue", 220. / 360.),
+            ("saturation", 0.6),
+            ("value", 0.8),
+        ] {
+            let v = channel(&img, &json!({"kind": "channel", "channel": name}))[0];
+            assert!((v - want).abs() < 0.03, "{name}: {v}");
         }
     }
 
@@ -1144,11 +1509,11 @@ mod tests {
         let img = frame(20, 20, |_, _| [0.5; 3]);
         let m = json!({"parts":[{"kind":"rect","box":[0,0,1,1],"feather":0},
             {"kind":"rect","op":"subtract","box":[0,0,0.5,1],"feather":0}]});
-        let a = layer_mask(&img, 1, &m).unwrap().unwrap();
+        let a = layer_mask(&img, 1, &m, &[]).unwrap().unwrap();
         assert!(a[20 * 10 + 2] < 0.01 && a[20 * 10 + 17] > 0.99);
         let m = json!({"parts":[{"kind":"rect","box":[0,0,0.5,1],"feather":0},
             {"kind":"rect","op":"intersect","box":[0,0,1,0.5],"feather":0}]});
-        let a = layer_mask(&img, 1, &m).unwrap().unwrap();
+        let a = layer_mask(&img, 1, &m, &[]).unwrap().unwrap();
         assert!(a[20 * 2 + 2] > 0.99 && a[20 * 17 + 2] < 0.01 && a[20 * 2 + 17] < 0.01);
     }
 
@@ -1344,12 +1709,75 @@ mod tests {
         let s = json!({"layers":[{"kind":"fill","opacity":50,"fill":{"color":"#ffffff"}}]});
         apply(&mut img, &s, -1, &Sources::new()).unwrap();
         assert!((img.get_pixel(3, 3).0[1] / FULL - 0.5).abs() < 1e-3);
-        let g = fill(
+        let g = draw::flood(
             10,
             1,
             &json!({"color":"#000000","color2":"#ffffff","angle":0}),
         );
-        assert!(g.get_pixel(0, 0).0[0] < g.get_pixel(9, 0).0[0]);
+        // The ramp that fills have had since they were added.
+        for (x, c) in g.px.iter().enumerate() {
+            assert!((c[0] - (x as f32 + 0.5) / 10.).abs() < 1e-4, "{x}: {c:?}");
+        }
+    }
+
+    #[test]
+    fn drawn_layers_change_what_they_cover() {
+        let photo = || frame(120, 90, |x, y| [x as f32 / 160., y as f32 / 120., 0.3]);
+        for l in [
+            json!({"kind": "text", "text": {"text": "あA", "size": 40, "x": 0.5, "y": 0.5,
+                "align": "center", "fill": {"color": "#ffffff"}}}),
+            json!({"kind": "shape", "shape": {"type": "ellipse", "x": 0.5, "y": 0.5,
+                "w": 0.5, "h": 0.5, "fill": {"color": "#ff0000"}}}),
+            json!({"kind": "paint", "paint": {"strokes": [
+                {"tool": "brush", "p": [[0.4, 0.5], [0.6, 0.5]], "size": 0.3, "color": "#00ff00"}]}}),
+            json!({"kind": "reshape", "reshape": {"type": "liquify", "strokes": [
+                {"tool": "bloat", "p": [[0.5, 0.5], [0.52, 0.5]], "size": 0.6, "strength": 100}]}}),
+            json!({"kind": "fill", "fill": {"type": "radial", "color": "#ffffff",
+                "color2": "#000000", "clear": 100, "scale": 60}}),
+        ] {
+            let s = json!({ "layers": [l] });
+            validate_layers(&s["layers"]).unwrap();
+            let mut img = photo();
+            apply(&mut img, &s, -1, &Sources::new()).unwrap();
+            let before = photo();
+            let differs = |x, y| {
+                (0..3)
+                    .any(|c| (img.get_pixel(x, y).0[c] - before.get_pixel(x, y).0[c]).abs() > 300.)
+            };
+            let n = (0..120 * 90).filter(|i| differs(i % 120, i / 120)).count();
+            assert!(n > 60, "{l}: {n}");
+            assert!(!differs(2, 2) && !differs(117, 87), "{l}");
+        }
+        for (kind, extra) in [
+            (
+                "text",
+                json!({"text": {"text": "■", "size": 60, "x": 0.5, "y": 0.5}}),
+            ),
+            (
+                "path",
+                json!({"shape": {"type": "rect", "x": 0.5, "y": 0.5, "w": 0.4, "h": 0.4}}),
+            ),
+            ("channel", json!({"channel": "red", "low": 60, "high": 120})),
+            ("saved", json!({"id": "s1"})),
+        ] {
+            let mut part = extra.clone();
+            part["kind"] = json!(kind);
+            let s = json!({
+                "layers": [{"kind": "fill", "fill": {"color": "#ffffff"},
+                    "mask": {"parts": [part], "clean": 50}}],
+                "selections": [{"id": "s1", "name": "右", "mask": {"parts": [
+                    {"kind": "rect", "x0": 0.4, "y0": 0.3, "x1": 0.8, "y1": 0.8, "box": [0.4, 0.3, 0.8, 0.8]}]}}],
+            });
+            validate_layers(&s["layers"]).unwrap();
+            validate_saved(&s["selections"]).unwrap();
+            let mut img = photo();
+            apply(&mut img, &s, -1, &Sources::new()).unwrap();
+            let white = img
+                .pixels()
+                .filter(|p| p.0.iter().all(|v| *v > 0.9 * FULL))
+                .count();
+            assert!((100..9000).contains(&white), "{kind}: {white}");
+        }
     }
 
     #[test]
@@ -1369,6 +1797,17 @@ mod tests {
         apply(&mut img, &s, -1, &sources).unwrap();
         assert!(img.get_pixel(0, 4).0[0] < 0.01 * FULL);
         assert!(img.get_pixel(6, 4).0[0] > 0.99 * FULL);
+        // A piece of the photo itself, moved to the right.
+        let mut img = frame(40, 20, |x, _| [f32::from(u8::from(x < 10)); 3]);
+        let s = json!({"layers":[{"kind":"image","image":{"asset":"@base","x":0.5,
+            "cut":{"parts":[{"kind":"rect","box":[0, 0, 0.25, 1]}]}}}]});
+        validate_layers(&s["layers"]).unwrap();
+        assert!(image_assets(&s).is_empty());
+        apply(&mut img, &s, -1, &sources).unwrap();
+        let row: Vec<bool> = (0..40)
+            .map(|x| img.get_pixel(x, 9).0[0] > 0.5 * FULL)
+            .collect();
+        assert!(row[4] && !row[14] && row[24] && !row[34], "{row:?}");
         // A missing photo leaves the canvas as it was.
         let mut img = frame(8, 8, |_, _| [0.; 3]);
         apply(

@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "Lumen"
-version = "1.13.0"
+version = "1.14.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -5039,12 +5039,20 @@ name = "lumen-engine"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "fontdb 0.24.0",
+ "harfrust 0.13.3",
  "image",
  "lightcraft-engine",
+ "lightcraft-geom",
+ "lightcraft-inpaint",
+ "lightcraft-merge",
+ "lightcraft-raster",
  "lumen-ai",
  "rayon",
  "serde_json",
+ "skrifa 0.49.0",
  "tempfile",
+ "zeno",
 ]
 
 [[package]]

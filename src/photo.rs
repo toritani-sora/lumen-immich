@@ -405,6 +405,12 @@ fn lightcraft_settings(s: &V) -> Result<V> {
         "pointColors",
         "masks",
         "layers",
+        "selections",
+        "comps",
+        "notes",
+        "cropQuad",
+        "contentScale",
+        "canvas",
         "glow",
         "glowStyle",
         "radius",
@@ -588,6 +594,48 @@ impl Studio {
     pub fn upright(&self, p: &V, edits: &V, mode: &str) -> Result<V> {
         let path = self.original(p)?;
         engine::upright(&path, &lightcraft_settings(edits)?, mode)
+    }
+
+    /// The box of a text, shape or image layer on a canvas of `w` × `h`: its
+    /// middle, size and angle, in parts of the canvas.
+    pub fn layer_box(&self, layer: &V, w: usize, h: usize) -> Option<[f64; 5]> {
+        const EDGE: u32 = 1600;
+        if layer["kind"] != "image" {
+            return engine::layer_box(layer, w, h);
+        }
+        let g = &layer["image"];
+        let asset = g["asset"].as_str()?;
+        let (wf, hf) = (w as f64, h as f64);
+        let (sw, sh) = if asset == engine::OWN_PHOTO {
+            (wf, hf)
+        } else {
+            let f = layer_source(self, asset, EDGE).ok()?;
+            (f64::from(f.width()), f64::from(f.height()))
+        };
+        let n = |k: &str, def: f64| g[k].as_f64().unwrap_or(def);
+        let k = (wf / sw).max(hf / sh) * n("scale", 1.);
+        Some([
+            0.5 + n("x", 0.),
+            0.5 + n("y", 0.),
+            sw * k / wf,
+            sh * k / hf,
+            n("angle", 0.),
+        ])
+    }
+    /// Where the photo `asset` has to be placed as a layer so that it lies
+    /// exactly over this one: the corners of its `warp`.
+    pub fn align(&self, p: &V, edits: &V, asset: &str) -> Result<V> {
+        const EDGE: u32 = 1600;
+        let mut edits = edits.clone();
+        if let Some(obj) = edits.as_object_mut() {
+            obj.remove("layers");
+        }
+        let base = engine::render(&self.original(p)?, &lightcraft_settings(&edits)?, EDGE)?;
+        let base = engine::quantize16(&engine::apply_precise(base, &edits, -1)?);
+        let other = layer_source(self, asset, EDGE)?;
+        let corners = engine::align(&base, &other)
+            .ok_or_else(|| fail(422, "共通する部分が少なく、位置を合わせられませんでした。"))?;
+        Ok(json!({ "corners": corners }))
     }
 
     /// The photo's thumbnail with an effect's first settings, for choosing one.

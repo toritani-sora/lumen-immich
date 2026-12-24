@@ -253,6 +253,7 @@ async function choose(uid,detail=true,keep=false){
  if(!keep)S.selected.clear();
  S.selected.add(uid);
  S.photo=p;S.s=copy(p.edits);S.addMask=S.addLayer=S.fxPoint=S.guidePick=false;S.fxPick='';S.poly=null;S.layer=Math.max(0,(S.s.layers?.length||0)-1);preview.style.filter='';S.undo=[];S.redo=[];S.history=[];S.compare=0;S.mask=0;S.inspect=false;S.picker=false;S.point=0;S.pointPick=S.pointAdd=S.pointView=false;
+ rest();S.cropView=S.noteTool='';S.ruler=S.quadDraw=S.penWhole=false;S.source=S.srcOffset=S.lastPoint=S.liveBox=S.hover=S.line=null;
  if(detail)S.grid=0;
  if(pocket&&detail){S.multi=false;document.body.classList.remove('multi');resetPhoneZoom()}
  S.zoom=S.x=S.y=0;beforeImage?.close?.();beforeImage=null;S.draft=null;lastSaved=JSON.stringify(S.s);
@@ -331,14 +332,17 @@ function undo(redo=false){
  const from=redo?S.redo:S.undo,to=redo?S.undo:S.redo;
  if(!from.length||S.grid)return;
  beforeImage?.close?.();beforeImage=null;S.compare=0;
- const rec=from.pop();to.push({s:S.s,name:rec.name});S.s=rec.s;S.mask=0;S.inspect=false;S.layer=clamp(S.layer||0,0,Math.max(0,(S.s.layers?.length||0)-1));
+ const rec=from.pop();to.push({s:S.s,name:rec.name});S.s=rec.s;S.mask=0;S.inspect=false;S.liveBox=S.trail=S.area=null;S.layer=clamp(S.layer||0,0,Math.max(0,(S.s.layers?.length||0)-1));
  lastSaved=JSON.stringify(S.s);syncUndo();save();drawPanel();refresh();toast((redo?'やり直し　':'元に戻す　')+rec.name,1000)
 }
 function actualEdits(){
  const s=copy(S.s);
- if((rawLocked()?photoIssue.tool:S.tool)==='crop'){delete s.crop;delete s.masks;delete s.layers;delete s.heal}
+ if((rawLocked()?photoIssue.tool:S.tool)==='crop'&&S.cropView!=='result'){
+  for(const k of ['masks','layers','heal','contentScale','canvas'])delete s[k];
+  if(!S.cropView){delete s.crop;delete s.cropQuad}
+ }
  // Guides are drawn on the photo as it was taken.
- if(S.guidePick)for(const k of ['upright','crop','angle','turn','flipX','flipY','vertical','horizontal','aspect','scale','offsetX','offsetY','layers','heal'])delete s[k];
+ if(S.guidePick)for(const k of ['upright','crop','cropQuad','contentScale','canvas','angle','turn','flipX','flipY','vertical','horizontal','aspect','scale','offsetX','offsetY','layers','heal'])delete s[k];
  return s;
 }
 // A preview is useful for identification and rating, never for developing or exporting.
@@ -502,7 +506,7 @@ async function paint(seq,live=false){
   pendingUrl=URL.createObjectURL(blob);
   img.src=pendingUrl;await img.decode();
   if(!valid())return;
-  previewSeq++;shownSeq=seq;
+  previewSeq++;shownSeq=seq;if(S.trail?.seq<=seq)S.trail=null;
   if(currentUrl)URL.revokeObjectURL(currentUrl);
   currentUrl=pendingUrl;pendingUrl='';preview.src=currentUrl;preview.style.filter='';
   await preview.decode();
@@ -538,7 +542,7 @@ function fit(){
  box.style.width=W+'px';box.style.height=H+'px';
  S.x=clamp(S.x,-Math.max(0,(W-w)/2),Math.max(0,(W-w)/2));S.y=clamp(S.y,-Math.max(0,(H-h)/2),Math.max(0,(H-h)/2));
  box.style.transform=`translate(${S.x}px,${S.y}px)`;
- box.style.cursor=S.picker||S.pointPick||['crop','heal','mask'].includes(S.tool)?'crosshair':S.zoom?'grab':'zoom-in';
+ box.style.cursor=S.picker||S.pointPick||S.noteTool&&S.tool==='info'||['crop','heal','mask'].includes(S.tool)?'crosshair':S.zoom?'grab':'zoom-in';
  drawOverlay()
 }
 function zoom(value){
@@ -566,7 +570,7 @@ function localPoint(e){
  const r=box.getBoundingClientRect();return [clamp((e.clientX-r.left)/r.width,0,1),clamp((e.clientY-r.top)/r.height,0,1)]
 }
 function drawOverlay(){
- if(pocket&&!S.compare&&!S.peaking&&!S.clipLo&&!S.clipHi&&!S.stroke&&!['crop','mask'].includes(S.tool)){
+ if(pocket&&!S.compare&&!S.peaking&&!S.clipLo&&!S.clipHi&&!S.stroke&&!['crop','mask'].includes(S.tool)&&!(S.tool==='heal'&&S.spots)&&!(S.tool==='info'&&(S.noteTool||S.s.notes?.length))){
   if(ov.width!==1||ov.height!==1){ov.width=1;ov.height=1}
   return
  }
@@ -594,7 +598,8 @@ function drawOverlay(){
   const rgba=wasmPixels(d);meters.clipping(+S.clipLo,+S.clipHi);d.set(rgba);
   ctx.putImageData(frame,0,0)
  }
- if(S.tool==='crop'){
+ if(S.tool==='heal'&&S.spots&&preview.naturalWidth)drawSpots(ctx,w,h);
+ if(S.tool==='crop'&&!S.cropView&&!S.s.cropQuad){
   const [x,y,r,b]=S.draft||S.s.crop||[0,0,1,1];
   const l=x*w,t=y*h,a=(r-x)*w,d=(b-y)*h;
   ctx.fillStyle='#0009';ctx.fillRect(0,0,w,h);ctx.clearRect(l,t,a,d);ctx.strokeStyle='#ffffffee';ctx.strokeRect(l+.5,t+.5,a-1,d-1);
@@ -604,7 +609,7 @@ function drawOverlay(){
   for(const xx of [l,l+a])for(const yy of [t,t+d])ctx.fillRect(xx-4,yy-4,8,8)
  }
  if(S.tool==='mask'){
-  const m=curPart();
+  const m=maskPart();
   if(m&&!m.hidden&&['radial','linear'].includes(m.kind)){
    const x=m.x*w,y=m.y*h;
    ctx.lineWidth=1.5;ctx.strokeStyle='#fffd';ctx.beginPath();
@@ -623,7 +628,7 @@ function drawOverlay(){
    const x=(fx.x??.5)*w,y=(fx.y??.5)*h;
    ctx.lineWidth=1.5;ctx.strokeStyle='#fffd';ctx.beginPath();ctx.arc(x,y,9,0,Math.PI*2);ctx.moveTo(x-15,y);ctx.lineTo(x+15,y);ctx.moveTo(x,y-15);ctx.lineTo(x,y+15);ctx.stroke()
   }
-  const m=curPart(),shown=m&&!m.hidden,b=S.selBox||(shown&&['rect','ellipse','object'].includes(m.kind)?m.box:null),pts=S.lasso||S.poly||(shown&&['lasso','polygon','magnetic'].includes(m.kind)?m.points:null);
+  const m=maskPart(),shown=m&&!m.hidden,b=S.selBox||(shown&&['rect','ellipse','object'].includes(m.kind)?m.box:null),pts=S.lasso||S.poly||(shown&&['lasso','polygon','magnetic'].includes(m.kind)?m.points:null);
   ctx.lineWidth=1.5;ctx.strokeStyle='#fffd';ctx.setLineDash([5,4]);
   if(b&&m?.kind==='ellipse'){const [x0,y0,x1,y1]=b;ctx.beginPath();ctx.ellipse((x0+x1)/2*w,(y0+y1)/2*h,Math.abs(x1-x0)/2*w,Math.abs(y1-y0)/2*h,0,0,Math.PI*2);ctx.stroke()}
   else if(b){const [x0,y0,x1,y1]=b;ctx.strokeRect(Math.min(x0,x1)*w,Math.min(y0,y1)*h,Math.abs(x1-x0)*w,Math.abs(y1-y0)*h)}
@@ -636,6 +641,7 @@ function drawOverlay(){
   const st=S.stroke;ctx.beginPath();ctx.lineCap=ctx.lineJoin='round';ctx.strokeStyle=st.erase?'#ffffffaa':'#fc4832bb';ctx.lineWidth=st.size*Math.min(w,h);
   ctx.moveTo(st.p[0][0]*w,st.p[0][1]*h);st.p.forEach(([x,y])=>ctx.lineTo(x*w,y*h));ctx.stroke()
  }
+ if(['mask','crop','heal','info'].includes(S.tool)&&S.photo)drawOver(ctx,w,h)
 }
 new ResizeObserver(fit).observe(stage);
 if(!pocket)window.addEventListener('resize',()=>{

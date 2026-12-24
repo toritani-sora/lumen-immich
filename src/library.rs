@@ -545,6 +545,18 @@ impl Studio {
         if let Some(layers) = data.pointer("/edits/layers") {
             lumen_engine::validate_layers(layers)?;
         }
+        if let Some(saved) = data.pointer("/edits/selections") {
+            lumen_engine::validate_saved(saved)?;
+        }
+        if let Some(comps) = data.pointer("/edits/comps") {
+            lumen_engine::validate_comps(comps)?;
+        }
+        if let Some(notes) = data.pointer("/edits/notes") {
+            lumen_engine::validate_notes(notes)?;
+        }
+        for k in ["cropQuad", "contentScale", "canvas"] {
+            lumen_engine::validate_canvas(k, &data["edits"][k])?;
+        }
         for k in ["edits", "versions", "marks"] {
             if let Some(v) = data.get(k) {
                 ensure!(

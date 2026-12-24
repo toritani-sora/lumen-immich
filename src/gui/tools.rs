@@ -400,6 +400,7 @@ impl Lumen {
                 .child("評価、フラグ、ラベル、説明はこの PC に保存します。")
                 .into_any_element(),
         );
+        rows.extend(self.notes_part(cx));
         rows
     }
 }
@@ -442,6 +443,13 @@ pub(super) enum Naming {
     Version,
     Node,
     Layer,
+    /// The mask of the selected layer, kept for other layers.
+    Mask,
+    /// The kept selection that the selected mask part uses.
+    SavedMask,
+    Comp,
+    /// The words of a note.
+    Note(usize),
 }
 
 impl Lumen {
@@ -475,7 +483,7 @@ impl Lumen {
         cx.notify();
         let name = self.name_input.read(cx).value().trim().to_owned();
         // A layer without a name shows what it is.
-        if !save || (name.is_empty() && kind != Naming::Layer) {
+        if !save || (name.is_empty() && !matches!(kind, Naming::Layer | Naming::Note(_))) {
             return;
         }
         let edits = self
@@ -493,7 +501,19 @@ impl Lumen {
                 if let Some(e) = edits.as_object_mut() {
                     // A preset carries the look, not this photo's framing.
                     for k in [
-                        "crop", "masks", "heal", "turn", "angle", "flipX", "flipY", "upright",
+                        "crop",
+                        "cropQuad",
+                        "contentScale",
+                        "canvas",
+                        "masks",
+                        "heal",
+                        "turn",
+                        "angle",
+                        "flipX",
+                        "flipY",
+                        "upright",
+                        "comps",
+                        "notes",
                     ] {
                         e.remove(k);
                     }
@@ -515,6 +535,9 @@ impl Lumen {
             }
             Naming::Node => self.rename_node(name),
             Naming::Layer => self.rename_layer(name, window, cx),
+            Naming::Mask | Naming::SavedMask | Naming::Comp | Naming::Note(_) => {
+                self.finish_draw_name(kind, name, window, cx)
+            }
             Naming::Version => {
                 let date = chrono::Local::now().format("%Y/%m/%d %H:%M:%S").to_string();
                 self.set_versions(|v| {

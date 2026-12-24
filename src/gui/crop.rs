@@ -55,6 +55,11 @@ impl Lumen {
             .unwrap_or([0., 0., 1., 1.])
     }
 
+    /// The box shown now: the one being drawn, or the one that counts.
+    pub(super) fn crop_now(&self) -> [f32; 4] {
+        ordered(self.crop_draft.unwrap_or(self.crop_saved()))
+    }
+
     /// Where the developed frame sits on screen (object-fit: contain).
     pub(super) fn picture_rect(&self) -> Bounds<Pixels> {
         let b = self.stage_bounds.get();
@@ -133,7 +138,16 @@ impl Lumen {
         self.fx.choose = None;
         self.fx.point = false;
         self.fx.poly = None;
+        self.draw.leave_photo();
         self.tool = tool;
+        if tool == Tool::Mask {
+            // Reading the typefaces of the computer takes a moment.
+            static FONTS: std::sync::Once = std::sync::Once::new();
+            FONTS.call_once(|| drop(std::thread::spawn(lumen_engine::fonts)));
+        }
+        if self.draw.spots {
+            self.draw.spots = false;
+        }
         if redraw || grade_view {
             self.send_render(Want::Exact);
         }
@@ -241,7 +255,7 @@ impl Lumen {
     /// The box over the photo: the rest shaded, rule-of-thirds lines inside.
     pub(super) fn crop_overlay(&self) -> AnyElement {
         let r = self.picture_rect();
-        let c = ordered(self.crop_draft.unwrap_or(self.crop_saved()));
+        let c = self.crop_now();
         canvas(
             |_, _, _| (),
             move |_, _, window, _| {
@@ -368,13 +382,21 @@ impl Lumen {
         }
         rows.push(ratios.into_any_element());
         rows.push(self.slider(spec("angle", "角度", -45., 45., 0.1, 0.), cx));
-        rows.push(
-            div()
-                .text_xs()
-                .text_color(rgb(DIM()))
-                .child("写真をドラッグして範囲を指定します。範囲の内側をドラッグすると移動、角をドラッグすると大きさを変えます。")
-                .into_any_element(),
-        );
+        rows.extend(self.crop_extras(cx));
+        let boxed = self.draw.crop_view.is_empty()
+            && !self
+                .photo
+                .as_ref()
+                .is_some_and(|p| p.edits["cropQuad"].is_array());
+        if boxed {
+            rows.push(
+                div()
+                    .text_xs()
+                    .text_color(rgb(DIM()))
+                    .child("写真をドラッグして範囲を指定します。範囲の内側をドラッグすると移動、角をドラッグすると大きさを変えます。")
+                    .into_any_element(),
+            );
+        }
         rows.push(
             div()
                 .flex()
@@ -387,7 +409,16 @@ impl Lumen {
                             v.crop_draft = None;
                             v.crop_ratio = 0.;
                             v.patch("切り抜きリセット", window, cx, |e| {
-                                for k in ["crop", "angle", "turn", "flipX", "flipY"] {
+                                for k in [
+                                    "crop",
+                                    "angle",
+                                    "turn",
+                                    "flipX",
+                                    "flipY",
+                                    "cropQuad",
+                                    "contentScale",
+                                    "canvas",
+                                ] {
                                     e.remove(k);
                                 }
                             });
