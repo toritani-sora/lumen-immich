@@ -126,6 +126,13 @@ impl Lumen {
         let grade_view = self.grade_bypass || self.grade_matte;
         self.grade_bypass = false;
         self.grade_matte = false;
+        let redraw = redraw || self.on_photo.guides;
+        self.rest_on_photo();
+        self.color = None;
+        self.number = None;
+        self.fx.choose = None;
+        self.fx.point = false;
+        self.fx.poly = None;
         self.tool = tool;
         if redraw || grade_view {
             self.send_render(Want::Exact);

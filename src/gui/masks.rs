@@ -2,8 +2,8 @@
 //! placing gradients and drawing strokes on the photo. The data format and
 //! ranges are those of the browser.
 use super::develop::spec;
-use super::tools::{Tool, icon};
-use super::{ACCENT, DIM, Lumen, TEXT, Want, button};
+use super::tools::{Tool, icon, tile};
+use super::{ACCENT, DIM, Lumen, Want, button};
 use gpui::{
     AnyElement, Bounds, Context, MouseDownEvent, PathBuilder, Pixels, Point, SharedString, canvas,
     div, point, prelude::*, px, quad, rgb, rgba, size,
@@ -36,12 +36,32 @@ const SCENES: [(&str, &str, &str); 10] = [
 ];
 
 /// Selection tools, as in the browser.
-const SELECTS: [(&str, &str, &str); 5] = [
+const SELECTS: [(&str, &str, &str); 10] = [
     ("rect", "square-dashed", "長方形選択"),
+    ("ellipse", "circle-dashed", "楕円形選択"),
     ("lasso", "pen-tool", "なげなわ"),
+    ("polygon", "triangle", "多角形選択"),
+    ("magnetic", "scan-search", "マグネット選択"),
     ("wand", "wand-2", "自動選択"),
     ("quick", "paintbrush", "クイック選択"),
     ("object", "square-dashed-mouse-pointer", "オブジェクト選択"),
+    ("color", "pipette", "色域指定"),
+    ("focus", "focus", "焦点領域"),
+];
+
+/// What 色域指定 selects, as in the browser.
+const COLOR_RANGES: [(&str, &str); 11] = [
+    ("sample", "クリックした色"),
+    ("reds", "レッド系"),
+    ("yellows", "イエロー系"),
+    ("greens", "グリーン系"),
+    ("cyans", "シアン系"),
+    ("blues", "ブルー系"),
+    ("magentas", "マゼンタ系"),
+    ("highlights", "ハイライト"),
+    ("midtones", "中間調"),
+    ("shadows", "シャドウ"),
+    ("skin", "スキントーン"),
 ];
 
 fn kind_name(kind: &str) -> &'static str {
@@ -135,18 +155,8 @@ impl Lumen {
             return;
         }
         if self.status["ai"]["available"] == false
-            && !matches!(
-                kind,
-                "brush"
-                    | "linear"
-                    | "radial"
-                    | "depth"
-                    | "luma"
-                    | "rect"
-                    | "lasso"
-                    | "wand"
-                    | "quick"
-            )
+            && (kind == "object"
+                || !(kind == "brush" || KINDS[3..].iter().chain(&SELECTS).any(|k| k.0 == kind)))
         {
             self.toast("AI による自動選択は使用できません");
             return;
@@ -161,6 +171,11 @@ impl Lumen {
         if matches!(kind, "rect" | "lasso") {
             m["feather"] = json!(10);
         }
+        if matches!(kind, "ellipse" | "polygon" | "magnetic") {
+            m["feather"] = json!(0);
+        }
+        self.fx.point = false;
+        self.fx.poly = None;
         if SELECTS.iter().any(|s| s.0 == kind) {
             // Show what is selected while it is being drawn.
             self.inspect = true;
@@ -199,7 +214,73 @@ impl Lumen {
         self.masks()
             .get(self.mask_sel)
             .and_then(|m| m["kind"].as_str().map(str::to_owned))
-            .filter(|k| matches!(k.as_str(), "rect" | "object" | "lasso" | "wand"))
+            .filter(|k| {
+                matches!(
+                    k.as_str(),
+                    "rect" | "ellipse" | "object" | "lasso" | "polygon" | "magnetic" | "wand"
+                ) || k == "color" && self.samples_color()
+            })
+    }
+
+    /// Whether the selected 色域指定 follows a clicked colour.
+    fn samples_color(&self) -> bool {
+        self.masks()
+            .get(self.mask_sel)
+            .is_some_and(|m| m["range"].as_str().unwrap_or("sample") == "sample")
+    }
+
+    /// Puts the selected effect's centre under the pointer.
+    fn place_effect(&mut self, n: [f32; 2]) {
+        let r3 = |v: f32| (v as f64 * 1e3).round() / 1e3;
+        self.layer_put("effect", "x", json!(r3(n[0])));
+        self.layer_put("effect", "y", json!(r3(n[1])));
+        self.send_render(Want::Live);
+    }
+
+    /// One corner of a polygon; a click on the first one closes it.
+    fn polygon_click(&mut self, n: [f32; 2]) {
+        let r4 = |v: f32| (v as f64 * 1e4).round() / 1e4;
+        let r = self.picture_rect();
+        let poly = self.fx.poly.get_or_insert_default();
+        let near = poly.len() > 2
+            && ((n[0] - poly[0][0]) * f32::from(r.size.width))
+                .hypot((n[1] - poly[0][1]) * f32::from(r.size.height))
+                < 14.;
+        if !near {
+            if poly.len() < 200 {
+                poly.push(n);
+            }
+            return;
+        }
+        let list: Vec<V> = self
+            .fx
+            .poly
+            .take()
+            .unwrap_or_default()
+            .iter()
+            .map(|p| json!([r4(p[0]), r4(p[1])]))
+            .collect();
+        self.begin();
+        self.mask_put(self.mask_sel, "points", V::Array(list));
+        self.commit("多角形選択");
+    }
+
+    /// Takes back the last corner, or all of them to start again.
+    fn polygon_back(&mut self, all: bool) {
+        let i = self.mask_sel;
+        let stored = self.masks().get(i).map(|m| points(&m["points"]));
+        let mut poly = self.fx.poly.take().or(stored).unwrap_or_default();
+        if all {
+            poly.clear();
+        } else {
+            poly.pop();
+        }
+        if poly.len() < 3 && self.masks().get(i).is_some_and(|m| m["points"].is_array()) {
+            self.begin();
+            self.mask_put(i, "points", V::Null);
+            self.commit("多角形選択");
+        }
+        self.fx.poly = Some(poly);
     }
 
     fn gradient_kind(&self) -> Option<String> {
@@ -212,7 +293,7 @@ impl Lumen {
             .filter(|k| k == "radial" || k == "linear")
     }
 
-    fn photo_norm(&self, pos: Point<Pixels>) -> [f32; 2] {
+    pub(super) fn photo_norm(&self, pos: Point<Pixels>) -> [f32; 2] {
         let r = self.picture_rect();
         [
             (f32::from(pos.x - r.origin.x) / f32::from(r.size.width).max(1.)).clamp(0., 1.),
@@ -225,16 +306,28 @@ impl Lumen {
             return;
         }
         let n = self.photo_norm(ev.position);
+        if self.tool == Tool::Mask && self.fx.point && self.point_effect().is_some() {
+            self.begin();
+            self.mask_drag = true;
+            self.place_effect(n);
+            cx.notify();
+            return;
+        }
         if let Some(kind) = self.select_kind() {
+            if kind == "polygon" {
+                self.polygon_click(n);
+                cx.notify();
+                return;
+            }
             self.begin();
             match kind.as_str() {
-                "wand" => {
+                "wand" | "color" => {
                     let i = self.mask_sel;
                     let r4 = |v: f32| (v as f64 * 1e4).round() / 1e4;
                     self.mask_put(i, "seed", json!([r4(n[0]), r4(n[1])]));
-                    self.commit("自動選択");
+                    self.commit(kind_name(&kind));
                 }
-                "lasso" => self.lasso = vec![n],
+                "lasso" | "magnetic" => self.lasso = vec![n],
                 _ => self.sel_box = Some([n[0], n[1], n[0], n[1]]),
             }
             cx.notify();
@@ -286,6 +379,12 @@ impl Lumen {
         if !self.mask_drag {
             return;
         }
+        if self.fx.point {
+            let n = self.photo_norm(pos);
+            self.place_effect(n);
+            cx.notify();
+            return;
+        }
         let Some(kind) = self.gradient_kind() else {
             return;
         };
@@ -313,13 +412,9 @@ impl Lumen {
         if let Some(b) = self.sel_box.take() {
             let i = self.mask_sel;
             if (b[2] - b[0]).abs() > 0.01 && (b[3] - b[1]).abs() > 0.01 {
-                let object = self.masks().get(i).is_some_and(|m| m["kind"] == "object");
+                let kind = self.select_kind().unwrap_or_default();
                 self.mask_put(i, "box", json!(b.map(r4)));
-                self.commit(if object {
-                    "オブジェクト選択"
-                } else {
-                    "長方形選択"
-                });
+                self.commit(kind_name(&kind));
             }
             cx.notify();
             return;
@@ -329,8 +424,9 @@ impl Lumen {
             if pts.len() > 2 {
                 let i = self.mask_sel;
                 let list: Vec<V> = pts.iter().map(|p| json!([r4(p[0]), r4(p[1])])).collect();
+                let kind = self.select_kind().unwrap_or_default();
                 self.mask_put(i, "points", V::Array(list));
-                self.commit("なげなわ");
+                self.commit(kind_name(&kind));
             }
             cx.notify();
             return;
@@ -338,7 +434,11 @@ impl Lumen {
         if self.mask_drag {
             self.mask_drag = false;
             self.sync_sliders(window, cx);
-            self.commit("マスクの位置");
+            self.commit(if self.fx.point {
+                "フィルターの位置"
+            } else {
+                "マスクの位置"
+            });
             cx.notify();
             return;
         }
@@ -400,22 +500,36 @@ impl Lumen {
         let shown = current["hidden"] != true;
         let sel_box = self.sel_box.or_else(|| {
             let b = current["box"].as_array()?;
-            (shown && select.is_some() && b.len() == 4)
+            let drawn = matches!(select.as_deref(), Some("rect" | "ellipse" | "object"));
+            (shown && drawn && b.len() == 4)
                 .then(|| std::array::from_fn(|k| b[k].as_f64().unwrap_or(0.) as f32))
         });
-        let outline = if self.lasso.is_empty() {
-            if shown && select.as_deref() == Some("lasso") {
-                points(&current["points"])
-            } else {
-                vec![]
-            }
-        } else {
+        let ellipse = select.as_deref() == Some("ellipse");
+        // Corners clicked so far, before the polygon is closed.
+        let poly = (select.as_deref() == Some("polygon"))
+            .then(|| self.fx.poly.clone())
+            .flatten();
+        let outline = if !self.lasso.is_empty() {
             self.lasso.clone()
+        } else if poly.is_none()
+            && shown
+            && matches!(select.as_deref(), Some("lasso" | "polygon" | "magnetic"))
+        {
+            points(&current["points"])
+        } else {
+            vec![]
         };
-        let seed = (shown && select.as_deref() == Some("wand"))
+        let centre = (self.tool == Tool::Mask)
+            .then(|| self.point_effect())
+            .flatten()
+            .map(|e| {
+                let at = |k: &str| e[k].as_f64().unwrap_or(0.5) as f32;
+                [at("x"), at("y")]
+            });
+        let seed = (shown && matches!(select.as_deref(), Some("wand" | "color")))
             .then(|| points(&json!([current["seed"]])).first().copied())
             .flatten();
-        if !painting && gradient.is_none() && select.is_none() {
+        if !painting && gradient.is_none() && select.is_none() && centre.is_none() {
             return None;
         }
         let r = self.picture_rect();
@@ -494,14 +608,68 @@ impl Lumen {
                     }
                     if let Some([x0, y0, x1, y1]) = sel_box {
                         let (a, b) = (at(x0.min(x1), y0.min(y1)), at(x0.max(x1), y0.max(y1)));
+                        if ellipse {
+                            let mut path = PathBuilder::stroke(px(1.5));
+                            for k in 0..=72 {
+                                let t = k as f32 * std::f32::consts::TAU / 72.;
+                                let p = point(
+                                    a.x + (b.x - a.x) * (0.5 + 0.5 * t.cos()),
+                                    a.y + (b.y - a.y) * (0.5 + 0.5 * t.sin()),
+                                );
+                                if k == 0 {
+                                    path.move_to(p);
+                                } else {
+                                    path.line_to(p);
+                                }
+                            }
+                            if let Ok(path) = path.build() {
+                                window.paint_path(path, rgb(0xffffff));
+                            }
+                        } else {
+                            window.paint_quad(quad(
+                                Bounds::new(a, size(b.x - a.x, b.y - a.y)),
+                                px(0.),
+                                rgba(0),
+                                px(1.5),
+                                rgb(0xffffff),
+                                gpui::BorderStyle::Dashed,
+                            ));
+                        }
+                    }
+                    let dot = |window: &mut gpui::Window, p: [f32; 2], radius: f32| {
+                        let c = at(p[0], p[1]);
+                        let r = px(radius);
                         window.paint_quad(quad(
-                            Bounds::new(a, size(b.x - a.x, b.y - a.y)),
-                            px(0.),
+                            Bounds::new(point(c.x - r, c.y - r), size(r * 2., r * 2.)),
+                            r,
                             rgba(0),
                             px(1.5),
                             rgb(0xffffff),
-                            gpui::BorderStyle::Dashed,
+                            gpui::BorderStyle::default(),
                         ));
+                    };
+                    let line = |window: &mut gpui::Window, a: Point<Pixels>, b: Point<Pixels>| {
+                        let mut path = PathBuilder::stroke(px(1.5));
+                        path.move_to(a);
+                        path.line_to(b);
+                        if let Ok(path) = path.build() {
+                            window.paint_path(path, rgb(0xffffff));
+                        }
+                    };
+                    if let Some(poly) = &poly {
+                        for (k, p) in poly.iter().enumerate() {
+                            dot(window, *p, if k == 0 { 6. } else { 3. });
+                            if k > 0 {
+                                let q = poly[k - 1];
+                                line(window, at(q[0], q[1]), at(p[0], p[1]));
+                            }
+                        }
+                    }
+                    if let Some(c) = centre {
+                        dot(window, c, 9.);
+                        let (c, d) = (at(c[0], c[1]), px(15.));
+                        line(window, point(c.x - d, c.y), point(c.x + d, c.y));
+                        line(window, point(c.x, c.y - d), point(c.x, c.y + d));
                     }
                     if outline.len() > 1 {
                         let mut path = PathBuilder::stroke(px(1.5));
@@ -514,16 +682,8 @@ impl Lumen {
                             window.paint_path(path, rgb(0xffffff));
                         }
                     }
-                    if let Some([x, y]) = seed {
-                        let c = at(x, y);
-                        window.paint_quad(quad(
-                            Bounds::new(point(c.x - px(6.), c.y - px(6.)), size(px(12.), px(12.))),
-                            px(6.),
-                            rgba(0),
-                            px(1.5),
-                            rgb(0xffffff),
-                            gpui::BorderStyle::default(),
-                        ));
+                    if let Some(p) = seed {
+                        dot(window, p, 6.);
                     }
                     if let Some((p, brush)) = ring {
                         let radius = (short * brush / 2.).max(px(2.));
@@ -633,21 +793,7 @@ impl Lumen {
         let mut grid = div().flex().flex_row().flex_wrap().gap_1();
         for &(kind, glyph, name) in list {
             grid = grid.child(
-                div()
-                    .id(SharedString::from(format!("mask-kind-{kind}")))
-                    .w(px(92.))
-                    .h(px(58.))
-                    .rounded_md()
-                    .bg(rgb(super::BTN()))
-                    .hover(|s| s.bg(rgb(super::BTN_HOVER())))
-                    .cursor_pointer()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .justify_center()
-                    .gap_1()
-                    .child(icon(glyph, 18.).text_color(rgb(TEXT())))
-                    .child(div().text_xs().text_center().child(name))
+                tile(format!("mask-kind-{kind}"), glyph, name)
                     .on_click(cx.listener(move |v, _, window, cx| v.add_mask(kind, window, cx))),
             );
         }
@@ -699,6 +845,8 @@ impl Lumen {
                             v.mask_sel = i;
                             v.mask_new = false;
                             v.stroke.clear();
+                            v.fx.point = false;
+                            v.fx.poly = None;
                             v.send_render(Want::Exact);
                             cx.notify();
                         })),
@@ -776,7 +924,16 @@ impl Lumen {
         }
         let note = match kind.as_str() {
             "rect" => "写真上でドラッグして範囲を囲みます。",
+            "ellipse" => "写真上でドラッグして、楕円で範囲を囲みます。",
             "lasso" => "写真上でドラッグして範囲をなぞります。",
+            "polygon" => {
+                "写真を順にクリックして多角形で囲みます。最初の点をもう一度クリックすると閉じます。"
+            }
+            "magnetic" => "輪郭をおおまかになぞると、近くの境目に吸い付きます。",
+            "color" if self.samples_color() => {
+                "写真をクリックした色に近い範囲を、写真全体から選びます。"
+            }
+            "focus" => "ピントが合っている範囲を選びます。",
             "wand" => "選びたい色をクリックします。",
             "quick" => "選びたい部分をなぞると、似た色の範囲に広がります。",
             "object" => "選びたい物をドラッグで囲むと、AI がその中の物を選びます。",
@@ -794,6 +951,66 @@ impl Lumen {
         let field = |f: &str, name: &'static str, (min, max, step, def): (f32, f32, f32, f32)| {
             spec(mask_key(i, f), name, min, max, step, def)
         };
+        if kind == "color" {
+            let current = masks[i]["range"].as_str().unwrap_or("sample").to_owned();
+            rows.push(self.list(
+                "part-range",
+                "色域",
+                &current,
+                &COLOR_RANGES,
+                cx,
+                move |v, value, _, _| {
+                    v.begin();
+                    v.mask_put(i, "range", json!(value));
+                    v.commit("色域");
+                },
+            ));
+        }
+        if kind == "rect" {
+            let current = masks[i]["line"].as_str().unwrap_or("").to_owned();
+            rows.push(self.list(
+                "part-line",
+                "形",
+                &current,
+                &[
+                    ("", "長方形"),
+                    ("row", "1 行（横一線）"),
+                    ("column", "1 列（縦一線）"),
+                ],
+                cx,
+                move |v, value, _, _| {
+                    let value = if value.is_empty() {
+                        V::Null
+                    } else {
+                        json!(value)
+                    };
+                    v.begin();
+                    v.mask_put(i, "line", value);
+                    v.commit("形");
+                },
+            ));
+        }
+        if kind == "polygon" {
+            rows.push(
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap_1()
+                    .child(button("poly-back", "1 点戻す", false).on_click(cx.listener(
+                        |v, _, _, cx| {
+                            v.polygon_back(false);
+                            cx.notify();
+                        },
+                    )))
+                    .child(button("poly-new", "描き直す", false).on_click(cx.listener(
+                        |v, _, _, cx| {
+                            v.polygon_back(true);
+                            cx.notify();
+                        },
+                    )))
+                    .into_any_element(),
+            );
+        }
         if range {
             let name = if kind == "depth" {
                 "距離（遠 → 近）"
@@ -818,8 +1035,15 @@ impl Lumen {
             let name = if range { "範囲" } else { "サイズ" };
             rows.push(self.slider(field("r", name, (0.01, 1., 0.01, 0.28)), cx));
         }
-        if matches!(kind.as_str(), "wand" | "quick") {
-            rows.push(self.slider(field("tolerance", "許容値", (0., 100., 1., 25.)), cx));
+        let tolerance = match kind.as_str() {
+            "wand" | "quick" => "許容値",
+            "color" => "許容量",
+            "focus" => "焦点の範囲",
+            "magnetic" => "吸着の強さ",
+            _ => "",
+        };
+        if !tolerance.is_empty() {
+            rows.push(self.slider(field("tolerance", tolerance, (0., 100., 1., 25.)), cx));
         }
         if kind == "wand" {
             let contiguous = masks[i]["contiguous"] != false;
@@ -838,11 +1062,14 @@ impl Lumen {
                     .into_any_element(),
             );
         }
-        if matches!(kind.as_str(), "rect" | "lasso") {
+        if matches!(
+            kind.as_str(),
+            "rect" | "ellipse" | "lasso" | "polygon" | "magnetic"
+        ) {
             rows.push(self.slider(field("feather", "ぼかし", (0., 100., 1., 10.)), cx));
         } else if !matches!(
             kind.as_str(),
-            "subject" | "background" | "linear" | "wand" | "quick" | "object"
+            "subject" | "background" | "linear" | "wand" | "quick" | "object" | "color" | "focus"
         ) {
             rows.push(self.slider(field("feather", "ぼかし", (1., 100., 1., 50.)), cx));
         }

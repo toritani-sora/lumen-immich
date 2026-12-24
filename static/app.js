@@ -252,7 +252,7 @@ async function choose(uid,detail=true,keep=false){
  if(S.stack&&[...visiblePairs.values()].some(pair=>pair[1].id===uid)){S.stack=0;drawFilters()}
  if(!keep)S.selected.clear();
  S.selected.add(uid);
- S.photo=p;S.s=copy(p.edits);S.addMask=false;S.addLayer=false;S.layer=Math.max(0,(S.s.layers?.length||0)-1);preview.style.filter='';S.undo=[];S.redo=[];S.history=[];S.compare=0;S.mask=0;S.inspect=false;S.picker=false;S.point=0;S.pointPick=S.pointAdd=S.pointView=false;
+ S.photo=p;S.s=copy(p.edits);S.addMask=S.addLayer=S.fxPoint=S.guidePick=false;S.fxPick='';S.poly=null;S.layer=Math.max(0,(S.s.layers?.length||0)-1);preview.style.filter='';S.undo=[];S.redo=[];S.history=[];S.compare=0;S.mask=0;S.inspect=false;S.picker=false;S.point=0;S.pointPick=S.pointAdd=S.pointView=false;
  if(detail)S.grid=0;
  if(pocket&&detail){S.multi=false;document.body.classList.remove('multi');resetPhoneZoom()}
  S.zoom=S.x=S.y=0;beforeImage?.close?.();beforeImage=null;S.draft=null;lastSaved=JSON.stringify(S.s);
@@ -337,6 +337,8 @@ function undo(redo=false){
 function actualEdits(){
  const s=copy(S.s);
  if((rawLocked()?photoIssue.tool:S.tool)==='crop'){delete s.crop;delete s.masks;delete s.layers;delete s.heal}
+ // Guides are drawn on the photo as it was taken.
+ if(S.guidePick)for(const k of ['upright','crop','angle','turn','flipX','flipY','vertical','horizontal','aspect','scale','offsetX','offsetY','layers','heal'])delete s[k];
  return s;
 }
 // A preview is useful for identification and rating, never for developing or exporting.
@@ -611,12 +613,23 @@ function drawOverlay(){
    ctx.stroke();ctx.beginPath();ctx.arc(x,y,6,0,Math.PI*2);ctx.fillStyle='#151515';ctx.fill();ctx.stroke()
   }
  }
+ if(S.guidePick){
+  ctx.lineWidth=2;ctx.strokeStyle='#ffd34d';
+  for(const g of [...S.s.upright?.guides||[],...S.guide?[S.guide]:[]]){ctx.beginPath();ctx.moveTo(g[0]*w,g[1]*h);ctx.lineTo(g[2]*w,g[3]*h);ctx.stroke()}
+ }
  if(S.tool==='mask'){
-  const m=curPart(),b=S.selBox||(m&&!m.hidden&&['rect','object'].includes(m.kind)?m.box:null),pts=S.lasso||(m&&!m.hidden&&m.kind==='lasso'?m.points:null);
+  const l=curLayer(),fx=l?.kind==='effect'&&effectOf(l.effect?.type)?.point?l.effect:null;
+  if(fx&&!l.hidden){
+   const x=(fx.x??.5)*w,y=(fx.y??.5)*h;
+   ctx.lineWidth=1.5;ctx.strokeStyle='#fffd';ctx.beginPath();ctx.arc(x,y,9,0,Math.PI*2);ctx.moveTo(x-15,y);ctx.lineTo(x+15,y);ctx.moveTo(x,y-15);ctx.lineTo(x,y+15);ctx.stroke()
+  }
+  const m=curPart(),shown=m&&!m.hidden,b=S.selBox||(shown&&['rect','ellipse','object'].includes(m.kind)?m.box:null),pts=S.lasso||S.poly||(shown&&['lasso','polygon','magnetic'].includes(m.kind)?m.points:null);
   ctx.lineWidth=1.5;ctx.strokeStyle='#fffd';ctx.setLineDash([5,4]);
-  if(b){const [x0,y0,x1,y1]=b;ctx.strokeRect(Math.min(x0,x1)*w,Math.min(y0,y1)*h,Math.abs(x1-x0)*w,Math.abs(y1-y0)*h)}
-  if(pts?.length>1){ctx.beginPath();ctx.moveTo(pts[0][0]*w,pts[0][1]*h);for(const [x,y] of pts)ctx.lineTo(x*w,y*h);if(!S.lasso)ctx.closePath();ctx.stroke()}
-  if(m&&!m.hidden&&m.kind==='wand'&&m.seed){ctx.setLineDash([]);ctx.beginPath();ctx.arc(m.seed[0]*w,m.seed[1]*h,6,0,Math.PI*2);ctx.stroke()}
+  if(b&&m?.kind==='ellipse'){const [x0,y0,x1,y1]=b;ctx.beginPath();ctx.ellipse((x0+x1)/2*w,(y0+y1)/2*h,Math.abs(x1-x0)/2*w,Math.abs(y1-y0)/2*h,0,0,Math.PI*2);ctx.stroke()}
+  else if(b){const [x0,y0,x1,y1]=b;ctx.strokeRect(Math.min(x0,x1)*w,Math.min(y0,y1)*h,Math.abs(x1-x0)*w,Math.abs(y1-y0)*h)}
+  if(pts?.length>1){ctx.beginPath();ctx.moveTo(pts[0][0]*w,pts[0][1]*h);for(const [x,y] of pts)ctx.lineTo(x*w,y*h);if(!S.lasso&&!S.poly)ctx.closePath();ctx.stroke()}
+  if(S.poly?.length){ctx.setLineDash([]);S.poly.forEach(([x,y],i)=>{ctx.beginPath();ctx.arc(x*w,y*h,i?3:6,0,Math.PI*2);ctx.stroke()})}
+  if(shown&&m.seed&&(m.kind==='wand'||m.kind==='color'&&(m.range||'sample')==='sample')){ctx.setLineDash([]);ctx.beginPath();ctx.arc(m.seed[0]*w,m.seed[1]*h,6,0,Math.PI*2);ctx.stroke()}
   ctx.setLineDash([])
  }
  if(S.stroke){
@@ -626,9 +639,9 @@ function drawOverlay(){
 }
 new ResizeObserver(fit).observe(stage);
 if(!pocket)window.addEventListener('resize',()=>{
- const curve=editor.querySelector('.curveBox');
+ const curve=editor.querySelector('#curve');
  if(!curve?.clientWidth)return;
  const box=curve.getBoundingClientRect(),panel=editor.getBoundingClientRect();
- if(box.top<panel.bottom&&box.bottom>panel.top)curve.scrollIntoView({block:'nearest'})
+ if(box.top<panel.bottom&&box.bottom>panel.top)showCurve()
 });
 strip.onwheel=e=>{if(Math.abs(e.deltaY)>Math.abs(e.deltaX)){e.preventDefault();strip.scrollLeft+=e.deltaY}};

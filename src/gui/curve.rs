@@ -177,19 +177,21 @@ impl Lumen {
     }
 
     pub(super) fn curve_view(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let mut tabs = div().flex().flex_row().items_center().gap_1().py_1().child(
-            div()
-                .text_sm()
-                .text_color(rgb(DIM()))
-                .mr_2()
-                .child("カーブ"),
-        );
+        let mut tabs = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_1()
+            .py_1()
+            .child(div().text_sm().text_color(rgb(DIM())).child("カーブ"));
+        let tight = super::theme::STYLE_NOW() == super::theme::SPATIAL;
         for (key, name, color) in CHANNELS {
             let on = self.curve_channel == key;
             tabs = tabs.child(
                 div()
                     .id(SharedString::from(format!("curve-{key}")))
-                    .px_2()
+                    // The cards of the Spatial style are narrower.
+                    .px(px(if tight { 5. } else { 8. }))
                     .py(px(2.))
                     .rounded_md()
                     .text_xs()

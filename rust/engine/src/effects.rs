@@ -102,9 +102,8 @@ fn lookup(lut: &[f32], x: f32) -> f32 {
 pub fn active_curve(points: &Value) -> Option<&Vec<Value>> {
     let points = points.as_array().filter(|p| !p.is_empty())?;
     let at = |p: &Value| Some((p.get(0)?.as_f64()?, p.get(1)?.as_f64()?));
-    let straight = points.len() == 2
-        && at(&points[0]) == Some((0., 0.))
-        && at(&points[1]) == Some((1., 1.));
+    let straight =
+        points.len() == 2 && at(&points[0]) == Some((0., 0.)) && at(&points[1]) == Some((1., 1.));
     (!straight).then_some(points)
 }
 
@@ -280,16 +279,19 @@ pub(crate) fn mask_map(img: &Work, m: &Value) -> Result<Vec<f32>> {
                     .collect()
             }
         }
-        "rect" | "lasso" => {
-            let mut a = if kind == "rect" {
-                crate::selection::rect(w, h, m)
-            } else {
-                crate::selection::lasso(w, h, m)
+        "rect" | "lasso" | "ellipse" | "polygon" | "magnetic" => {
+            let mut a = match kind {
+                "rect" => crate::selection::rect(w, h, m),
+                "ellipse" => crate::selection::ellipse(w, h, m),
+                "magnetic" => crate::selection::magnetic(img, m),
+                _ => crate::selection::lasso(w, h, m),
             };
             crate::selection::soften(w, h, &mut a, m);
             a
         }
         "wand" => crate::selection::wand(img, m)?,
+        "color" => crate::selection::color_range(img, m),
+        "focus" => crate::selection::in_focus(img, m),
         "quick" => crate::selection::quick(img, m)?,
         "object" => crate::selection::object(img, m, |part| ai(part, "subject"))?,
         _ => bail!("未対応のマスクです。"),
@@ -420,7 +422,13 @@ pub fn apply_precise_with_node_thumbs(
     inspect: i32,
     node_thumbs: bool,
 ) -> Result<(image::Rgb32FImage, Option<image::RgbImage>)> {
-    apply_layered(rgb, settings, inspect, node_thumbs, &crate::layers::Sources::new())
+    apply_layered(
+        rgb,
+        settings,
+        inspect,
+        node_thumbs,
+        &crate::layers::Sources::new(),
+    )
 }
 
 /// The editor's earlier masks, each with its own adjustments.

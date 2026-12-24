@@ -95,7 +95,7 @@ fn valid_setting(key: &str, value: Option<&V>) -> bool {
                         && c[1].as_f64() < c[3].as_f64()
                 })
         }),
-        "flipX" | "flipY" | "bw" | "removeCA" | "lensProfile" | "aiHeal" => {
+        "flipX" | "flipY" | "bw" | "removeCA" | "lensProfile" | "aiHeal" | "constrainCrop" => {
             value.is_none_or(V::is_boolean)
         }
         "profile" => value.is_none_or(|x| {
@@ -111,6 +111,13 @@ fn valid_setting(key: &str, value: Option<&V>) -> bool {
         "focusShape" => {
             value.is_none_or(|x| matches!(x.as_str(), Some("auto" | "round" | "wide" | "tall")))
         }
+        "vignetteStyle" => value.is_none_or(|x| {
+            matches!(
+                x.as_str(),
+                Some("highlightPriority" | "colorPriority" | "paintOverlay")
+            )
+        }),
+        "upright" => value.is_none_or(|u| u.is_null() || lumen_engine::validate_upright(u).is_ok()),
         "masks" => value.is_none_or(masks),
         "pointColors" => value.is_none_or(|p| lumen_engine::validate_point_colors(p).is_ok()),
         "layers" => value.is_none_or(|l| lumen_engine::validate_layers(l).is_ok()),
@@ -124,6 +131,7 @@ fn valid_setting(key: &str, value: Option<&V>) -> bool {
         | "caBlue" | "blur" | "focus" | "lensBlur" | "bokeh" | "blurTransition" | "vertical"
         | "horizontal" | "aspect" | "scale" | "offsetX" | "offsetY" | "turn" | "angle"
         | "profileAmount" => value.is_none_or(numeric),
+        _ if lumen_engine::is_slider(key) => value.is_none_or(numeric),
         _ => key
             .split_at_checked(key.len().saturating_sub(1))
             .is_some_and(|(k, n)| {

@@ -10,7 +10,7 @@ const profileNames=[
 ];
 const maskTypes=[['subject','scan-face','被写体'],['background','image','背景'],['brush','brush','ブラシ'],['linear','venetian-mask','線形グラデーション'],['radial','circle-dashed','円形グラデーション'],['depth','layers','深度範囲'],['luma','sun-medium','輝度範囲']];
 const sceneKinds=[['sky','cloud','空'],['people','user-round','人物'],['vegetation','image','植物'],['water','droplet','水面'],['mountains','mountain','山'],['buildings','library','建物'],['roads','split-square-horizontal','道路'],['ground','layers','地面'],['animals','scan-eye','動物'],['vehicles','scan','乗り物']];
-const selectKinds=[['rect','square-dashed','長方形選択'],['lasso','pen-tool','なげなわ'],['wand','wand-2','自動選択'],['quick','paintbrush','クイック選択'],['object','square-dashed-mouse-pointer','オブジェクト選択']];
+const selectKinds=[['rect','square-dashed','長方形選択'],['ellipse','circle-dashed','楕円形選択'],['lasso','pen-tool','なげなわ'],['polygon','triangle','多角形選択'],['magnetic','scan-search','マグネット選択'],['wand','wand-2','自動選択'],['quick','paintbrush','クイック選択'],['object','square-dashed-mouse-pointer','オブジェクト選択'],['color','pipette','色域指定'],['focus','focus','焦点領域']];
 maskTypes.push(...sceneKinds,...selectKinds);
 const titles={edit:'編集',mask:'レイヤー',heal:'削除',crop:'切り抜きと回転',info:'情報',presets:'プリセット',history:'バージョン',favoriteTools:'お気に入り'};
 // RAW photos are cleaned by a network of their own, which needs no ONNX Runtime.
@@ -29,12 +29,12 @@ function title(name,right=''){
 }
 // How far round a Dial-style gauge is: 0..1 over the slider's range.
 const dialTurn=(v,min,max)=>max>min?+clamp((v-min)/(max-min),0,1).toFixed(4):0;
-const slider=(key,name,min=-100,max=100,step=1,def=0,gradient='',parent=S.s)=>{
+const slider=(key,name,min=-100,max=100,step=1,def=0,gradient='',parent=S.s,id=key)=>{
  const value=parent[key]??def;
- controls[key]={key,name,min,max,step,def,gradient,parent};
- const v=step<1?Number(value).toFixed(step<.1?2:1):Math.round(value);
- const attr=`min="${min}" max="${max}" step="${step}" value="${v}" data-key="${key}" aria-label="${name}"`;
- return `<div class="control" data-control="${key}"><div class="cap"><span>${name}</span><i class="dial" data-dial="${key}" style="--v:${dialTurn(value,min,max)}"></i><input type="number" ${attr}></div><input type="range" ${attr} ${gradient?'style="--track:linear-gradient(90deg,'+gradient+')"':''}></div>`
+ controls[id]={id,key,name,min,max,step,def,gradient,parent};
+ const v=step<1?Number(value).toFixed(step<.01?3:step<.1?2:1):Math.round(value);
+ const attr=`min="${min}" max="${max}" step="${step}" value="${v}" data-key="${id}" aria-label="${name}"`;
+ return `<div class="control" data-control="${id}"><div class="cap"><span>${name}</span><i class="dial" data-dial="${id}" style="--v:${dialTurn(value,min,max)}"></i><input type="number" ${attr}></div><input type="range" ${attr} ${gradient?'style="--track:linear-gradient(90deg,'+gradient+')"':''}></div>`
 };
 const check=(key,label,value=S.s[key])=>`<label class="check"><input type="checkbox" data-check="${key}" ${value?'checked':''}>${esc(label)}</label>`;
 function group(id,name,content){
@@ -56,14 +56,22 @@ function curvePanel(){
   <div class="curveChannels" role="group" aria-label="チャンネル">${channels}</div>
   ${btn('curveReset','rotate-ccw','カーブを初期化')}
  </div><canvas id="curve" width="480" height="480" aria-label="トーンカーブ"></canvas>
- ${pocket?'':'<div class="small">クリックで追加・右クリックで削除</div>'}</div>`
+ ${pocket?'':'<div class="small">クリックで追加・右クリックで削除</div>'}
+ ${btn('target','crosshair','写真を上下にドラッグして、その明るさの範囲を調整',S.target==='tone','写真上で調整','tone','outline')}
+ <div class="small">パラメトリック</div>${slider('paraHighlights','ハイライト')}${slider('paraLights','ライト')}${slider('paraDarks','ダーク')}${slider('paraShadows','シャドウ')}
+ ${slider('paraSplitShadows','境界：シャドウ',10,70,1,25)}${slider('paraSplitMid','境界：中間調',20,80,1,50)}${slider('paraSplitHighlights','境界：ハイライト',30,90,1,75)}
+ ${slider('curveSaturation','彩度の変化を残す',0,100,1,100)}</div>`
 }
 function toggleCurve(){
  S.curveOpen=!S.curveOpen;
  if(S.curveOpen)S.curveScroll=editor.scrollTop;
  drawPanel();
- if(S.curveOpen)editor.querySelector('.curveBox')?.scrollIntoView({block:'nearest'});
+ if(S.curveOpen)showCurve();
  else editor.scrollTop=S.curveScroll||0
+}
+// Bring the graph and its tools into view; the sliders below them may stay outside.
+function showCurve(){
+ for(const part of ['#curve','.curveTools'])editor.querySelector(part)?.scrollIntoView({block:'nearest'})
 }
 function colorPanel(){
  const s=S.s;
@@ -77,6 +85,7 @@ function colorPanel(){
 function mixer(){
  let n=S.colorBand;
  return `<div class="swatches">${colors.map((c,i)=>`<button data-do="band" data-v="${i}" aria-label="${['赤','オレンジ','黄','緑','水色','青','紫','マゼンタ'][i]}" class="swatch ${i===n?'on':''}" style="--c:${c}"></button>`).join('')}</div>`+
+ `<div class="row">${(S.s.bw?[['bw','輝度']]:[['hue','色相'],['sat','彩度'],['lum','輝度']]).map(([k,t])=>btn('target','crosshair','写真を上下にドラッグして、その色の'+t+'を調整',S.target===k,t,k)).join('')}</div>`+
  (S.s.bw?slider('bw'+n,'輝度'):slider('hue'+n,'色相',-100,100,1,0,colors[(n+7)%8]+','+colors[n]+','+colors[(n+1)%8])+slider('sat'+n,'彩度',-100,100,1,0,'#888,'+colors[n])+slider('lum'+n,'輝度',-100,100,1,0,'#383838,'+colors[n]+',#fff'))
 }
 // Point color: sample a colour on the photo, then shift its hue, saturation
@@ -128,16 +137,22 @@ function editPanel(){
  (s.profile&&s.profile!=='color'?'<div class="body">'+slider('profileAmount','適用量',0,200,1,100)+'</div>':'')+
  group('light','ライト',lightPanel())+group('color','カラー',colorPanel())+group('mixer',s.bw?'白黒ミックス':'カラーミキサー',mixer())+group('point','ポイントカラー',pointPanel())+
  group('grading','カラーグレーディング',grade())+
+ group('calibration','キャリブレーション',slider('calShadowsTint','シャドウの色かぶり',-100,100,1,0,'#5abc54,#aaabb4,#ed64df')+[['Red','赤','#e0306a,#ef5555,#e08a30'],['Green','緑','#c8c030,#59bb68,#30b8a0'],['Blue','青','#30a8d8,#4f8ef6,#8a50e0']].map(([k,n,g])=>slider('cal'+k+'Hue',n+'の色相',-100,100,1,0,g)+slider('cal'+k+'Sat',n+'の彩度',-100,100,1,0,'#888,'+g.split(',')[1])).join(''))+
  group('effects','効果',slider('texture','テクスチャ')+slider('clarity','明瞭度')+slider('dehaze','かすみの除去')+slider('vignette','周辺光量補正')+
- slider('vignetteMidpoint','中心点',0,100,1,50)+slider('vignetteFeather','ぼかし',0,100,1,50)+slider('vignetteRoundness','丸み')+
+ slider('vignetteMidpoint','中心点',0,100,1,50)+slider('vignetteFeather','ぼかし',0,100,1,50)+slider('vignetteRoundness','丸み')+slider('vignetteHighlights','ハイライトを残す',0)+panelSelect('vignetteStyle',[['highlightPriority','ハイライト優先'],['colorPriority','カラー優先'],['paintOverlay','塗りつぶし']],s.vignetteStyle,'周辺光量のスタイル')+
  slider('grain','粒子',0)+slider('grainSize','サイズ',0,100,1,25)+slider('grainRoughness','粗さ',0,100,1,50))+
  group('glow','光彩',panelSelect('glowStyle',[['bloom','ブルーム'],['halation','ハレーション'],['diffuse','拡散']],s.glowStyle,'スタイル')+'<br><br>'+slider('glow','適用量',0)+slider('radius','半径',1,100,1,35))+
  group('detail','ディテール',`<div class="section"><div class="between"><b>ノイズ除去</b>${btn('denoise','sparkles',s.denoise?'オフ':'適用',!!s.denoise,s.denoise?'オフ':'適用','','outline')}</div><div class="note">Lumen 方式 · 写真ごとにノイズを測定 · モデル不要</div>${slider('denoise','適用量',0)}<div class="small">原寸で処理します。初回は時間がかかります。AI ノイズ除去とは、どちらか一方を使います。</div></div><div class="section"><div class="between"><b>AI ノイズ除去</b>${btn('ai','sparkles',s.ai?'オフ':'適用',!!s.ai,s.ai?'オフ':'適用','','outline')}</div><div class="note">${aiNote()}</div>${slider('ai','適用量',0)}<div class="small">${rawAI()?'センサーの値から、色を組み立てる前にノイズを取り除きます。':'AI の結果を手がかりに、元の写真から細部を取り出します。'}初回は時間がかかります。</div></div>`+
- slider('sharpen','シャープ',0,150)+slider('sharpenRadius','半径',.5,3,.1,1)+slider('sharpenDetail','ディテール',0,100,1,25)+slider('sharpenMasking','マスク',0)+slider('noise','輝度ノイズ軽減',0)+slider('colorNoise','カラーノイズ軽減',0))+
+ slider('sharpen','シャープ',0,150)+slider('sharpenRadius','半径',.5,3,.1,1)+slider('sharpenDetail','ディテール',0,100,1,25)+slider('sharpenMasking','マスク',0)+slider('noise','輝度ノイズ軽減',0)+slider('noiseDetail','ディテール',0,100,1,50)+slider('noiseContrast','コントラスト',0)+slider('colorNoise','カラーノイズ軽減',0)+slider('colorNoiseDetail','カラーのディテール',0,100,1,50)+slider('colorNoiseSmooth','カラーの滑らかさ',0,100,1,50))+
  group('optics','レンズ',check('removeCA','色収差を除去')+check('lensProfile','レンズ補正を使用')+`<p class="note">${S.photo.hasLensProfile?'対応プロファイルあり':'Lensfun に一致するレンズ情報がある場合に適用します。'}</p>`+
- slider('distortion','ゆがみ')+slider('vignetting','周辺減光')+slider('caRed','赤の色収差')+slider('caBlue','青の色収差'))+
+ (s.lensProfile?slider('profileDistortion','プロファイル：ゆがみ',0,200,1,100)+slider('profileVignetting','プロファイル：周辺減光',0,200,1,100):'')+slider('distortion','ゆがみ')+slider('vignetting','周辺減光')+slider('vignettingMidpoint','減光の中心点',0,100,1,50)+slider('caRed','赤の色収差')+slider('caBlue','青の色収差')+'<div class="small">フリンジ除去</div>'+slider('defringePurple','紫の量',0,20,1,0,'#7a7a7a,#a040d0')+slider('defringePurpleLow','紫の色相：下限',0,90,1,30)+slider('defringePurpleHigh','紫の色相：上限',10,100,1,70)+slider('defringeGreen','緑の量',0,20,1,0,'#7a7a7a,#40a050')+slider('defringeGreenLow','緑の色相：下限',0,90,1,40)+slider('defringeGreenHigh','緑の色相：上限',10,100,1,60))+
  group('blur','レンズぼかし',slider('blur','AI 深度ぼかし',0)+slider('focus','焦点距離（遠 → 近）',0,100,1,65)+'<hr>'+slider('lensBlur','光学ぼかし',0)+slider('bokeh','玉ボケの強さ',0)+slider('blurTransition','遷移',0,100,1,50)+panelSelect('focusShape',[['auto','自動'],['round','円形'],['wide','横長'],['tall','縦長']],s.focusShape,'焦点の形'))+
- group('geometry','ジオメトリ',slider('vertical','垂直')+slider('horizontal','水平')+slider('aspect','縦横比')+slider('scale','拡大・縮小',50,150,1,100)+slider('offsetX','X オフセット')+slider('offsetY','Y オフセット'))+'<div style="height:24px"></div>'
+ group('geometry','ジオメトリ',uprightPanel()+slider('vertical','垂直')+slider('horizontal','水平')+slider('aspect','縦横比')+slider('scale','拡大・縮小',50,150,1,100)+slider('offsetX','X オフセット')+slider('offsetY','Y オフセット')+check('constrainCrop','補正でできた余白を切り抜く'))+'<div style="height:24px"></div>'
+}
+function uprightPanel(){
+ const u=S.s.upright,mode=u?.mode||'',guides=u?.guides||[];
+ return `<div class="small">自動補正（Upright）</div><div class="maskgrid upright">${[['','オフ'],['auto','自動'],['level','水平のみ'],['vertical','垂直'],['full','フル'],['guided','ガイド']].map(([k,n])=>btn('upright',null,n,mode===k,n,k)).join('')}</div>`+
+ (mode==='guided'?`<p class="note">まっすぐにしたい線を、写真の上で 2 本以上なぞります（最大 4 本）。</p><div class="row">${btn('guidePick','pen-tool','写真にガイドを引く',S.guidePick,S.guidePick?'完了':'ガイドを引く')}${btn('guideUndo','undo-2','最後のガイドを削除',false,'1 本戻す')}<span class="small">${guides.length} / 4</span></div>`:'')
 }
 function cropPanel(){
  return title(titles.crop,btn('resetCrop','rotate-ccw','切り抜きをリセット'))+
@@ -148,65 +163,6 @@ function cropPanel(){
 }
 function brushControls(){
  return slider('brush','ブラシサイズ',.005,.25,.005,.04,'',S)+`<div class="row">${btn('brushMode','brush','描画',!S.brushEraser,'描画','draw')}${btn('brushMode','eraser','消しゴム',S.brushEraser,'消去','erase')}</div>`
-}
-const layerKinds=[['adjust','sliders-horizontal','調整レイヤー'],['fill','palette','塗りつぶし'],['image','image','画像レイヤー']];
-const blendModes=[['normal','通常'],['multiply','乗算'],['screen','スクリーン'],['overlay','オーバーレイ'],['soft-light','ソフトライト'],['hard-light','ハードライト'],['darken','比較（暗）'],['lighten','比較（明）'],['difference','差の絶対値'],['hue','色相'],['saturation','彩度'],['color','カラー'],['luminosity','輝度']];
-const partOps={add:['plus','追加'],subtract:['minus','除外'],intersect:['squares-intersect','交差']};
-const curLayer=()=>S.s.layers?.[S.layer];
-const curPart=()=>curLayer()?.mask?.parts?.[S.mask];
-const layerName=(l,i)=>l.name||(layerKinds.find(k=>k[0]===l.kind)?.[2]||'レイヤー')+' '+(i+1);
-function maskPanel(){
- const layers=S.s.layers||[],l=layers[S.layer];
- const list=layers.map((v,i)=>i).reverse().map(i=>{const v=layers[i];return `<div class="row">${btn('layerToggle',v.hidden?'eye-off':'eye','表示切り替え',false,'',i)}${btn('layerSelect',layerKinds.find(k=>k[0]===v.kind)?.[1]||'layers','レイヤーを選択',i===S.layer,layerName(v,i),i,'item flex ellipsis')}${btn('layerUp','arrow-up','上へ',false,'',i)}${btn('layerDown','arrow-down','下へ',false,'',i)}</div>`}).join('');
- const add=`<div class="maskgrid">${layerKinds.map(([k,i,n])=>btn('layerAdd',i,n,false,n,k)).join('')}</div>`;
- if(!l||S.addLayer)return title('新規レイヤー',l?btn('layerClose','x','戻る'):'')+`<div class="body">${list}${list?'<hr>':''}${add}<p class="note">調整レイヤーで部分的な補正、塗りつぶしで色やグラデーションを重ね、画像レイヤーで別の写真を重ねます。マスクを付けると範囲を限定できます。</p></div>`;
- if(S.addMask)return title('マスクの部品を追加',btn('maskClose','x','戻る'))+`<div class="body">${maskTiles()}</div>`;
- const head=`<div class="row"><input type="text" class="flex" data-layer-name value="${esc(l.name||'')}" placeholder="${esc(layerName(l,S.layer))}" aria-label="レイヤー名">${btn('layerDuplicate','copy','複製',false,'',S.layer)}${btn('layerRemove','trash-2','削除',false,'',S.layer)}</div>
- <label class="field">描画モード<select id="layerBlend">${options(blendModes,l.blend||'normal')}</select></label>${slider('opacity','不透明度',0,100,1,100,'',l)}`;
- return title('レイヤー',btn('layerNew','plus','新規レイヤー',false,'新規'))+`<div class="body">${list}<hr>${head}<hr>${layerBody(l)}<hr>${maskSection(l)}</div>`
-}
-function layerBody(l){
- if(l.kind==='fill'){
-  const f=l.fill||{},grad=!!f.color2;
-  return `<h3>塗りつぶし</h3><div class="row"><label class="field flex">色<input type="color" data-fill="color" value="${esc(f.color||'#808080')}"></label>${grad?`<label class="field flex">終わりの色<input type="color" data-fill="color2" value="${esc(f.color2)}"></label>`:''}</div>
-  <label class="check"><input type="checkbox" data-fill-gradient ${grad?'checked':''}>グラデーション</label>${grad?slider('angle','グラデーションの角度',-180,180,1,90,'',f):''}`
- }
- if(l.kind==='image'){
-  const g=l.image||{},src=g.asset&&S.items.find(p=>p.id===g.asset);
-  return `<h3>画像</h3><div class="row">${src?`<img src="${thumb(src)}" alt="" style="width:64px;height:48px;object-fit:cover">`:''}<span class="flex small ellipsis">${esc(g.name||(g.asset?'選択した写真':'写真が選ばれていません'))}</span>${btn('layerImage','image','写真を選択',false,'選択')}</div>
-  ${slider('scale','拡大',.05,4,.01,1,'',g)}${slider('x','横の位置',-1,1,.01,0,'',g)}${slider('y','縦の位置',-1,1,.01,0,'',g)}${slider('angle','回転',-180,180,.1,0,'',g)}
-  <label class="check"><input type="checkbox" data-image-flip ${g.flip?'checked':''}>左右反転</label><p class="note">選んだ写真に保存してある編集を反映して重ねます。</p>`
- }
- const a=l.adjust||(l.adjust={}),s=(k,n,min=-100,max=100,step=1)=>slider(k,n,min,max,step,0,'',a);
- return `<h3>調整</h3>${s('exposure','露光量',-5,5,.01)}${s('contrast','コントラスト')}${s('highlights','ハイライト')}${s('shadows','シャドウ')}${s('whites','白レベル')}${s('blacks','黒レベル')}${s('temp','色温度')}${s('tint','色かぶり補正')}${s('vibrance','自然な彩度')}${s('saturation','彩度')}${s('glow','光彩',0,100)}`
-}
-function maskTiles(){
- const tiles=items=>`<div class="maskgrid">${items.map(([k,i,n])=>btn('maskAdd',i,n,false,n,k)).join('')}</div>`;
- return tiles(maskTypes)+'<hr><h3>選択ツール</h3>'+tiles(selectKinds)+'<hr><h3>AI 自動選択</h3>'+tiles(sceneKinds)
-}
-function maskSection(l){
- const mask=l.mask||{},parts=mask.parts||[],m=parts[S.mask];
- const rows=parts.map((v,i)=>`<div class="row">${btn('partOp',partOps[v.op||'add'][0],partOps[v.op||'add'][1]+'（クリックで切り替え）',false,partOps[v.op||'add'][1],i)}${btn('maskSelect',v.hidden?'eye-off':'circle-dashed','部品を選択',i===S.mask,[...maskTypes,...selectKinds,...sceneKinds].find(a=>a[0]===v.kind)?.[2],i,'item flex')}${btn('maskToggle',v.hidden?'eye-off':'eye','表示切り替え',false,'',i)}${btn('maskRemove','trash-2','削除',false,'',i)}</div>`).join('');
- const top=`<div class="between"><h3>マスク</h3>${btn('maskNew','plus','マスクの部品を追加',false,'部品を追加')}</div>${rows||'<p class="note">マスクがないため、写真全体にかかります。</p>'}
- <div class="between">${btn('inspect','eye','マスク範囲を表示',S.inspect,'範囲を表示')}${btn('maskInvert','contrast','反転',!!mask.invert,'反転')}</div>${parts.length?slider('density','マスクの濃度',0,100,1,100,'',mask):''}`;
- if(!m)return top;
- const range=['depth','luma'].includes(m.kind);
- const slide=(key,n,min=-100,max=100,step=1,def=0)=>slider(key,n,min,max,step,def,'',m);
- return top+`<hr>
- ${m.kind==='brush'||m.kind==='quick'?brushControls():''}
- ${selectNote(m)}
- ${['wand','quick'].includes(m.kind)?slide('tolerance','許容値',0,100,1,25):''}
- ${m.kind==='wand'?`<label class="check"><input type="checkbox" data-mask-check="contiguous" ${m.contiguous===false?'':'checked'}>隣接する範囲のみ</label>`:''}
- ${range?slide('center',m.kind==='depth'?'距離（遠 → 近）':'輝度',0,100,1,55):''}
- ${m.kind==='linear'?slide('angle','角度',-180,180):''}
- ${['radial','linear'].includes(m.kind)?'<p class="note">写真上でドラッグして位置と大きさを指定します。</p>':''}
- ${['radial','linear','depth','luma'].includes(m.kind)?slide('r',range?'範囲':'サイズ',.01,1,.01,.28):''}
- ${!['subject','background','linear','wand','quick','object'].includes(m.kind)?slide('feather','ぼかし',['rect','lasso'].includes(m.kind)?0:1,100,1,['rect','lasso'].includes(m.kind)?10:50):''}
- ${slide('refine','境界を調整',0,100,1,0)}`
-}
-function selectNote(m){
- const notes={rect:'写真上でドラッグして範囲を囲みます。',lasso:'写真上でドラッグして範囲をなぞります。',wand:'選びたい色をクリックします。',quick:'選びたい部分をなぞると、似た色の範囲に広がります。',object:'選びたい物をドラッグで囲むと、AI がその中の物を選びます。'};
- return notes[m.kind]?`<p class="note">${notes[m.kind]}</p>`:''
 }
 function photoLine(){
  const e=S.photo?.exif||{};

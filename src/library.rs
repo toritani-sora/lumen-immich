@@ -194,8 +194,10 @@ fn strip_straight_curves(db: &Connection) -> Result<()> {
         };
         let before = map.len();
         map.retain(|k, v| {
-            !(matches!(k.as_str(), "curve" | "redCurve" | "greenCurve" | "blueCurve")
-                && lumen_engine::active_curve(v).is_none())
+            !(matches!(
+                k.as_str(),
+                "curve" | "redCurve" | "greenCurve" | "blueCurve"
+            ) && lumen_engine::active_curve(v).is_none())
         });
         if map.len() != before {
             db.execute(
@@ -536,6 +538,9 @@ impl Studio {
         }
         if let Some(points) = data.pointer("/edits/pointColors") {
             lumen_engine::validate_point_colors(points)?;
+        }
+        if let Some(upright) = data.pointer("/edits/upright").filter(|u| !u.is_null()) {
+            lumen_engine::validate_upright(upright)?;
         }
         if let Some(layers) = data.pointer("/edits/layers") {
             lumen_engine::validate_layers(layers)?;

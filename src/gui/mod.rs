@@ -3,8 +3,10 @@
 //! It shares the studio, the renderer settings and the saved edits with the
 //! browser, so a photo edited in one shows the same in the other.
 mod actions;
+mod catalog;
 mod check;
 mod color_page;
+mod color_pick;
 mod compare;
 mod crop;
 mod curve;
@@ -24,6 +26,7 @@ mod meta;
 #[allow(dead_code)]
 mod meters;
 mod node_graph;
+mod on_photo;
 mod phone;
 mod point_color;
 mod prefs;
@@ -125,6 +128,16 @@ pub(crate) enum Msg {
     Saved(Result<V>),
     Presets(Result<V>),
     Done(Result<String>),
+    /// One effect drawn on the open photo's thumbnail.
+    Sample {
+        key: String,
+        id: &'static str,
+        image: Arc<RenderImage>,
+    },
+    Upright {
+        id: String,
+        result: Result<V>,
+    },
     /// Settings to merge into a photo (auto tone, settings restored from Immich).
     Apply {
         id: String,
@@ -184,7 +197,9 @@ pub(crate) struct Lumen {
     stage_px: f32,
     sliders: HashMap<String, (Entity<SliderState>, f32, String)>,
     sections: std::collections::HashSet<&'static str>,
-    open_list: Option<&'static str>,
+    open_list: Option<SharedString>,
+    /// The slider whose value is being typed.
+    number: Option<(String, Entity<gpui_component::input::InputState>)>,
     tool: Tool,
     mask_sel: usize,
     mask_new: bool,
@@ -192,6 +207,10 @@ pub(crate) struct Lumen {
     layer_sel: usize,
     layer_new: bool,
     layer_pick: bool,
+    fx: layers::LayerUi,
+    /// The layer colour being chosen.
+    color: Option<color_pick::ColorEdit>,
+    on_photo: on_photo::OnPhoto,
     inspect: bool,
     brush: f32,
     brush_erase: bool,
@@ -581,12 +600,16 @@ impl Lumen {
             sliders: HashMap::new(),
             sections: ["light", "color"].into(),
             open_list: None,
+            number: None,
             tool: Tool::Edit,
             mask_sel: 0,
             mask_new: false,
             layer_sel: 0,
             layer_new: false,
             layer_pick: false,
+            fx: Default::default(),
+            color: None,
+            on_photo: Default::default(),
             inspect: false,
             brush: 0.04,
             brush_erase: false,
@@ -935,6 +958,13 @@ impl Lumen {
             o.remove("layers");
             o.remove("heal");
         }
+        // Guides are drawn on the photo as it was taken.
+        let guides = self.on_photo.guides && self.tool == Tool::Edit;
+        if guides && let Some(o) = edits.as_object_mut() {
+            for k in on_photo::FRAMING {
+                o.remove(k);
+            }
+        }
         let full = self.full_edge();
         // Noise reduction works at full size and has no sharp fast frame.
         let cleaned = ["ai", "denoise"]
@@ -948,7 +978,7 @@ impl Lumen {
             "edge": edge,
             "live": live,
             "liveEdge": if live || cleaned { 0 } else { self.live_edge(full) },
-            "thumbnail": !live && !cropping && !temporary,
+            "thumbnail": !live && !cropping && !temporary && !guides,
             "inspect": if self.tool == Tool::Mask { self.layer_inspect().unwrap_or(-1) } else { point_view.unwrap_or(-1) },
         });
         let job = Job {
@@ -1218,9 +1248,8 @@ impl Lumen {
                             self.mask_sel = 0;
                             self.grade_bypass = false;
                             self.grade_matte = false;
-                            self.mask_new = false;
-                            self.layer_new = false;
-                            self.layer_pick = false;
+                            self.rest_layer_tool();
+                            self.rest_on_photo();
                             self.layer_sel = self
                                 .photo
                                 .as_ref()
@@ -1267,6 +1296,8 @@ impl Lumen {
                     Err(e) => self.toast(e.to_string()),
                 }
             }
+            Msg::Sample { key, id, image } => self.on_sample(&key, id, image),
+            Msg::Upright { id, result } => self.on_upright(&id, result, window, cx),
             Msg::Done(result) => {
                 self.busy = None;
                 match result {
@@ -1506,7 +1537,11 @@ impl Lumen {
             .on_mouse_down(
                 gpui::MouseButton::Left,
                 cx.listener(|v, ev, window, cx| {
-                    if v.point_down(ev, window, cx) || v.picker_down(ev, window, cx) {
+                    if v.point_down(ev, window, cx)
+                        || v.picker_down(ev, window, cx)
+                        || v.color_down(ev, window, cx)
+                        || v.on_photo_down(ev, cx)
+                    {
                         cx.notify();
                         return;
                     }
@@ -1546,6 +1581,7 @@ impl Lumen {
                 self.frame.as_ref().and_then(|_| self.mask_overlay()),
                 |d, overlay| d.child(overlay),
             )
+            .children(self.frame.as_ref().and_then(|_| self.guide_overlay()))
             // The top bar may be too narrow for this, and it can take minutes.
             .when_some(self.cleaning, |d, n| {
                 d.child(
@@ -1706,7 +1742,7 @@ impl Render for Lumen {
             } else {
                 "Lumen"
             })
-            .on_mouse_move(cx.listener(|v, ev: &gpui::MouseMoveEvent, _, cx| {
+            .on_mouse_move(cx.listener(|v, ev: &gpui::MouseMoveEvent, window, cx| {
                 if let Some((from, pan)) = v.pan_drag {
                     v.pan = [
                         pan[0] + f32::from(ev.position.x - from.x),
@@ -1729,6 +1765,12 @@ impl Render for Lumen {
                 if v.grid_scrub {
                     v.grid_scrub_to(ev.position.y, cx)
                 }
+                if v.color_dragging() {
+                    v.color_move(ev.position, cx)
+                }
+                if v.on_photo_busy() {
+                    v.on_photo_move(ev.position, window, cx)
+                }
                 v.pointer = Some(ev.position);
                 if !v.stroke.is_empty() || v.mask_drag || v.sel_box.is_some() || !v.lasso.is_empty()
                 {
@@ -1745,6 +1787,8 @@ impl Render for Lumen {
                     v.curve_up(cx);
                     v.crop_up(cx);
                     v.mask_up(window, cx);
+                    v.color_up(window, cx);
+                    v.on_photo_up(window, cx);
                     v.wheel_up(window, cx);
                     if v.grid_scrub {
                         v.grid_scrub = false;

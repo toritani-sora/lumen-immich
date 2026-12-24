@@ -117,6 +117,10 @@ pub(crate) fn control_colors(on: bool) -> (gpui::Rgba, gpui::Rgba, u32) {
     }
     if on {
         (rgb(ACCENT()), rgb(ACCENT()), TEXT())
+    } else if STYLE_NOW() == SPATIAL {
+        // One step above the cards, which have the plain button colour.
+        let lift = |t| rgb(mix(get(0), get(4), t));
+        (lift(0.13), lift(0.19), TEXT())
     } else {
         (rgb(BTN()), rgb(BTN_HOVER()), TEXT())
     }

@@ -584,6 +584,30 @@ pub(crate) fn jxl_rgb(bytes: &[u8]) -> Result<RgbImage> {
 }
 
 impl Studio {
+    /// The correction that makes the photo's own lines level or upright.
+    pub fn upright(&self, p: &V, edits: &V, mode: &str) -> Result<V> {
+        let path = self.original(p)?;
+        engine::upright(&path, &lightcraft_settings(edits)?, mode)
+    }
+
+    /// The photo's thumbnail with an effect's first settings, for choosing one.
+    pub fn effect_sample(&self, p: &V, effect: &str) -> Result<Vec<u8>> {
+        // The list asks for all effects of one photo: read its thumbnail once.
+        static LAST: std::sync::Mutex<Option<(String, RgbImage)>> = std::sync::Mutex::new(None);
+        let key = format!("{}{}", text(p, "id"), p["edits"]);
+        let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+        if last.as_ref().is_none_or(|(k, _)| *k != key) {
+            let (bytes, _) = self.thumbnail(p, false)?;
+            let img = image::load_from_memory(&bytes)?.to_rgb8();
+            let (w, h) = dims(img.width(), img.height(), 180);
+            *last = Some((key, resize8(&img, w, h)?));
+        }
+        let img = last.as_ref().context("サムネイルを開けません。")?.1.clone();
+        drop(last);
+        let out = engine::effect_sample(&img, effect).context("このフィルターはありません。")?;
+        jpg(&out, 84, None)
+    }
+
     pub fn thumbnail(&self, p: &V, preview: bool) -> Result<(Vec<u8>, String)> {
         let mime = "image/jpeg".to_owned();
         if !preview && p["edits"] != json!({}) {

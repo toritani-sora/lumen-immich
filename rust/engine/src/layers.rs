@@ -1,9 +1,15 @@
 //! Layers composited over the developed photo, bottom first.
 //!
-//! Each layer has a kind (`adjust`, `fill` or `image`), an opacity, a blend
-//! mode and an optional mask. A mask is built from parts, each one of the mask
-//! kinds the editor already knows (AI selections, gradients, brush, selection
-//! tools), combined in order by adding, subtracting or intersecting.
+//! Each layer has a kind (`adjust`, `effect`, `fill`, `image` or `group`), an
+//! opacity, a blend mode and an optional mask. A mask is built from parts, each
+//! one of the mask kinds the editor already knows (AI selections, gradients,
+//! brush, selection tools), combined in order by adding, subtracting or
+//! intersecting.
+//!
+//! A group stands above its layers in the list; they name it as `parent`. A
+//! layer with `clip` only shows where the layer below it does. `style` draws
+//! shadows and lines around what a layer covers, and `blendIf` hides a layer
+//! where it or the picture below is too dark or too bright.
 //!
 //! Every mask samples the photo as it was before the first layer, so the order
 //! of layers never changes what a mask selects, and a mask that has not
@@ -11,6 +17,7 @@
 use crate::{
     Rgb16Image,
     effects::{FULL, Glow, Work, curves, limit, mask_map},
+    fx::{self, Shape},
     settings::{flag, number},
 };
 use anyhow::{Result, bail, ensure};
@@ -24,25 +31,78 @@ use std::{
 
 /// `inspect` = [`VIEW`] + i shows layer i's mask as a red overlay.
 pub const VIEW: i32 = 2000;
-pub const MAX_LAYERS: usize = 30;
+pub const MAX_LAYERS: usize = 60;
 pub const MAX_PARTS: usize = 8;
-pub const BLENDS: [&str; 13] = [
-    "normal",
-    "multiply",
-    "screen",
-    "overlay",
-    "soft-light",
-    "hard-light",
-    "darken",
-    "lighten",
-    "difference",
-    "hue",
-    "saturation",
-    "color",
-    "luminosity",
-];
+/// Groups inside groups, at most.
+const MAX_DEPTH: usize = 8;
+
+/// How a layer mixes with the picture below. The names are in the catalogue.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) enum Blend {
+    Normal,
+    Dissolve,
+    Darken,
+    Multiply,
+    ColorBurn,
+    LinearBurn,
+    DarkerColor,
+    Lighten,
+    Screen,
+    ColorDodge,
+    LinearDodge,
+    LighterColor,
+    Overlay,
+    SoftLight,
+    HardLight,
+    VividLight,
+    LinearLight,
+    PinLight,
+    HardMix,
+    Difference,
+    Exclusion,
+    Subtract,
+    Divide,
+    Hue,
+    Saturation,
+    Color,
+    Luminosity,
+}
+impl Blend {
+    fn named(name: &str) -> Self {
+        use Blend::*;
+        match name {
+            "dissolve" => Dissolve,
+            "darken" => Darken,
+            "multiply" => Multiply,
+            "color-burn" => ColorBurn,
+            "linear-burn" => LinearBurn,
+            "darker-color" => DarkerColor,
+            "lighten" => Lighten,
+            "screen" => Screen,
+            "color-dodge" => ColorDodge,
+            "linear-dodge" => LinearDodge,
+            "lighter-color" => LighterColor,
+            "overlay" => Overlay,
+            "soft-light" => SoftLight,
+            "hard-light" => HardLight,
+            "vivid-light" => VividLight,
+            "linear-light" => LinearLight,
+            "pin-light" => PinLight,
+            "hard-mix" => HardMix,
+            "difference" => Difference,
+            "exclusion" => Exclusion,
+            "subtract" => Subtract,
+            "divide" => Divide,
+            "hue" => Hue,
+            "saturation" => Saturation,
+            "color" => Color,
+            "luminosity" => Luminosity,
+            _ => Normal,
+        }
+    }
+}
 /// Mask kinds a part may use: the same as the editor's masks.
-pub const PART_KINDS: [&str; 23] = [
+pub const PART_KINDS: [&str; 28] = [
     "subject",
     "background",
     "depth",
@@ -66,6 +126,11 @@ pub const PART_KINDS: [&str; 23] = [
     "quick",
     "object",
     "all",
+    "ellipse",
+    "polygon",
+    "magnetic",
+    "color",
+    "focus",
 ];
 /// Adjustment sliders of an adjustment layer: key, minimum, maximum.
 pub const ADJUST: [(&str, f64, f64); 12] = [
@@ -93,13 +158,20 @@ fn layers(settings: &Value) -> &[Value] {
         .unwrap_or_default()
 }
 
-/// The photos that image layers reference, so the caller can supply them.
+/// The photos that layers reference (placed images, effects that compare with
+/// another photo), so the caller can supply them.
 pub fn image_assets(settings: &Value) -> Vec<String> {
     let mut ids: Vec<String> = layers(settings)
         .iter()
-        .filter(|l| l["kind"] == "image" && !flag(l, "hidden"))
-        .filter_map(|l| l["image"]["asset"].as_str().map(str::to_owned))
+        .filter(|l| !flag(l, "hidden"))
+        .filter_map(|l| match l["kind"].as_str()? {
+            "image" => l["image"]["asset"].as_str(),
+            "effect" => l["effect"]["asset"].as_str(),
+            _ => None,
+        })
+        .map(str::to_owned)
         .collect();
+    ids.sort();
     ids.dedup();
     ids
 }
@@ -108,9 +180,9 @@ pub fn image_assets(settings: &Value) -> Vec<String> {
 pub fn is_noop(settings: &Value, inspect: i32) -> bool {
     let all = layers(settings);
     !(VIEW..VIEW + all.len() as i32).contains(&inspect)
-        && all
-            .iter()
-            .all(|l| flag(l, "hidden") || number(l, "opacity", 0., 100., 100.) <= 0.)
+        && all.iter().all(|l| {
+            flag(l, "hidden") || l["kind"] == "group" || number(l, "opacity", 0., 100., 100.) <= 0.
+        })
 }
 
 /// Check stored layers: kinds, ranges and sizes. Unknown keys are refused.
@@ -120,18 +192,28 @@ pub fn validate_layers(v: &Value) -> Result<()> {
     ensure!(list.is_some_and(|l| l.len() <= MAX_LAYERS), "{BAD}");
     let num = |x: &Value, lo: f64, hi: f64| x.as_f64().is_some_and(|n| (lo..=hi).contains(&n));
     for l in list.into_iter().flatten() {
-        let Some(fields) = l.as_object() else { bail!("{BAD}") };
+        let Some(fields) = l.as_object() else {
+            bail!("{BAD}")
+        };
         let kind = l["kind"].as_str().unwrap_or_default();
-        ensure!(matches!(kind, "adjust" | "fill" | "image"), "{BAD}");
+        ensure!(
+            matches!(kind, "adjust" | "effect" | "fill" | "image" | "group"),
+            "{BAD}"
+        );
         for (k, x) in fields {
             let ok = match k.as_str() {
                 "kind" => true,
-                "id" | "name" => x.as_str().is_some_and(|s| s.chars().count() <= 80),
-                "hidden" => x.is_boolean(),
-                "opacity" => num(x, 0., 100.),
-                "blend" => x.as_str().is_some_and(|b| BLENDS.contains(&b)),
+                "id" | "name" | "parent" => x.as_str().is_some_and(|s| s.chars().count() <= 80),
+                "hidden" | "clip" | "closed" => x.is_boolean(),
+                "opacity" | "fillOpacity" => num(x, 0., 100.),
+                "blend" => x.as_str().is_some_and(|b| {
+                    fx::blends().iter().any(|m| m == b) || b == "pass" && kind == "group"
+                }),
                 "mask" => x.is_null() || valid_mask(x),
+                "blendIf" => valid_blend_if(x),
+                "style" => fx::valid_style(x),
                 "adjust" => kind == "adjust" && valid_adjust(x),
+                "effect" => kind == "effect" && fx::valid_effect(x),
                 "fill" => kind == "fill" && valid_fill(x),
                 "image" => kind == "image" && valid_image(x),
                 _ => false,
@@ -142,6 +224,18 @@ pub fn validate_layers(v: &Value) -> Result<()> {
     Ok(())
 }
 
+fn valid_blend_if(v: &Value) -> bool {
+    v.as_object().is_some_and(|fields| {
+        fields.iter().all(|(k, x)| match k.as_str() {
+            "channel" => matches!(x.as_str(), Some("gray" | "red" | "green" | "blue")),
+            "thisLow" | "thisHigh" | "underLow" | "underHigh" | "soft" => {
+                x.as_f64().is_some_and(|n| (0. ..=255.).contains(&n))
+            }
+            _ => false,
+        })
+    })
+}
+
 fn valid_adjust(v: &Value) -> bool {
     v.as_object().is_some_and(|fields| {
         fields.iter().all(|(k, x)| match k.as_str() {
@@ -149,7 +243,9 @@ fn valid_adjust(v: &Value) -> bool {
                 p.len() <= crate::tone_curve::MAX_KNOTS
                     && p.iter().all(|q| {
                         q.as_array().is_some_and(|q| {
-                            q.len() == 2 && q.iter().all(|n| n.as_f64().is_some_and(|n| (0. ..=1.).contains(&n)))
+                            q.len() == 2
+                                && q.iter()
+                                    .all(|n| n.as_f64().is_some_and(|n| (0. ..=1.).contains(&n)))
                         })
                     })
             }),
@@ -188,16 +284,24 @@ fn valid_image(v: &Value) -> bool {
 }
 
 fn valid_mask(v: &Value) -> bool {
-    let Some(fields) = v.as_object() else { return false };
+    let Some(fields) = v.as_object() else {
+        return false;
+    };
     fields.iter().all(|(k, x)| match k.as_str() {
         "invert" => x.is_boolean(),
-        "feather" | "refine" | "density" => x.as_f64().is_some_and(|n| (0. ..=100.).contains(&n)),
+        "feather" | "refine" | "density" | "smooth" | "border" => {
+            x.as_f64().is_some_and(|n| (0. ..=100.).contains(&n))
+        }
+        "grow" => x.as_f64().is_some_and(|n| (-100. ..=100.).contains(&n)),
         "parts" => x.as_array().is_some_and(|parts| {
             parts.len() <= MAX_PARTS
                 && parts.iter().all(|p| {
                     p.as_object().is_some_and(|f| {
                         PART_KINDS.contains(&p["kind"].as_str().unwrap_or_default())
-                            && matches!(p["op"].as_str(), None | Some("add" | "subtract" | "intersect"))
+                            && matches!(
+                                p["op"].as_str(),
+                                None | Some("add" | "subtract" | "intersect")
+                            )
                             && f.values().all(|x| x.to_string().len() <= 2_000_000)
                     })
                 })
@@ -207,7 +311,7 @@ fn valid_mask(v: &Value) -> bool {
 }
 
 /// "#rrggbb" as 16-bit channel values.
-fn hex(s: &str) -> Option<[f32; 3]> {
+pub(crate) fn hex(s: &str) -> Option<[f32; 3]> {
     let s = s.strip_prefix('#')?;
     if s.len() != 6 || !s.is_ascii() {
         return None;
@@ -238,7 +342,7 @@ static MASKS: MaskCache = Mutex::new(Vec::new());
 fn needs_pixels(part: &Value) -> bool {
     !matches!(
         part["kind"].as_str().unwrap_or_default(),
-        "brush" | "linear" | "radial" | "rect" | "lasso" | "all"
+        "brush" | "linear" | "radial" | "rect" | "lasso" | "all" | "ellipse" | "polygon"
     )
 }
 
@@ -275,7 +379,14 @@ fn layer_mask(base: &Work, print: u64, mask: &Value) -> Result<Option<Arc<Vec<f3
     let first_add = parts
         .first()
         .is_none_or(|p| p["op"] != "subtract" && p["op"] != "intersect");
-    let mut alpha: Vec<f32> = vec![if parts.is_empty() || !first_add { 1. } else { 0. }; w * h];
+    let mut alpha: Vec<f32> = vec![
+        if parts.is_empty() || !first_add {
+            1.
+        } else {
+            0.
+        };
+        w * h
+    ];
     for p in parts {
         let part = if p["kind"] == "all" {
             vec![1.; w * h]
@@ -283,15 +394,19 @@ fn layer_mask(base: &Work, print: u64, mask: &Value) -> Result<Option<Arc<Vec<f3
             mask_map(base, p)?
         };
         let op = p["op"].as_str().unwrap_or("add");
-        alpha.par_iter_mut().zip(part.par_iter()).for_each(|(a, &b)| {
-            let v = *a;
-            *a = match op {
-                "subtract" => v.min(1. - b),
-                "intersect" => v.min(b),
-                _ => v.max(b),
-            }
-        });
+        alpha
+            .par_iter_mut()
+            .zip(part.par_iter())
+            .for_each(|(a, &b)| {
+                let v = *a;
+                *a = match op {
+                    "subtract" => v.min(1. - b),
+                    "intersect" => v.min(b),
+                    _ => v.max(b),
+                }
+            });
     }
+    crate::selection::reshape(w, h, &mut alpha, mask);
     crate::selection::soften(
         w,
         h,
@@ -343,33 +458,40 @@ fn adjust(img: &mut Work, a: &Value) -> Result<()> {
     let vib = n("vibrance") * 0.01;
     let sat = 1. + n("saturation") * 0.01;
     let tonal = hl != 0. || sh != 0. || wp != 1. || bp != 0.;
-    img.as_mut().par_chunks_exact_mut(3).enumerate().for_each(|(i, p)| {
-        let mut x = [p[0], p[1], p[2]];
-        if let Some(g) = &glow {
-            g.blend(i, &mut x);
-        }
-        for c in &mut x {
-            *c = (*c * gain - 30000.) * contrast + 30000.;
-        }
-        if tonal {
-            let l = ((x[0] * 0.299 + x[1] * 0.587 + x[2] * 0.114) / FULL).clamp(0., 1.);
-            let k = (hl * smooth(0.45, 1., l) + sh * (1. - smooth(0., 0.55, l))).exp2();
-            for c in &mut x {
-                *c = ((*c * k / FULL - bp) / (wp - bp)) * FULL;
+    img.as_mut()
+        .par_chunks_exact_mut(3)
+        .enumerate()
+        .for_each(|(i, p)| {
+            let mut x = [p[0], p[1], p[2]];
+            if let Some(g) = &glow {
+                g.blend(i, &mut x);
             }
-        }
-        let y = x[0] * 0.299 + x[1] * 0.587 + x[2] * 0.114;
-        let mut s = sat;
-        if vib != 0. {
-            let hi = x[0].max(x[1]).max(x[2]);
-            let lo = x[0].min(x[1]).min(x[2]);
-            let chroma = if hi > 0. { ((hi - lo) / hi).clamp(0., 1.) } else { 0. };
-            s *= 1. + vib * (1. - chroma);
-        }
-        for c in 0..3 {
-            p[c] = limit((y + (x[c] - y) * s) * mul[c]);
-        }
-    });
+            for c in &mut x {
+                *c = (*c * gain - 30000.) * contrast + 30000.;
+            }
+            if tonal {
+                let l = ((x[0] * 0.299 + x[1] * 0.587 + x[2] * 0.114) / FULL).clamp(0., 1.);
+                let k = (hl * smooth(0.45, 1., l) + sh * (1. - smooth(0., 0.55, l))).exp2();
+                for c in &mut x {
+                    *c = ((*c * k / FULL - bp) / (wp - bp)) * FULL;
+                }
+            }
+            let y = x[0] * 0.299 + x[1] * 0.587 + x[2] * 0.114;
+            let mut s = sat;
+            if vib != 0. {
+                let hi = x[0].max(x[1]).max(x[2]);
+                let lo = x[0].min(x[1]).min(x[2]);
+                let chroma = if hi > 0. {
+                    ((hi - lo) / hi).clamp(0., 1.)
+                } else {
+                    0.
+                };
+                s *= 1. + vib * (1. - chroma);
+            }
+            for c in 0..3 {
+                p[c] = limit((y + (x[c] - y) * s) * mul[c]);
+            }
+        });
     curves(img, a)?;
     crate::point_color::apply(img, a, -1);
     Ok(())
@@ -378,7 +500,9 @@ fn adjust(img: &mut Work, a: &Value) -> Result<()> {
 fn fill(w: u32, h: u32, f: &Value) -> Work {
     let c1 = f["color"].as_str().and_then(hex).unwrap_or([0.; 3]);
     let c2 = f["color2"].as_str().and_then(hex);
-    let (sn, cs) = (number(f, "angle", -180., 180., 90.) as f32).to_radians().sin_cos();
+    let (sn, cs) = (number(f, "angle", -180., 180., 90.) as f32)
+        .to_radians()
+        .sin_cos();
     let (wf, hf) = (w as f32, h as f32);
     let half = (cs * wf).abs().max(1.) * 0.5 + (sn * hf).abs() * 0.5;
     let data = (0..(w * h) as usize)
@@ -408,7 +532,9 @@ fn place(w: u32, h: u32, src: &Rgb16Image, g: &Value) -> (Work, Vec<f32>) {
     let cover = (wf / sw).max(hf / sh) * number(g, "scale", 0.05, 10., 1.) as f32;
     let cx = (0.5 + number(g, "x", -2., 2., 0.) as f32) * wf;
     let cy = (0.5 + number(g, "y", -2., 2., 0.) as f32) * hf;
-    let (sn, cs) = (number(g, "angle", -180., 180., 0.) as f32).to_radians().sin_cos();
+    let (sn, cs) = (number(g, "angle", -180., 180., 0.) as f32)
+        .to_radians()
+        .sin_cos();
     let flip = flag(g, "flip");
     let raw = src.as_raw();
     let at = |x: usize, y: usize, c: usize| f32::from(raw[(y * src.width() as usize + x) * 3 + c]);
@@ -439,10 +565,10 @@ fn place(w: u32, h: u32, src: &Rgb16Image, g: &Value) -> (Work, Vec<f32>) {
                 (y0 + 1).min(src.height() as usize - 1),
             );
             let (tx, ty) = (fx - x0 as f32, fy - y0 as f32);
-            for c in 0..3 {
+            for (c, p) in p.iter_mut().enumerate() {
                 let top = at(x0, y0, c) * (1. - tx) + at(x1, y0, c) * tx;
                 let bottom = at(x0, y1, c) * (1. - tx) + at(x1, y1, c) * tx;
-                p[c] = top * (1. - ty) + bottom * ty;
+                *p = top * (1. - ty) + bottom * ty;
             }
         });
     (Work::from_raw(w, h, data).expect("same dimensions"), cov)
@@ -482,9 +608,13 @@ fn set_sat(c: [f32; 3], s: f32) -> [f32; 3] {
     c.map(|v| (v - lo) * s / (hi - lo))
 }
 
-/// The W3C compositing formulas on 0..1 values: `a` below, `b` the layer.
-fn blend_px(mode: &str, a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
-    let each = |f: &dyn Fn(f32, f32) -> f32| [f(a[0], b[0]), f(a[1], b[1]), f(a[2], b[2])];
+/// The usual compositing formulas on 0..1 values: `a` below, `b` the layer.
+pub(crate) fn blend_px(mode: Blend, a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    use Blend::*;
+    #[inline(always)]
+    fn each(a: [f32; 3], b: [f32; 3], f: impl Fn(f32, f32) -> f32) -> [f32; 3] {
+        [f(a[0], b[0]), f(a[1], b[1]), f(a[2], b[2])]
+    }
     let hard = |a: f32, b: f32| {
         if b <= 0.5 {
             a * 2. * b
@@ -493,12 +623,38 @@ fn blend_px(mode: &str, a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
             a + s - a * s
         }
     };
+    let burn = |a: f32, b: f32| {
+        if a >= 1. {
+            1.
+        } else if b <= 0. {
+            0.
+        } else {
+            1. - ((1. - a) / b).min(1.)
+        }
+    };
+    let dodge = |a: f32, b: f32| {
+        if a <= 0. {
+            0.
+        } else if b >= 1. {
+            1.
+        } else {
+            (a / (1. - b)).min(1.)
+        }
+    };
+    let vivid = |a: f32, b: f32| {
+        if b <= 0.5 {
+            burn(a, 2. * b)
+        } else {
+            dodge(a, 2. * b - 1.)
+        }
+    };
     match mode {
-        "multiply" => each(&|a, b| a * b),
-        "screen" => each(&|a, b| a + b - a * b),
-        "overlay" => each(&|a, b| hard(b, a)),
-        "hard-light" => each(&hard),
-        "soft-light" => each(&|a, b| {
+        Normal | Dissolve => b,
+        Multiply => each(a, b, |a, b| a * b),
+        Screen => each(a, b, |a, b| a + b - a * b),
+        Overlay => each(a, b, |a, b| hard(b, a)),
+        HardLight => each(a, b, hard),
+        SoftLight => each(a, b, |a, b| {
             if b <= 0.5 {
                 a - (1. - 2. * b) * a * (1. - a)
             } else {
@@ -510,36 +666,342 @@ fn blend_px(mode: &str, a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
                 a + (2. * b - 1.) * (d - a)
             }
         }),
-        "darken" => each(&|a, b| a.min(b)),
-        "lighten" => each(&|a, b| a.max(b)),
-        "difference" => each(&|a, b| (a - b).abs()),
-        "hue" => set_lum(set_sat(b, sat_of(a)), lum(a)),
-        "saturation" => set_lum(set_sat(a, sat_of(b)), lum(a)),
-        "color" => set_lum(b, lum(a)),
-        "luminosity" => set_lum(a, lum(b)),
-        _ => b,
+        Darken => each(a, b, f32::min),
+        Lighten => each(a, b, f32::max),
+        DarkerColor => {
+            if lum(a) <= lum(b) {
+                a
+            } else {
+                b
+            }
+        }
+        LighterColor => {
+            if lum(a) >= lum(b) {
+                a
+            } else {
+                b
+            }
+        }
+        ColorBurn => each(a, b, burn),
+        ColorDodge => each(a, b, dodge),
+        LinearBurn => each(a, b, |a, b| (a + b - 1.).max(0.)),
+        LinearDodge => each(a, b, |a, b| (a + b).min(1.)),
+        VividLight => each(a, b, vivid),
+        LinearLight => each(a, b, |a, b| (a + 2. * b - 1.).clamp(0., 1.)),
+        PinLight => each(a, b, |a, b| {
+            if b <= 0.5 {
+                a.min(2. * b)
+            } else {
+                a.max(2. * b - 1.)
+            }
+        }),
+        HardMix => each(a, b, |a, b| f32::from(vivid(a, b) >= 0.5)),
+        Difference => each(a, b, |a, b| (a - b).abs()),
+        Exclusion => each(a, b, |a, b| a + b - 2. * a * b),
+        Subtract => each(a, b, |a, b| (a - b).max(0.)),
+        Divide => each(a, b, |a, b| {
+            if b <= 0. {
+                f32::from(a > 0.)
+            } else {
+                (a / b).min(1.)
+            }
+        }),
+        Hue => set_lum(set_sat(b, sat_of(a)), lum(a)),
+        Saturation => set_lum(set_sat(a, sat_of(b)), lum(a)),
+        Color => set_lum(b, lum(a)),
+        Luminosity => set_lum(a, lum(b)),
     }
 }
 
-fn composite(img: &mut Work, top: &Work, mode: &str, opacity: f32, mask: Option<&[f32]>, cover: Option<&[f32]>) {
+/// The part of a layer that `blendIf` leaves, from the brightness of the
+/// layer and of the picture below.
+struct BlendIf {
+    channel: usize,
+    this: [f32; 2],
+    under: [f32; 2],
+    soft: f32,
+}
+impl BlendIf {
+    fn new(v: &Value) -> Option<Self> {
+        let n = |k: &str, def: f64| number(v, k, 0., 255., def) as f32 / 255.;
+        let out = BlendIf {
+            channel: match v["channel"].as_str() {
+                Some("red") => 0,
+                Some("green") => 1,
+                Some("blue") => 2,
+                _ => 3,
+            },
+            this: [n("thisLow", 0.), n("thisHigh", 255.)],
+            under: [n("underLow", 0.), n("underHigh", 255.)],
+            soft: n("soft", 20.).max(1. / 255.),
+        };
+        (out.this != [0., 1.] || out.under != [0., 1.]).then_some(out)
+    }
+    fn keep(&self, under: [f32; 3], this: [f32; 3]) -> f32 {
+        let band = |c: [f32; 3], [low, high]: [f32; 2]| {
+            let v = if self.channel == 3 {
+                lum(c)
+            } else {
+                c[self.channel]
+            };
+            let up = if low > 0. {
+                smooth(low - self.soft, low, v)
+            } else {
+                1.
+            };
+            let down = if high < 1. {
+                1. - smooth(high, high + self.soft, v)
+            } else {
+                1.
+            };
+            up * down
+        };
+        band(this, self.this) * band(under, self.under)
+    }
+}
+
+fn composite(
+    img: &mut Work,
+    top: &Work,
+    mode: Blend,
+    opacity: f32,
+    cover: Option<&[f32]>,
+    only: Option<&BlendIf>,
+) {
     let top = top.as_raw();
-    img.as_mut().par_chunks_exact_mut(3).enumerate().for_each(|(i, p)| {
-        let k = opacity * mask.map_or(1., |m| m[i]) * cover.map_or(1., |c| c[i]);
-        if k <= 0. {
-            return;
+    let w = img.width() as usize;
+    img.as_mut()
+        .par_chunks_exact_mut(3)
+        .enumerate()
+        .for_each(|(i, p)| {
+            let mut k = opacity * cover.map_or(1., |c| c[i]);
+            if k <= 0. {
+                return;
+            }
+            let a = [p[0], p[1], p[2]].map(|v| (v / FULL).clamp(0., 1.));
+            let b = [top[3 * i], top[3 * i + 1], top[3 * i + 2]].map(|v| (v / FULL).clamp(0., 1.));
+            if let Some(only) = only {
+                k *= only.keep(a, b);
+            }
+            if mode == Blend::Dissolve {
+                // Whole pixels, scattered as densely as the layer is strong.
+                k = f32::from(fx::tools::hash((i % w) as i32, (i / w) as i32, 4241) < k);
+            }
+            let r = blend_px(mode, a, b);
+            for c in 0..3 {
+                p[c] = limit((a[c] + (r[c] - a[c]) * k) * FULL);
+            }
+        });
+}
+
+/// What every layer needs while the list is worked through.
+struct Stack<'a> {
+    all: &'a [Value],
+    /// The photo before the first layer, which masks sample.
+    base: &'a Work,
+    print: u64,
+    sources: &'a Sources,
+    view: Option<usize>,
+}
+
+impl Stack<'_> {
+    /// The layers directly inside `parent`; at the top also those whose group
+    /// is gone.
+    fn inside(&self, parent: Option<&str>) -> Vec<usize> {
+        let group = |id: &str| {
+            self.all
+                .iter()
+                .any(|l| l["kind"] == "group" && l["id"] == id)
+        };
+        (0..self.all.len())
+            .filter(|&i| {
+                let l = &self.all[i];
+                let own = l["parent"].as_str().filter(|p| group(p) && l["id"] != *p);
+                own == parent
+            })
+            .collect()
+    }
+
+    fn mask(&self, i: usize) -> Result<Option<Arc<Vec<f32>>>> {
+        layer_mask(self.base, self.print, &self.all[i]["mask"])
+    }
+
+    /// Lay the layers in `parent` over `img`, bottom first. `seen` collects
+    /// how much of each pixel they cover, for a group that mixes as a whole;
+    /// adjustments then only reach what the group itself has drawn.
+    fn run(
+        &self,
+        img: &mut Work,
+        parent: Option<&str>,
+        mut seen: Option<&mut Vec<f32>>,
+        depth: usize,
+    ) -> Result<()> {
+        let list = self.inside(parent);
+        let n = (img.width() * img.height()) as usize;
+        // What the last layer that is not clipped covers.
+        let mut below: Option<Arc<Vec<f32>>> = None;
+        let mut below_shown = true;
+        for (at, &i) in list.iter().enumerate() {
+            let l = &self.all[i];
+            // Its mask is shown over the finished picture instead.
+            if self.view == Some(i) {
+                continue;
+            }
+            let clip = flag(l, "clip") && at > 0;
+            let opacity = number(l, "opacity", 0., 100., 100.) as f32 / 100.;
+            let hidden = flag(l, "hidden") || opacity <= 0.;
+            if !clip {
+                below = None;
+                below_shown = !hidden;
+            }
+            if hidden || clip && !below_shown {
+                continue;
+            }
+            let (width, height) = img.dimensions();
+            let mut drawn: Option<Vec<f32>> = None;
+            let mut mode = Blend::named(l["blend"].as_str().unwrap_or("normal"));
+            let mut adjusts = false;
+            let top = match l["kind"].as_str().unwrap_or_default() {
+                "adjust" => {
+                    adjusts = true;
+                    let mut top = img.clone();
+                    adjust(&mut top, &l["adjust"])?;
+                    top
+                }
+                "effect" => {
+                    adjusts = true;
+                    let Some(top) = fx::run(img, &l["effect"], self.sources)? else {
+                        continue;
+                    };
+                    top
+                }
+                "fill" => fill(width, height, &l["fill"]),
+                "image" => {
+                    let Some(src) = l["image"]["asset"]
+                        .as_str()
+                        .and_then(|id| self.sources.get(id))
+                    else {
+                        continue;
+                    };
+                    if src.width() == 0 || src.height() == 0 {
+                        continue;
+                    }
+                    let (top, cover) = place(width, height, src, &l["image"]);
+                    drawn = Some(cover);
+                    top
+                }
+                "group" if depth < MAX_DEPTH => {
+                    let mut top = img.clone();
+                    if matches!(l["blend"].as_str(), None | Some("pass")) {
+                        // Passing through: the group's layers mix one by one.
+                        mode = Blend::Normal;
+                        self.run(&mut top, l["id"].as_str(), None, depth + 1)?;
+                    } else {
+                        let mut cover = vec![0.; n];
+                        self.run(&mut top, l["id"].as_str(), Some(&mut cover), depth + 1)?;
+                        // Take the picture below out again to get the group's own colours.
+                        let under = img.as_raw();
+                        top.as_mut()
+                            .par_chunks_exact_mut(3)
+                            .enumerate()
+                            .for_each(|(j, p)| {
+                                let a = cover[j];
+                                if a > 0.002 && a < 1. {
+                                    for c in 0..3 {
+                                        p[c] = limit((p[c] - under[3 * j + c] * (1. - a)) / a);
+                                    }
+                                }
+                            });
+                        drawn = Some(cover);
+                    }
+                    top
+                }
+                _ => continue,
+            };
+            // Where the layer is: its pixels, its mask, the layer it is clipped
+            // to, and for adjustments what the group has drawn so far.
+            let mut cover: Option<Arc<Vec<f32>>> = drawn.map(Arc::new);
+            let mut limit_to = |m: &[f32]| {
+                cover = Some(match cover.take() {
+                    None => Arc::new(m.to_vec()),
+                    Some(mut c) => {
+                        Arc::make_mut(&mut c)
+                            .par_iter_mut()
+                            .zip(m.par_iter())
+                            .for_each(|(a, b)| *a *= b);
+                        c
+                    }
+                });
+            };
+            if let Some(m) = self.mask(i)? {
+                limit_to(&m);
+            }
+            if clip && let Some(m) = &below {
+                limit_to(m);
+            }
+            if adjusts && let Some(m) = &seen {
+                limit_to(m);
+            }
+            let style = l["style"]
+                .as_object()
+                .filter(|s| s.values().any(|v| v["off"] != true));
+            let shape = style.map(|_| Shape {
+                w: width as usize,
+                h: height as usize,
+                v: cover.as_ref().map_or_else(|| vec![1.; n], |c| c.to_vec()),
+            });
+            let before = (seen.is_some() && shape.is_some()).then(|| img.clone());
+            if let Some(shape) = &shape {
+                fx::under(img, shape, &l["style"], opacity);
+            }
+            let only = BlendIf::new(&l["blendIf"]);
+            let fill_opacity = number(l, "fillOpacity", 0., 100., 100.) as f32 / 100.;
+            composite(
+                img,
+                &top,
+                mode,
+                opacity * fill_opacity,
+                cover.as_ref().map(|c| c.as_slice()),
+                only.as_ref(),
+            );
+            if let Some(shape) = &shape {
+                fx::over(img, shape, &l["style"], opacity);
+            }
+            if let Some(seen) = seen.as_deref_mut().filter(|_| !adjusts) {
+                let changed = before.as_ref().map(|b| b.as_raw());
+                let now = img.as_raw();
+                seen.par_iter_mut().enumerate().for_each(|(j, s)| {
+                    let mut k =
+                        opacity * fill_opacity.max(0.) * cover.as_ref().map_or(1., |c| c[j]);
+                    if let Some(old) = changed {
+                        // Shadows and lines reach beyond the layer.
+                        let d = (0..3)
+                            .map(|c| (now[3 * j + c] - old[3 * j + c]).abs())
+                            .fold(0., f32::max);
+                        k = k.max((d / FULL * 4.).min(1.) * opacity);
+                    }
+                    *s = 1. - (1. - *s) * (1. - k);
+                });
+            }
+            let next_clipped = list
+                .get(at + 1)
+                .is_some_and(|&j| flag(&self.all[j], "clip"));
+            if !clip && next_clipped {
+                below = Some(cover.unwrap_or_else(|| Arc::new(vec![1.; n])));
+            }
         }
-        let a = [p[0], p[1], p[2]].map(|v| (v / FULL).clamp(0., 1.));
-        let b = [top[3 * i], top[3 * i + 1], top[3 * i + 2]].map(|v| (v / FULL).clamp(0., 1.));
-        let r = blend_px(mode, a, b);
-        for c in 0..3 {
-            p[c] = limit((a[c] + (r[c] - a[c]) * k) * FULL);
-        }
-    });
+        Ok(())
+    }
 }
 
 /// Composite every visible layer over `img`, bottom first. An image layer
 /// whose photo is missing from `sources` is skipped.
-pub(crate) fn apply(img: &mut Work, settings: &Value, inspect: i32, sources: &Sources) -> Result<()> {
+pub(crate) fn apply(
+    img: &mut Work,
+    settings: &Value,
+    inspect: i32,
+    sources: &Sources,
+) -> Result<()> {
     if is_noop(settings, inspect) {
         return Ok(());
     }
@@ -548,52 +1010,25 @@ pub(crate) fn apply(img: &mut Work, settings: &Value, inspect: i32, sources: &So
         .contains(&inspect)
         .then(|| (inspect - VIEW) as usize);
     let base = img.clone();
-    let print = fingerprint(&base);
-    let (w, h) = img.dimensions();
-    for (i, l) in all.iter().enumerate() {
-        if view == Some(i) {
-            let mask = layer_mask(&base, print, &l["mask"])?;
-            img.as_mut().par_chunks_exact_mut(3).enumerate().for_each(|(j, p)| {
+    let stack = Stack {
+        all,
+        base: &base,
+        print: fingerprint(&base),
+        sources,
+        view,
+    };
+    stack.run(img, None, None, 0)?;
+    if let Some(i) = view {
+        let mask = stack.mask(i)?;
+        img.as_mut()
+            .par_chunks_exact_mut(3)
+            .enumerate()
+            .for_each(|(j, p)| {
                 let a = 0.55 * mask.as_ref().map_or(1., |m| m[j]);
                 for (c, red) in [FULL, 7500., 7500.].into_iter().enumerate() {
                     p[c] = limit(p[c] * (1. - a) + red * a);
                 }
             });
-            continue;
-        }
-        let opacity = number(l, "opacity", 0., 100., 100.) as f32 / 100.;
-        if flag(l, "hidden") || opacity <= 0. {
-            continue;
-        }
-        let (top, cover) = match l["kind"].as_str().unwrap_or_default() {
-            "adjust" => {
-                let mut top = img.clone();
-                adjust(&mut top, &l["adjust"])?;
-                (top, None)
-            }
-            "fill" => (fill(w, h, &l["fill"]), None),
-            "image" => {
-                let Some(src) = l["image"]["asset"].as_str().and_then(|id| sources.get(id)) else {
-                    continue;
-                };
-                if src.width() == 0 || src.height() == 0 {
-                    continue;
-                }
-                let (top, cover) = place(w, h, src, &l["image"]);
-                (top, Some(cover))
-            }
-            _ => continue,
-        };
-        let mask = layer_mask(&base, print, &l["mask"])?;
-        let mode = l["blend"].as_str().unwrap_or("normal");
-        composite(
-            img,
-            &top,
-            mode,
-            opacity,
-            mask.as_deref().map(Vec::as_slice),
-            cover.as_deref(),
-        );
     }
     Ok(())
 }
@@ -663,13 +1098,32 @@ mod tests {
         validate_layers(&ok).unwrap();
         for bad in [
             json!([{"kind":"paint"}]),
-            json!([{"kind":"adjust","blend":"dissolve"}]),
+            json!([{"kind":"adjust","blend":"melt"}]),
+            json!([{"kind":"adjust","blend":"pass"}]),
             json!([{"kind":"adjust","adjust":{"exposure":9}}]),
             json!([{"kind":"fill","fill":{"color":"red"}}]),
             json!([{"kind":"adjust","mask":{"parts":[{"kind":"nope"}]}}]),
             json!([{"kind":"adjust","extra":1}]),
         ] {
             assert!(validate_layers(&bad).is_err(), "{bad}");
+        }
+    }
+
+    /// The view of a mask is seen wherever the layer stands.
+    #[test]
+    fn a_mask_inside_a_group_can_be_viewed() {
+        for blend in ["pass", "multiply"] {
+            let mut img = frame(20, 10, |_, _| [0.4; 3]);
+            let s = json!({"layers":[
+                {"id":"g","kind":"group","blend":blend,"hidden":blend == "pass"},
+                {"kind":"fill","parent":"g","fill":{"color":"#0000ff"},
+                    "mask":{"parts":[{"kind":"rect","box":[0,0,0.5,1],"feather":0}]}},
+                {"kind":"fill","opacity":1,"fill":{"color":"#00ff00"}}]});
+            apply(&mut img, &s, VIEW + 1, &Sources::new()).unwrap();
+            let left = img.get_pixel(2, 5).0.map(|v| v / FULL);
+            let right = img.get_pixel(17, 5).0.map(|v| v / FULL);
+            assert!(left[0] > 0.65 && left[2] < 0.3, "{blend} {left:?}");
+            assert!((right[0] - 0.4).abs() < 0.02, "{blend} {right:?}");
         }
     }
 
@@ -702,17 +1156,186 @@ mod tests {
     fn blend_modes() {
         let a = [0.5, 0.2, 0.8];
         let b = [0.4, 0.6, 0.1];
-        assert_eq!(blend_px("normal", a, b), b);
-        let m = blend_px("multiply", a, b);
-        assert!((m[0] - 0.2).abs() < 1e-6);
-        let s = blend_px("screen", a, b);
-        assert!((s[0] - 0.7).abs() < 1e-6);
-        for mode in BLENDS {
-            let r = blend_px(mode, a, b);
-            assert!(r.iter().all(|v| (-1e-4..=1.0001).contains(v)), "{mode} {r:?}");
+        assert_eq!(blend_px(Blend::Normal, a, b), b);
+        let near = |mode, want: f32| {
+            let got = blend_px(mode, a, b)[0];
+            assert!((got - want).abs() < 1e-6, "{mode:?} {got}");
+        };
+        near(Blend::Multiply, 0.2);
+        near(Blend::Screen, 0.7);
+        near(Blend::ColorDodge, 0.5 / 0.6);
+        near(Blend::LinearBurn, 0.);
+        near(Blend::LinearLight, 0.3);
+        near(Blend::Exclusion, 0.5);
+        near(Blend::Subtract, 0.1);
+        let mut kinds = vec![];
+        for name in fx::blends() {
+            let mode = Blend::named(name);
+            assert!(!kinds.contains(&mode), "{name} is not known");
+            kinds.push(mode);
+            for a in [a, [0., 1., 0.5]] {
+                for b in [b, [1., 0., 0.5]] {
+                    let r = blend_px(mode, a, b);
+                    assert!(
+                        r.iter().all(|v| (-1e-4..=1.0001).contains(v)),
+                        "{mode:?} {r:?}"
+                    );
+                }
+            }
         }
-        let l = blend_px("luminosity", a, b);
+        let l = blend_px(Blend::Luminosity, a, b);
         assert!((lum(l) - lum(b)).abs() < 1e-4);
+    }
+
+    fn run(img: &mut Work, layers: Value) {
+        validate_layers(&layers).unwrap();
+        apply(img, &json!({ "layers": layers }), -1, &Sources::new()).unwrap();
+    }
+    fn at(img: &Work, x: u32, y: u32) -> [f32; 3] {
+        img.get_pixel(x, y).0.map(|v| v / FULL)
+    }
+
+    #[test]
+    fn effect_layers_work_like_other_layers() {
+        let mut img = frame(20, 10, |_, _| [0.2, 0.4, 0.6]);
+        run(
+            &mut img,
+            json!([{"kind":"effect","effect":{"type":"invert"},"opacity":50,
+            "mask":{"parts":[{"kind":"rect","box":[0,0,0.5,1],"feather":0}]}}]),
+        );
+        assert!((at(&img, 2, 5)[0] - 0.5).abs() < 1e-3);
+        assert!((at(&img, 17, 5)[0] - 0.2).abs() < 1e-3);
+    }
+
+    #[test]
+    fn clipped_layers_stay_on_the_layer_below() {
+        let half = json!({"parts":[{"kind":"rect","box":[0,0,0.5,1],"feather":0}]});
+        let mut img = frame(20, 10, |_, _| [0.2; 3]);
+        run(
+            &mut img,
+            json!([{"kind":"fill","fill":{"color":"#ff0000"},"mask":half},
+            {"kind":"fill","fill":{"color":"#0000ff"},"clip":true}]),
+        );
+        assert!(at(&img, 2, 5)[2] > 0.99 && (at(&img, 17, 5)[2] - 0.2).abs() < 1e-3);
+        // Without the layer below, the clipped one is gone too.
+        let mut img = frame(20, 10, |_, _| [0.2; 3]);
+        run(
+            &mut img,
+            json!([{"kind":"fill","fill":{"color":"#ff0000"},"hidden":true},
+            {"kind":"fill","fill":{"color":"#0000ff"},"clip":true}]),
+        );
+        assert!((at(&img, 2, 5)[2] - 0.2).abs() < 1e-3);
+    }
+
+    #[test]
+    fn groups_mix_as_a_whole() {
+        let half = json!({"parts":[{"kind":"rect","box":[0,0,0.5,1],"feather":0}]});
+        let list = |blend: &str| {
+            json!([{"kind":"fill","fill":{"color":"#808080"},"mask":half,"parent":"g"},
+                {"kind":"effect","effect":{"type":"invert"},"parent":"g"},
+                {"kind":"group","id":"g","opacity":50,"blend":blend}])
+        };
+        // Passing through, the inversion also reaches the photo itself.
+        let mut img = frame(20, 10, |_, _| [0.2; 3]);
+        run(&mut img, list("pass"));
+        assert!(
+            (at(&img, 17, 5)[0] - 0.5).abs() < 1e-3,
+            "{:?}",
+            at(&img, 17, 5)
+        );
+        // On its own, the group only changes what it has drawn.
+        let mut img = frame(20, 10, |_, _| [0.2; 3]);
+        run(&mut img, list("normal"));
+        assert!((at(&img, 17, 5)[0] - 0.2).abs() < 1e-3);
+        assert!(
+            (at(&img, 2, 5)[0] - 0.35).abs() < 0.01,
+            "{:?}",
+            at(&img, 2, 5)
+        );
+        // Hiding the group hides its layers, and a missing group sets them free.
+        let mut img = frame(20, 10, |_, _| [0.2; 3]);
+        let mut hidden = list("normal");
+        hidden[2]["hidden"] = json!(true);
+        run(&mut img, hidden);
+        assert!((at(&img, 2, 5)[0] - 0.2).abs() < 1e-3);
+        let mut img = frame(20, 10, |_, _| [0.2; 3]);
+        run(
+            &mut img,
+            json!([{"kind":"fill","fill":{"color":"#ffffff"},"parent":"gone"}]),
+        );
+        assert!(at(&img, 2, 5)[0] > 0.99);
+        // Groups that contain each other do not hang.
+        let mut img = frame(4, 4, |_, _| [0.2; 3]);
+        run(
+            &mut img,
+            json!([{"kind":"group","id":"a","parent":"b"},{"kind":"group","id":"b","parent":"a"},
+            {"kind":"fill","fill":{"color":"#ffffff"}}]),
+        );
+        assert!(at(&img, 2, 2)[0] > 0.99);
+    }
+
+    #[test]
+    fn blend_if_and_fill_opacity() {
+        let mut img = frame(20, 10, |x, _| if x < 10 { [0.1; 3] } else { [0.8; 3] });
+        run(
+            &mut img,
+            json!([{"kind":"fill","fill":{"color":"#ff0000"},"blendIf":{"underLow":128,"soft":10}}]),
+        );
+        assert!((at(&img, 2, 5)[0] - 0.1).abs() < 1e-3 && at(&img, 17, 5)[0] > 0.99);
+        let mut img = frame(40, 40, |_, _| [0.5; 3]);
+        run(
+            &mut img,
+            json!([{"kind":"fill","fill":{"color":"#ff0000"},"fillOpacity":0,
+            "mask":{"parts":[{"kind":"rect","box":[0.25,0.25,0.75,0.75],"feather":0}]},
+            "style":{"stroke":{"size":100,"color":"#00ff00"},"shadow":{"off":true}}}]),
+        );
+        // Only the line around the layer is drawn: 100/2000 of 40 pixels.
+        assert_eq!(at(&img, 20, 20), [0.5; 3]);
+        assert!(at(&img, 9, 20)[1] > 0.9, "{:?}", at(&img, 9, 20));
+        assert!((at(&img, 2, 20)[1] - 0.5).abs() < 1e-3);
+    }
+
+    #[test]
+    fn styles_follow_the_outline() {
+        let square = json!({"parts":[{"kind":"rect","box":[0.3,0.3,0.7,0.7],"feather":0}]});
+        for id in [
+            "shadow",
+            "innerShadow",
+            "outerGlow",
+            "innerGlow",
+            "bevel",
+            "satin",
+            "colorOverlay",
+            "gradientOverlay",
+            "patternOverlay",
+            "stroke",
+        ] {
+            let mut img = frame(200, 200, |_, _| [0.5; 3]);
+            let mut style = json!({});
+            style[id] = json!({"size": 100});
+            if matches!(id, "colorOverlay" | "gradientOverlay" | "patternOverlay") {
+                style[id] = json!({});
+            }
+            run(
+                &mut img,
+                json!([{"kind":"fill","fill":{"color":"#808080"},"mask":square,"style":style}]),
+            );
+            let change = |x0: u32, x1: u32| {
+                (x0..x1)
+                    .flat_map(|x| (95..105).map(move |y| (x, y)))
+                    .flat_map(|(x, y)| at(&img, x, y))
+                    .map(|v| (v - 0.5).abs())
+                    .fold(0., f32::max)
+            };
+            let (outside, inside) = (change(45, 58), change(62, 138));
+            let outer = matches!(id, "shadow" | "outerGlow" | "stroke");
+            assert_eq!(outside > 0.02, outer, "{id} outside {outside}");
+            assert_eq!(inside > 0.02, !outer, "{id} inside {inside}");
+            assert!(
+                img.as_raw().iter().all(|v| (0. ..=FULL).contains(v)),
+                "{id}"
+            );
+        }
     }
 
     #[test]
@@ -721,7 +1344,11 @@ mod tests {
         let s = json!({"layers":[{"kind":"fill","opacity":50,"fill":{"color":"#ffffff"}}]});
         apply(&mut img, &s, -1, &Sources::new()).unwrap();
         assert!((img.get_pixel(3, 3).0[1] / FULL - 0.5).abs() < 1e-3);
-        let g = fill(10, 1, &json!({"color":"#000000","color2":"#ffffff","angle":0}));
+        let g = fill(
+            10,
+            1,
+            &json!({"color":"#000000","color2":"#ffffff","angle":0}),
+        );
         assert!(g.get_pixel(0, 0).0[0] < g.get_pixel(9, 0).0[0]);
     }
 

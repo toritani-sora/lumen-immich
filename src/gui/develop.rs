@@ -6,6 +6,8 @@ use gpui::{
     AnyElement, ClickEvent, Context, PathBuilder, SharedString, Window, canvas, div, point,
     prelude::*, px, rgb, rgba,
 };
+use gpui_component::Sizable;
+use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::slider::{Slider, SliderEvent, SliderState};
 use serde_json::{Map, Value as V, json};
 
@@ -36,14 +38,17 @@ pub(super) const PROFILES: [(&str, &str); 22] = [
 const BANDS: [u32; 8] = [
     0xff4b46, 0xff9337, 0xf8d939, 0x76c449, 0x41d4ca, 0x4394ff, 0x9c6eff, 0xed5abd,
 ];
+/// Where each band of the mixer sits on the colour wheel.
+pub(super) const BAND_HUES: [f32; 8] = [0., 30., 60., 120., 180., 240., 270., 300.];
 #[allow(dead_code)] // for the band tooltips
 const BAND_NAMES: [&str; 8] = ["赤", "オレンジ", "黄", "緑", "水色", "青", "紫", "マゼンタ"];
-const GROUPS: [(&str, &str); 11] = [
+const GROUPS: [(&str, &str); 12] = [
     ("light", "ライト"),
     ("color", "カラー"),
     ("mixer", "カラーミキサー"),
     ("point", "ポイントカラー"),
     ("grading", "カラーグレーディング"),
+    ("calibration", "キャリブレーション"),
     ("effects", "効果"),
     ("glow", "光彩"),
     ("detail", "ディテール"),
@@ -76,6 +81,23 @@ fn group_keys(id: &str) -> Vec<String> {
             "redCurve",
             "greenCurve",
             "blueCurve",
+            "paraShadows",
+            "paraDarks",
+            "paraLights",
+            "paraHighlights",
+            "paraSplitShadows",
+            "paraSplitMid",
+            "paraSplitHighlights",
+            "curveSaturation",
+        ],
+        "calibration" => &[
+            "calShadowsTint",
+            "calRedHue",
+            "calRedSat",
+            "calGreenHue",
+            "calGreenSat",
+            "calBlueHue",
+            "calBlueSat",
         ],
         "color" => &["temp", "tempKelvin", "tint", "vibrance", "saturation"],
         "point" => &["pointColors"],
@@ -88,6 +110,8 @@ fn group_keys(id: &str) -> Vec<String> {
             "vignetteMidpoint",
             "vignetteFeather",
             "vignetteRoundness",
+            "vignetteHighlights",
+            "vignetteStyle",
             "grain",
             "grainSize",
             "grainRoughness",
@@ -101,15 +125,28 @@ fn group_keys(id: &str) -> Vec<String> {
             "sharpenDetail",
             "sharpenMasking",
             "noise",
+            "noiseDetail",
+            "noiseContrast",
             "colorNoise",
+            "colorNoiseDetail",
+            "colorNoiseSmooth",
         ],
         "optics" => &[
             "removeCA",
             "lensProfile",
             "distortion",
             "vignetting",
+            "vignettingMidpoint",
             "caRed",
             "caBlue",
+            "profileDistortion",
+            "profileVignetting",
+            "defringePurple",
+            "defringePurpleLow",
+            "defringePurpleHigh",
+            "defringeGreen",
+            "defringeGreenLow",
+            "defringeGreenHigh",
         ],
         "blur" => &[
             "blur",
@@ -120,6 +157,8 @@ fn group_keys(id: &str) -> Vec<String> {
             "focusShape",
         ],
         "geometry" => &[
+            "upright",
+            "constrainCrop",
             "vertical",
             "horizontal",
             "aspect",
@@ -198,8 +237,10 @@ pub(super) fn decimals(step: f32) -> usize {
         0
     } else if step >= 0.1 {
         1
-    } else {
+    } else if step >= 0.01 {
         2
+    } else {
+        3
     }
 }
 
@@ -212,6 +253,16 @@ pub(super) struct Spec {
     max: f32,
     step: f32,
     def: f32,
+}
+
+impl Spec {
+    /// One slider state each: effects use the same keys with other ranges.
+    fn id(&self) -> String {
+        format!(
+            "{}|{}|{}|{}|{}",
+            self.key, self.def, self.min, self.max, self.step
+        )
+    }
 }
 
 pub(super) fn spec(
@@ -276,7 +327,7 @@ impl Lumen {
     }
 
     /// Puts every slider at the value of the photo on screen.
-    pub(super) fn sync_sliders(&self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn sync_sliders(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         for (key, def, state) in self
             .sliders
             .values()
@@ -286,6 +337,7 @@ impl Lumen {
             let v = self.value(&key, def);
             state.update(cx, |s, cx| s.set_value(v, window, cx));
         }
+        self.sync_color(window, cx);
     }
 
     /// One complete change, such as a button press: one undo step.
@@ -414,6 +466,74 @@ impl Lumen {
         cx.notify();
     }
 
+    /// Puts back the default of a slider inside a layer, a mask part or a
+    /// point colour. False for the other sliders.
+    fn reset_nested(&mut self, s: &Spec) -> bool {
+        if let Some((section, field)) = super::layers::parse_layer_key(&s.key) {
+            self.begin();
+            self.layer_put(section, field, V::Null);
+        } else if let Some((i, field)) = super::masks::parse_mask_key(&s.key) {
+            self.begin();
+            self.mask_put(i, field, json!(s.def));
+        } else if let Some((i, field)) = super::point_color::parse_point_key(&s.key) {
+            self.begin();
+            self.point_put(i, field, s.def as f64, s.def as f64);
+        } else {
+            return false;
+        }
+        true
+    }
+
+    /// Opens a field in place of a slider's value, to type a number.
+    fn type_value(&mut self, s: &Spec, window: &mut Window, cx: &mut Context<Self>) {
+        let v = self.value(&s.key, s.def);
+        let shown = format!("{v:.*}", decimals(s.step));
+        let input = cx.new(|cx| {
+            let mut input = InputState::new(window, cx);
+            input.set_value(shown, window, cx);
+            input.select_all(window, cx);
+            input.focus(window, cx);
+            input
+        });
+        let (id, s) = (s.id(), s.clone());
+        cx.subscribe_in(
+            &input,
+            window,
+            move |v, input, ev: &InputEvent, window, cx| {
+                let entered = matches!(ev, InputEvent::PressEnter { .. });
+                if !entered && !matches!(ev, InputEvent::Blur) {
+                    return;
+                }
+                if v.number.as_ref().is_none_or(|n| n.1 != *input) {
+                    return;
+                }
+                v.number = None;
+                if entered {
+                    window.focus(&v.focus, cx);
+                }
+                let text = input.read(cx).value().trim().replace(['＋', '+'], "");
+                if let Ok(n) = text.parse::<f32>()
+                    && n.is_finite()
+                    && (n - v.value(&s.key, s.def)).abs() > s.step / 4.
+                {
+                    let n = n.clamp(s.min, s.max);
+                    v.on_slider(&s, &SliderEvent::Release(n.into()), cx);
+                    v.sync_sliders(window, cx);
+                }
+                cx.notify();
+            },
+        )
+        .detach();
+        self.number = Some((id, input));
+        cx.notify();
+    }
+
+    pub(super) fn number_focused(&self, window: &Window, cx: &gpui::App) -> bool {
+        self.number
+            .as_ref()
+            .is_some_and(|n| gpui::Focusable::focus_handle(n.1.read(cx), cx).is_focused(window))
+    }
+
     /// The slider alone, with no name or value above it.
     pub(super) fn bare_slider(&mut self, s: Spec, cx: &mut Context<Self>) -> AnyElement {
         let state = self.slider_state(&s, cx);
@@ -421,7 +541,7 @@ impl Lumen {
     }
 
     fn slider_state(&mut self, s: &Spec, cx: &mut Context<Self>) -> gpui::Entity<SliderState> {
-        let id = format!("{}|{}", s.key, s.def);
+        let id = s.id();
         match self.sliders.get(&id) {
             Some((state, _, _)) => state.clone(),
             None => {
@@ -446,7 +566,7 @@ impl Lumen {
     }
 
     pub(super) fn slider(&mut self, s: Spec, cx: &mut Context<Self>) -> AnyElement {
-        let id = format!("{}|{}", s.key, s.def);
+        let id = s.id();
         let state = self.slider_state(&s, cx);
         let v = self.value(&s.key, s.def);
         let shown = match decimals(s.step) {
@@ -455,7 +575,12 @@ impl Lumen {
             d if s.min < 0. => format!("{v:+.d$}"),
             d => format!("{v:.d$}"),
         };
-        let reset = s.clone();
+        let (reset, typed) = (s.clone(), s.clone());
+        let typing = self
+            .number
+            .as_ref()
+            .filter(|n| n.0 == id)
+            .map(|n| n.1.clone());
         div()
             .flex()
             .flex_col()
@@ -477,15 +602,27 @@ impl Lumen {
                         };
                         d.child(dial_gauge(turn)).text_color(rgb(TEXT()))
                     })
-                    .child(
-                        div()
+                    .child(match typing {
+                        Some(input) => div()
+                            .w(px(76.))
+                            .child(Input::new(&input).xsmall())
+                            .into_any_element(),
+                        None => div()
+                            .id(SharedString::from(format!("value-{id}")))
+                            .cursor_text()
                             .text_color(rgb(if super::theme::STYLE_NOW() == super::theme::DIAL {
                                 super::theme::HIGHLIGHT()
                             } else {
                                 DIM()
                             }))
-                            .child(shown),
-                    )
+                            .hover(|s| s.text_color(rgb(TEXT())))
+                            .child(shown)
+                            .on_click(cx.listener(move |v, _, window, cx| {
+                                cx.stop_propagation();
+                                v.type_value(&typed, window, cx);
+                            }))
+                            .into_any_element(),
+                    })
                     // Double-click the name to reset, as in the browser.
                     .on_click(cx.listener(move |v, ev: &ClickEvent, window, cx| {
                         if ev.click_count() < 2 {
@@ -494,6 +631,12 @@ impl Lumen {
                         if super::grade::parse_grade_key(&reset.key).is_some() {
                             v.begin();
                             v.grade_put(&reset.key, reset.def as f64);
+                            v.sync_sliders(window, cx);
+                            v.commit(reset.name);
+                            cx.notify();
+                            return;
+                        }
+                        if v.reset_nested(&reset) {
                             v.sync_sliders(window, cx);
                             v.commit(reset.name);
                             cx.notify();
@@ -526,8 +669,24 @@ impl Lumen {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let on = self.flag(key);
+        self.tick(key.into(), label, on, cx, move |v, window, cx| {
+            v.patch(label, window, cx, |e| {
+                e.insert(key.into(), json!(!on));
+            })
+        })
+    }
+
+    /// A check box with its label.
+    pub(super) fn tick(
+        &mut self,
+        id: String,
+        label: &'static str,
+        on: bool,
+        cx: &mut Context<Self>,
+        f: impl Fn(&mut Lumen, &mut Window, &mut Context<Lumen>) + 'static,
+    ) -> AnyElement {
         div()
-            .id(SharedString::from(format!("check-{key}")))
+            .id(SharedString::from(format!("check-{id}")))
             .flex()
             .flex_row()
             .items_center()
@@ -549,11 +708,7 @@ impl Lumen {
                     .when(on, |d| d.child("✓")),
             )
             .child(label)
-            .on_click(cx.listener(move |v, _, window, cx| {
-                v.patch(label, window, cx, |e| {
-                    e.insert(key.into(), json!(!on));
-                });
-            }))
+            .on_click(cx.listener(move |v, _, window, cx| f(v, window, cx)))
             .into_any_element()
     }
 
@@ -567,12 +722,38 @@ impl Lumen {
         cx: &mut Context<Self>,
         pick: impl Fn(&mut Lumen, &'static str, &mut Window, &mut Context<Lumen>) + Clone + 'static,
     ) -> AnyElement {
-        let open = self.open_list == Some(id);
+        let values: Vec<&'static str> = items.iter().map(|i| i.0).collect();
+        self.list_any(
+            id.into(),
+            label.into(),
+            current,
+            items.iter().map(|&(v, n)| (v.into(), n.into())).collect(),
+            cx,
+            move |v, value, window, cx| {
+                if let Some(value) = values.iter().find(|x| **x == value) {
+                    pick(v, value, window, cx)
+                }
+            },
+        )
+    }
+
+    /// The same list for choices that are not known when the app is built.
+    pub(super) fn list_any(
+        &mut self,
+        id: SharedString,
+        label: SharedString,
+        current: &str,
+        items: Vec<(SharedString, SharedString)>,
+        cx: &mut Context<Self>,
+        pick: impl Fn(&mut Lumen, &str, &mut Window, &mut Context<Lumen>) + Clone + 'static,
+    ) -> AnyElement {
+        let open = self.open_list.as_ref() == Some(&id);
         let shown = items
             .iter()
-            .find(|(v, _)| *v == current)
-            .map(|(_, n)| *n)
-            .unwrap_or("");
+            .find(|(v, _)| v == current)
+            .map(|(_, n)| n.clone())
+            .unwrap_or_default();
+        let toggle = id.clone();
         let mut col = div().flex().flex_col().py_1().child(
             div()
                 .id(SharedString::from(format!("list-{id}")))
@@ -586,16 +767,15 @@ impl Lumen {
                         .px_2()
                         .py(px(2.))
                         .rounded_md()
-                        .bg(rgb(super::BTN()))
+                        .when(super::theme::STYLE_NOW() == super::theme::GLASS, |d| {
+                            d.rounded_full().px_3()
+                        })
+                        .bg(super::theme::control_colors(false).0)
                         .cursor_pointer()
                         .child(format!("{shown}  {}", if open { "▴" } else { "▾" })),
                 )
                 .on_click(cx.listener(move |v, _, _, cx| {
-                    v.open_list = if v.open_list == Some(id) {
-                        None
-                    } else {
-                        Some(id)
-                    };
+                    v.open_list = (v.open_list.as_ref() != Some(&toggle)).then(|| toggle.clone());
                     cx.notify();
                 })),
         );
@@ -608,18 +788,17 @@ impl Lumen {
                 .mt_1()
                 .p_1()
                 .rounded_md()
-                .bg(rgb(0x18181b));
-            for &(value, name) in items {
+                .bg(rgb(super::BG()));
+            for (value, name) in items {
                 let pick = pick.clone();
-                list = list.child(
-                    button(format!("pick-{id}-{value}"), name, value == current).on_click(
-                        cx.listener(move |v, _, window, cx| {
-                            v.open_list = None;
-                            pick(v, value, window, cx);
-                            cx.notify();
-                        }),
-                    ),
-                );
+                let on = value == current;
+                list = list.child(button(format!("pick-{id}-{value}"), name, on).on_click(
+                    cx.listener(move |v, _, window, cx| {
+                        v.open_list = None;
+                        pick(v, &value, window, cx);
+                        cx.notify();
+                    }),
+                ));
             }
             col = col.child(list);
         }
@@ -783,9 +962,18 @@ impl Lumen {
         col.into_any_element()
     }
 
-    fn histogram_view(&self) -> AnyElement {
+    fn histogram_view(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let bins = self.histogram;
+        let cell = self.on_photo.hist_bounds.clone();
         div()
+            .id("histogram")
+            .relative()
+            .cursor_ew_resize()
+            // Its parts are dragged sideways, like the tone sliders.
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(|v, ev, _, cx| v.histogram_down(ev, cx)),
+            )
             .h(px(72.))
             .flex_none()
             .w_full()
@@ -793,7 +981,7 @@ impl Lumen {
             .bg(rgb(0x141416))
             .child(
                 canvas(
-                    |_, _, _| (),
+                    move |bounds, _, _| cell.set(bounds),
                     move |bounds, _, window, _| {
                         let Some(b) = bins else { return };
                         // Ignore the end bins: clipped pixels would flatten the rest.
@@ -821,6 +1009,15 @@ impl Lumen {
                 )
                 .size_full(),
             )
+            .children(self.histogram_note().map(|t| {
+                div()
+                    .absolute()
+                    .top(px(3.))
+                    .left(px(6.))
+                    .text_xs()
+                    .text_color(rgb(0xe8e8ea))
+                    .child(t)
+            }))
             .into_any_element()
     }
 
@@ -840,7 +1037,7 @@ impl Lumen {
             .when(self.prefs.hist, |d| {
                 d.child(match self.scope_view() {
                     Some(s) => s,
-                    None => self.histogram_view(),
+                    None => self.histogram_view(cx),
                 })
                 .child(self.meter_controls(cx))
             });
@@ -887,14 +1084,29 @@ impl Lumen {
                         rows.push(me.slider(plain(k, n), cx));
                     }
                     rows.extend(me.curve_view(cx));
+                    rows.extend(me.parametric_rows(cx));
                     rows
                 }),
                 "color" => self.group(id, title, cx, |me, cx| me.color(&v, cx)),
                 "mixer" => self.group(id, title, cx, |me, cx| me.mixer(cx)),
                 "point" => self.group(id, title, cx, |me, cx| me.point_panel(cx)),
                 "grading" => self.group(id, title, cx, |me, cx| me.grading(cx)),
-                "effects" => self.group(id, title, cx, |me, cx| {
+                "calibration" => self.group(id, title, cx, |me, cx| {
                     [
+                        ("calShadowsTint", "シャドウの色かぶり"),
+                        ("calRedHue", "赤の色相"),
+                        ("calRedSat", "赤の彩度"),
+                        ("calGreenHue", "緑の色相"),
+                        ("calGreenSat", "緑の彩度"),
+                        ("calBlueHue", "青の色相"),
+                        ("calBlueSat", "青の彩度"),
+                    ]
+                    .into_iter()
+                    .map(|(k, n)| me.slider(plain(k, n), cx))
+                    .collect()
+                }),
+                "effects" => self.group(id, title, cx, |me, cx| {
+                    let mut rows: Vec<AnyElement> = [
                         plain("texture", "テクスチャ"),
                         plain("clarity", "明瞭度"),
                         plain("dehaze", "かすみの除去"),
@@ -902,13 +1114,30 @@ impl Lumen {
                         positive("vignetteMidpoint", "中心点", 50.),
                         positive("vignetteFeather", "ぼかし", 50.),
                         plain("vignetteRoundness", "丸み"),
-                        positive("grain", "粒子", 0.),
-                        positive("grainSize", "サイズ", 25.),
-                        positive("grainRoughness", "粗さ", 50.),
+                        positive("vignetteHighlights", "ハイライトを残す", 0.),
                     ]
                     .into_iter()
                     .map(|s| me.slider(s, cx))
-                    .collect()
+                    .collect();
+                    rows.push(me.choice(
+                        "vignetteStyle",
+                        "周辺光量のスタイル",
+                        &[
+                            ("highlightPriority", "ハイライト優先"),
+                            ("colorPriority", "カラー優先"),
+                            ("paintOverlay", "塗りつぶし"),
+                        ],
+                        "highlightPriority",
+                        cx,
+                    ));
+                    for s in [
+                        positive("grain", "粒子", 0.),
+                        positive("grainSize", "サイズ", 25.),
+                        positive("grainRoughness", "粗さ", 50.),
+                    ] {
+                        rows.push(me.slider(s, cx));
+                    }
+                    rows
                 }),
                 "glow" => self.group(id, title, cx, |me, cx| {
                     vec![
@@ -957,7 +1186,11 @@ impl Lumen {
                         positive("sharpenDetail", "ディテール", 25.),
                         positive("sharpenMasking", "マスク", 0.),
                         positive("noise", "輝度ノイズ軽減", 0.),
+                        positive("noiseDetail", "ディテール", 50.),
+                        positive("noiseContrast", "コントラスト", 0.),
                         positive("colorNoise", "カラーノイズ軽減", 0.),
+                        positive("colorNoiseDetail", "カラーのディテール", 50.),
+                        positive("colorNoiseSmooth", "カラーの滑らかさ", 50.),
                     ] {
                         rows.push(me.slider(s, cx));
                     }
@@ -978,13 +1211,40 @@ impl Lumen {
                             })
                             .into_any_element(),
                     ];
-                    for (k, n) in [
-                        ("distortion", "ゆがみ"),
-                        ("vignetting", "周辺減光"),
-                        ("caRed", "赤の色収差"),
-                        ("caBlue", "青の色収差"),
+                    if me.flag("lensProfile") {
+                        for (k, n) in [
+                            ("profileDistortion", "プロファイル：ゆがみ"),
+                            ("profileVignetting", "プロファイル：周辺減光"),
+                        ] {
+                            rows.push(me.slider(spec(k, n, 0., 200., 1., 100.), cx));
+                        }
+                    }
+                    for s in [
+                        plain("distortion", "ゆがみ"),
+                        plain("vignetting", "周辺減光"),
+                        positive("vignettingMidpoint", "減光の中心点", 50.),
+                        plain("caRed", "赤の色収差"),
+                        plain("caBlue", "青の色収差"),
                     ] {
-                        rows.push(me.slider(plain(k, n), cx));
+                        rows.push(me.slider(s, cx));
+                    }
+                    rows.push(
+                        div()
+                            .pt_2()
+                            .text_xs()
+                            .text_color(rgb(DIM()))
+                            .child("フリンジ除去")
+                            .into_any_element(),
+                    );
+                    for (k, n, min, max, def) in [
+                        ("defringePurple", "紫の量", 0., 20., 0.),
+                        ("defringePurpleLow", "紫の色相：下限", 0., 90., 30.),
+                        ("defringePurpleHigh", "紫の色相：上限", 10., 100., 70.),
+                        ("defringeGreen", "緑の量", 0., 20., 0.),
+                        ("defringeGreenLow", "緑の色相：下限", 0., 90., 40.),
+                        ("defringeGreenHigh", "緑の色相：上限", 10., 100., 60.),
+                    ] {
+                        rows.push(me.slider(spec(k, n, min, max, 1., def), cx));
                     }
                     rows
                 }),
@@ -1010,17 +1270,19 @@ impl Lumen {
                     ]
                 }),
                 _ => self.group(id, title, cx, |me, cx| {
-                    [
+                    let mut rows = me.upright_rows(cx);
+                    for s in [
                         plain("vertical", "垂直"),
                         plain("horizontal", "水平"),
                         plain("aspect", "縦横比"),
                         spec("scale", "拡大・縮小", 50., 150., 1., 100.),
                         plain("offsetX", "X オフセット"),
                         plain("offsetY", "Y オフセット"),
-                    ]
-                    .into_iter()
-                    .map(|s| me.slider(s, cx))
-                    .collect()
+                    ] {
+                        rows.push(me.slider(s, cx));
+                    }
+                    rows.push(me.check("constrainCrop", "補正でできた余白を切り抜く", cx));
+                    rows
                 }),
             };
             col = col.child(g);
@@ -1206,10 +1468,30 @@ impl Lumen {
         let mut rows = vec![dots.into_any_element()];
         if self.flag("bw") {
             rows.push(self.slider(plain(format!("bw{n}"), "輝度"), cx));
+            let on_photo = self.target_button("bw", "写真上で調整", cx);
+            rows.push(on_photo.text_center().into_any_element());
         } else {
             rows.push(self.slider(plain(format!("hue{n}"), "色相"), cx));
             rows.push(self.slider(plain(format!("sat{n}"), "彩度"), cx));
             rows.push(self.slider(plain(format!("lum{n}"), "輝度"), cx));
+            rows.push(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_1()
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_xs()
+                            .text_color(rgb(DIM()))
+                            .child("写真上で調整"),
+                    )
+                    .child(self.target_button("hue", "色相", cx))
+                    .child(self.target_button("sat", "彩度", cx))
+                    .child(self.target_button("lum", "輝度", cx))
+                    .into_any_element(),
+            );
         }
         rows
     }
