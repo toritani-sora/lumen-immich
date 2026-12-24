@@ -1615,7 +1615,13 @@ impl Lumen {
             .children(self.pair_side())
             .children(self.issue_panel(cx))
             .when(
-                self.tool == Tool::Crop && self.draw.crop_view.is_empty() && self.frame.is_some(),
+                self.tool == Tool::Crop
+                    && self.draw.crop_view.is_empty()
+                    && self.frame.is_some()
+                    && !self
+                        .photo
+                        .as_ref()
+                        .is_some_and(|p| p.edits["cropQuad"].is_array()),
                 |d| d.child(self.crop_overlay()),
             )
             .when_some(

@@ -387,7 +387,7 @@ impl Lumen {
         self.draw.shape_draw = kind == "shape";
         self.layer_pick = kind == "image";
         if kind == "text" {
-            self.focus_words(window, cx);
+            self.focus_words("text", window, cx);
         }
         self.send_render(Want::Exact);
     }

@@ -245,7 +245,7 @@ function penGrips(s,add,lines){
 function knotTap(s,n,i,ev){
  const part=s.paths[n],p=part.points[i],last=n===s.paths.length-1;
  if(ev.altKey){S.knot=[n,i];penAction('knotRemove');return}
- if(ev.detail===2){
+ if(pressedTwice){
   // A corner becomes a curve along its neighbours, and back.
   if(curved(p))p.length=2;
   else{const m=part.points.length,a=part.points[(i+m-1)%m],c=part.points[(i+1)%m],d=[(c[0]-a[0])*.2,(c[1]-a[1])*.2].map(r4);p.splice(2,4,-d[0],-d[1],d[0],d[1])}
@@ -326,10 +326,16 @@ function grab(e,x,y){
  },()=>{if(moved)commit('写真上で調整',prev,true);else g.tap?.(e);drawOverlay()});
  return true
 }
+// Pointer events carry no click count of their own.
+let lastPress=null,pressedTwice=false;
+function countPress(e,x,y){
+ const p=lastPress;pressedTwice=!!p&&e.timeStamp-p.time<400&&within(p.at,[x,y],reach(e)/2);
+ lastPress=pressedTwice?null:{time:e.timeStamp,at:[x,y]}
+}
 function drawPointer(e){
  const l=curLayer();
  if(S.tool!=='mask'||e.button!==0)return false;
- const [x,y]=spot(e),t=subject();
+ const [x,y]=spot(e),t=subject();countPress(e,x,y);
  if(!t){
   if(l?.locked&&onContent()){toast('このレイヤーはロックされています');return true}
   return false
@@ -349,6 +355,10 @@ function drawPointer(e){
  if(S.grip)return true;
  const [u,v]=unturned(b,x,y);
  if(u<0||v<0||u>1||v>1){if(!S.zoom)return true;return false}
+ if(t.type==='text'&&pressedTwice){
+  // After the press, which would take the focus away again.
+  addEventListener('pointerup',()=>{const el=$('textarea[data-lay$=".text"]');el?.focus();el?.select()},{once:true});return true
+ }
  const prev=copy(S.s),old=copy(t.v);
  drag(box,e,ev=>{
   const p=spot(ev);let dx=p[0]-x,dy=p[1]-y;

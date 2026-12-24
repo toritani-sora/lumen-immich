@@ -4,10 +4,37 @@ use lumen_engine::{Rgb16Image, render, setup, upright};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 
-fn photo() -> PathBuf {
+/// A drawn scene, since the sample photos are not in the repository: sky, a
+/// row of houses in many colours, from near black to white.
+fn photo(name: &str) -> PathBuf {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     setup(&root);
-    root.join("samples/00_test0.jpg")
+    let (w, h) = (480u32, 320u32);
+    let picture = image::RgbImage::from_fn(w, h, |x, y| {
+        let (u, v) = (x as f32 / w as f32, y as f32 / h as f32);
+        let house = (u * 6.) as usize;
+        let inside = (u * 6.).fract();
+        let wall = [
+            [200., 60., 50.],
+            [70., 150., 70.],
+            [60., 80., 190.],
+            [215., 180., 70.],
+            [120., 60., 140.],
+            [235., 235., 230.],
+        ][house.min(5)];
+        let window = (0.3..0.7).contains(&inside) && ((v * 12.) as u32).is_multiple_of(2);
+        let c = if v < 0.3 {
+            [120. + 130. * v, 160. + 120. * v, 215. + 130. * v]
+        } else if window {
+            [12. + 30. * u, 14., 18.]
+        } else {
+            wall.map(|c| c * (1.15 - 0.8 * inside * v))
+        };
+        image::Rgb(c.map(|c| c.clamp(0., 255.) as u8))
+    });
+    let path = std::env::temp_dir().join(format!("lumen-{name}-{}.png", std::process::id()));
+    picture.save(&path).expect("the picture can be written");
+    path
 }
 
 /// Mean difference between two renders of one size, 0–1.
@@ -25,7 +52,7 @@ fn differ(a: &Rgb16Image, b: &Rgb16Image) -> f64 {
 /// default does not.
 #[test]
 fn new_settings_change_the_picture() -> Result<()> {
-    let photo = photo();
+    let photo = photo("settings");
     let base = |more: &[(&str, Value)]| {
         let mut s = json!({});
         for (k, v) in more {
@@ -90,12 +117,13 @@ fn new_settings_change_the_picture() -> Result<()> {
             "{key} does nothing"
         );
     }
+    std::fs::remove_file(photo)?;
     Ok(())
 }
 
 #[test]
 fn guides_and_automatic_lines_turn_the_photo() -> Result<()> {
-    let photo = photo();
+    let photo = photo("guides");
     let plain = render(&photo, &json!({}), 240)?;
     let guided = json!({"upright": {"mode": "guided", "guides": [[0.2, 0.1, 0.3, 0.9], [0.8, 0.1, 0.7, 0.9]]}});
     assert!(
@@ -112,5 +140,6 @@ fn guides_and_automatic_lines_turn_the_photo() -> Result<()> {
         render(&photo, &json!({"upright": v["upright"]}), 240)?;
     }
     assert!(lumen_engine::validate_upright(&json!({"mode": "auto", "transform": [1, 2]})).is_err());
+    std::fs::remove_file(photo)?;
     Ok(())
 }

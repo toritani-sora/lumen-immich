@@ -94,7 +94,7 @@ function maskPanel(){
  const groups=layers.filter((g,i)=>g.kind==='group'&&!own.has(i)).map(g=>[g.id,layerName(g,layers.indexOf(g))]);
  const first=siblings(layers,l)[0]===S.layer;
  const blends=[...(group?[['pass','通過']]:[]),...FX.blends];
- const head=`<div class="row"><input type="text" class="flex" data-layer-name value="${esc(l.name||'')}" placeholder="${esc(layerName(l,S.layer))}" aria-label="レイヤー名">${btn('layerGroup','folder-plus','グループ化',false,'',S.layer)}${group?btn('layerUngroup','folder-open','グループを解除',false,'',S.layer):''}${btn('layerLock',l.locked?'lock':'lock-open',l.locked?'ロックを解除':'ロック',!!l.locked)}${btn('layerDuplicate','copy','複製',false,'',S.layer)}${btn('layerRemove','trash-2','削除',false,'',S.layer)}</div>
+ const head=`<div class="row"><input type="text" class="flex" data-layer-name data-of="${fieldOf()}" value="${esc(l.name||'')}" placeholder="${esc(layerName(l,S.layer))}" aria-label="レイヤー名">${btn('layerGroup','folder-plus','グループ化',false,'',S.layer)}${group?btn('layerUngroup','folder-open','グループを解除',false,'',S.layer):''}${btn('layerLock',l.locked?'lock':'lock-open',l.locked?'ロックを解除':'ロック',!!l.locked)}${btn('layerDuplicate','copy','複製',false,'',S.layer)}${btn('layerRemove','trash-2','削除',false,'',S.layer)}</div>
  ${laySelect('layer.blend','描画モード',blends,l.blend||(group?'pass':'normal'))}${lay('layer.opacity','不透明度',0,100,1,100,l)}${group?'':lay('layer.fillOpacity','塗りの不透明度',0,100,1,100,l)}
  ${first?'':layCheck('layer.clip','下のレイヤーでクリッピング',l.clip)}${groups.length?laySelect('layer.parent','グループ',[['','なし'],...groups],parentOf(l)||''):''}`;
  return title('レイヤー',btn('layerNew','plus','新規レイヤー',false,'新規'))+`<div class="body">${list}<hr>${head}<hr>${targetRow(l)}<div class="layerContent">${layerBody(l)}</div></div>${layerFolds(l)}${placeFold(l)}${stylePart(l)}${blendIfPart(l)}<div class="body">${maskSection(l)}</div>${compsPart()}`
@@ -183,7 +183,11 @@ function selectNote(m){
 }
 
 // ---- Changes from the panel's fields. True when the field belongs here.
+// A field that is replaced while it has the focus still reports its last
+// change, when another layer may already be the chosen one.
+const fieldOf=()=>`${curLayer()?.id||''}/${S.mask}`;
 function layerInput(el,done){
+ if(el.dataset.of!==undefined&&el.dataset.of!==fieldOf())return true;
  const l=curLayer();
  if(el.id==='fxQuery'){
   S.fxQuery=el.value;

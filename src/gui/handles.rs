@@ -1396,7 +1396,7 @@ impl Lumen {
                 self.note_down(p, window, cx);
                 true
             }
-            Tool::Mask => self.layer_down(ev, p, cx),
+            Tool::Mask => self.layer_down(ev, p, window, cx),
             _ => false,
         };
         if done {
@@ -1405,7 +1405,13 @@ impl Lumen {
         done
     }
 
-    fn layer_down(&mut self, ev: &MouseDownEvent, p: P, cx: &mut Context<Self>) -> bool {
+    fn layer_down(
+        &mut self,
+        ev: &MouseDownEvent,
+        p: P,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let s = self.stage_size();
         let Some(sub) = self.subject() else {
             let l = self.current_layer();
@@ -1460,6 +1466,11 @@ impl Lumen {
                 }
                 let q = b.unit(s, p);
                 if self.draw.grip.is_empty() && q.iter().all(|v| (0. ..=1.).contains(v)) {
+                    if sub.work == Work::Text && ev.click_count == 2 {
+                        self.focus_words(sub.at, window, cx);
+                        window.prevent_default();
+                        return true;
+                    }
                     self.begin();
                     self.draw.drag = Some(Drag::Move {
                         sub,
@@ -2329,6 +2340,8 @@ impl Lumen {
         });
         if words {
             self.start_naming(Naming::Note(count), String::new(), window, cx);
+            // The press itself would move the focus away from the field again.
+            window.prevent_default();
         }
     }
 

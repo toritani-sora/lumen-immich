@@ -328,6 +328,8 @@ impl Lumen {
 
     /// Puts every slider at the value of the photo on screen.
     pub(super) fn sync_sliders(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Undo can take the chosen layer away.
+        self.layer_sel = self.layer_sel.min(self.layers().len().saturating_sub(1));
         for (key, def, state) in self
             .sliders
             .values()

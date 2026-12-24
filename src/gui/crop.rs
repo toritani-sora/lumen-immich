@@ -383,13 +383,20 @@ impl Lumen {
         rows.push(ratios.into_any_element());
         rows.push(self.slider(spec("angle", "角度", -45., 45., 0.1, 0.), cx));
         rows.extend(self.crop_extras(cx));
-        rows.push(
-            div()
-                .text_xs()
-                .text_color(rgb(DIM()))
-                .child("写真をドラッグして範囲を指定します。範囲の内側をドラッグすると移動、角をドラッグすると大きさを変えます。")
-                .into_any_element(),
-        );
+        let boxed = self.draw.crop_view.is_empty()
+            && !self
+                .photo
+                .as_ref()
+                .is_some_and(|p| p.edits["cropQuad"].is_array());
+        if boxed {
+            rows.push(
+                div()
+                    .text_xs()
+                    .text_color(rgb(DIM()))
+                    .child("写真をドラッグして範囲を指定します。範囲の内側をドラッグすると移動、角をドラッグすると大きさを変えます。")
+                    .into_any_element(),
+            );
+        }
         rows.push(
             div()
                 .flex()

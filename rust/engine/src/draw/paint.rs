@@ -518,7 +518,10 @@ impl Canvas<'_> {
         let (w, h) = self.size();
         let (wf, hf) = (w as f32, h as f32);
         let pair = |v: &Value| Some([v[0].as_f64()? as f32, v[1].as_f64()? as f32]);
-        let off = pair(&s.v["src"]).unwrap_or([0., 0.]);
+        // The brushes name it "src", an outlined area that is dragged "to".
+        let off = pair(&s.v["src"])
+            .or_else(|| pair(&s.v["to"]))
+            .unwrap_or([0., 0.]);
         let first = s.p.first().map_or([0., 0.], |p| p.0);
         let (sn, cs) = s.n("srcAngle", -180., 180., 0.).to_radians().sin_cos();
         let scale = s.n("srcScale", 10., 400., 100.) / 100.;
@@ -1323,6 +1326,20 @@ mod tests {
         let (c, a) = at(&s, 0.5, 0.5);
         let from = p.px[80 * 200 + 50];
         assert!(a > 0.99 && (c[0] - from[0]).abs() < 0.02, "{c:?} {from:?}");
+    }
+
+    #[test]
+    fn a_patch_reads_where_the_area_was_dragged() {
+        let patched = |to: [f64; 2]| {
+            let p = json!([[0.3, 0.3], [0.5, 0.3], [0.5, 0.6], [0.3, 0.6]]);
+            run(json!([{"tool": "patch", "p": p, "to": to}]), 200, 160)
+        };
+        let far = |(p, s): (Pic, Arc<Sheet>)| {
+            let d = p.px.iter().zip(&s.px).zip(&s.a);
+            d.map(|((p, s), a)| (p[0] - s[0]).abs() * a).sum::<f32>()
+        };
+        let (still, moved) = (far(patched([0., 0.])), far(patched([0.3, 0.2])));
+        assert!(moved > 20. * still + 1., "{still} {moved}");
     }
 
     #[test]

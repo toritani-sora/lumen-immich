@@ -1745,7 +1745,7 @@ impl Lumen {
             rows.push(
                 row()
                     .flex_wrap()
-                    .mt_2()
+                    .my_2()
                     .child(button("ruler", "線で傾きを直す", ruler).on_click(cx.listener(
                         move |v, _, _, cx| {
                             v.draw.ruler = !ruler;
@@ -2058,8 +2058,13 @@ impl Lumen {
     }
 
     /// Puts the cursor into the words of a new text.
-    pub(super) fn focus_words(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(w) = self.draw.words.get("text") {
+    pub(super) fn focus_words(
+        &mut self,
+        section: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(w) = self.draw.words.get(section) {
             let input = w.input.clone();
             input.update(cx, |s, cx| {
                 s.select_all(window, cx);

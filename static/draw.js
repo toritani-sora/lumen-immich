@@ -92,7 +92,7 @@ function placeFold(l){
 }
 function textBody(t,at){
  const name=fontList?.find(f=>f.id===t.font)?.name||t.font||'標準の書体';
- return `<label class="field">文字<textarea data-lay="${at}.text" data-name="文字" rows="3" maxlength="4000">${esc(t.text||'')}</textarea></label>
+ return `<label class="field">文字<textarea data-lay="${at}.text" data-of="${fieldOf()}" data-name="文字" rows="3" maxlength="4000">${esc(t.text||'')}</textarea></label>
  <button class="item fontBtn" data-do="fontPick" data-v="${at}" title="書体を選ぶ">${ico('type')}<span class="flex ellipsis">${esc(name)}</span>${ico('chevron-right')}</button>${params(DRAW.text,t,at)}`
 }
 // Fill and outline of text and shapes, each of which can be left out.
