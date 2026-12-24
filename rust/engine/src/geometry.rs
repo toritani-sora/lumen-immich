@@ -62,7 +62,7 @@ pub(crate) fn transform(rgb: Rgb16Image, s: &Value) -> Result<Rgb16Image> {
     let angle = number(s, "angle", -45., 45., 0.) as f32;
     let rgb = turn_and_flip(rgb, s)?;
     let rgb = if angle != 0. { straighten(&rgb, angle) } else { rgb };
-    crop(rgb, s)
+    crate::canvas::apply(crop(rgb, s)?, s)
 }
 
 /// Turns, flips and the crop, which copy pixels exactly, for any pixel type.

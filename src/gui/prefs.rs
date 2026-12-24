@@ -26,7 +26,7 @@ const DENSITIES: [(u8, &str, f32); 4] = [
     (3, "広め", 8.),
 ];
 
-const KEYS: [(&str, &str); 28] = [
+const KEYS: [(&str, &str); 31] = [
     ("グリッド / 詳細", "G / D"),
     ("編集 / 切り抜き", "E / C"),
     ("削除 / マスク", "H / M"),
@@ -53,6 +53,9 @@ const KEYS: [(&str, &str); 28] = [
     ("プリセット", "R"),
     ("バージョンと履歴", "B"),
     ("切り抜きの確定", "Enter"),
+    ("ブラシの大きさ", "[ / ]"),
+    ("選んだ点やピンを削除", "Delete"),
+    ("コピー元の指定（コピースタンプなど）", "Alt + クリック"),
     ("カラー：全ノード オフ / キー表示", "Shift + D / H"),
     ("ダイアログを閉じる", "Esc"),
 ];
@@ -725,6 +728,7 @@ impl Lumen {
             "n" => self.toggle_pair(),
             "[" if self.pair.is_some() => self.move_pair(-1),
             "]" if self.pair.is_some() => self.move_pair(1),
+            "[" | "]" | "delete" | "backspace" if self.draw_key(key, window, cx) => {}
             "z" | "x" | "u" if has => {
                 let flag = match key {
                     "z" => 1,
@@ -773,6 +777,7 @@ impl Lumen {
             || gpui::Focusable::focus_handle(self.query_input.read(cx), cx).is_focused(window)
             || self.meta.focused(window, cx)
             || self.fx.focused(window, cx)
+            || self.draw.focused(window, cx)
             || self.color_focused(window, cx)
             || self.number_focused(window, cx)
     }

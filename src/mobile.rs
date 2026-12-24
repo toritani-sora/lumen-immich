@@ -427,16 +427,32 @@ fn allowed(method: &Method, path: &str) -> bool {
     if method == Method::GET {
         matches!(
             route,
-            "status" | "ping" | "albums" | "tags" | "photos" | "presets" | "cache"
+            "status" | "ping" | "albums" | "tags" | "photos" | "presets" | "cache" | "fonts"
         ) || !key.is_empty() && matches!(operation, "thumb" | "photo" | "inspect" | "effect")
     } else if method == Method::POST {
         matches!(
             route,
-            "pair" | "unpair" | "presets" | "paste" | "paste/undo" | "merge" | "export" | "import"
+            "pair"
+                | "unpair"
+                | "presets"
+                | "paste"
+                | "paste/undo"
+                | "merge"
+                | "export"
+                | "import"
+                | "boxes"
         ) || !key.is_empty()
             && matches!(
                 operation,
-                "render" | "stop" | "save" | "auto" | "upright" | "favorite" | "sync" | "recover"
+                "render"
+                    | "stop"
+                    | "save"
+                    | "auto"
+                    | "upright"
+                    | "align"
+                    | "favorite"
+                    | "sync"
+                    | "recover"
             )
     } else {
         false

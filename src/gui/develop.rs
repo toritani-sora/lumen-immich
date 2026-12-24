@@ -338,6 +338,7 @@ impl Lumen {
             state.update(cx, |s, cx| s.set_value(v, window, cx));
         }
         self.sync_color(window, cx);
+        self.sync_words(window, cx);
     }
 
     /// One complete change, such as a button press: one undo step.
@@ -372,6 +373,22 @@ impl Lumen {
         }
         if s.key.starts_with("ui.") {
             self.ui_values.insert(s.key.clone(), rounded);
+            if s.key == super::scopes::SPOT_LEVEL {
+                self.refresh_spots(cx);
+            }
+            cx.notify();
+            return;
+        }
+        if let Some((section, field)) = super::layers::parse_layer_key(&s.key)
+            && Self::is_ui_only(section)
+        {
+            // A tool's own setting: nothing on the photo changes.
+            let scale = 10f64.powi(decimals(s.step) as i32);
+            self.layer_put(
+                section,
+                field,
+                json!((rounded as f64 * scale).round() / scale),
+            );
             cx.notify();
             return;
         }
@@ -411,6 +428,7 @@ impl Lumen {
                 &field,
                 json!((rounded as f64 * scale).round() / scale),
             );
+            self.spot_changed(&section, &field);
             if done {
                 self.commit(s.name);
             } else {
@@ -470,7 +488,9 @@ impl Lumen {
     /// point colour. False for the other sliders.
     fn reset_nested(&mut self, s: &Spec) -> bool {
         if let Some((section, field)) = super::layers::parse_layer_key(&s.key) {
-            self.begin();
+            if !Self::is_ui_only(section) {
+                self.begin();
+            }
             self.layer_put(section, field, V::Null);
         } else if let Some((i, field)) = super::masks::parse_mask_key(&s.key) {
             self.begin();

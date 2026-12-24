@@ -1,0 +1,573 @@
+{
+ "kinds": [
+  ["adjust", "sliders-horizontal", "調整レイヤー"],
+  ["effect", "wand-sparkles", "フィルター・色調補正"],
+  ["fill", "palette", "塗りつぶし"],
+  ["image", "image", "画像レイヤー"],
+  ["text", "type", "文字"],
+  ["shape", "shapes", "図形とペン"],
+  ["paint", "brush", "描画と修復"],
+  ["reshape", "waves", "ゆがみと変形"],
+  ["cut", "scissors", "切り抜きのコピー"],
+  ["group", "folder", "グループ"]
+ ],
+ "ink": [
+  {
+   "key": "type",
+   "name": "種類",
+   "choices": [["solid", "単色"], ["linear", "線形グラデーション"], ["radial", "円形グラデーション"], ["angle", "角度グラデーション"], ["reflected", "反射グラデーション"], ["diamond", "ひし形グラデーション"], ["pattern", "パターン"]],
+   "def": "solid"
+  },
+  {
+   "key": "pattern",
+   "name": "柄",
+   "choices": [["dot", "水玉"], ["stripe", "ストライプ"], ["check", "市松"], ["grid", "格子"], ["seigaiha", "青海波"], ["asanoha", "麻の葉"]],
+   "def": "dot",
+   "when": ["type", "pattern"]
+  },
+  {"key": "color", "name": "色", "color": "#808080"},
+  {"key": "color2", "name": "2 つ目の色", "color": "#ffffff", "when": ["type", "linear", "radial", "angle", "reflected", "diamond", "pattern"]},
+  {"key": "open", "name": "2 つ目の色を塗らない", "flag": false, "when": ["type", "pattern"]},
+  {"key": "angle", "name": "角度", "range": [-180, 180, 1], "def": 90, "when": ["type", "linear", "radial", "angle", "reflected", "diamond", "pattern"]},
+  {"key": "scale", "name": "大きさ", "range": [1, 400, 1], "def": 100, "when": ["type", "linear", "radial", "angle", "reflected", "diamond", "pattern"]},
+  {"key": "clear", "name": "2 つ目の色の透明度", "range": [0, 100, 1], "def": 0, "when": ["type", "linear", "radial", "angle", "reflected", "diamond"]},
+  {"key": "x", "name": "横にずらす", "range": [-100, 100, 1], "def": 0, "when": ["type", "linear", "radial", "angle", "reflected", "diamond", "pattern"]},
+  {"key": "y", "name": "縦にずらす", "range": [-100, 100, 1], "def": 0, "when": ["type", "linear", "radial", "angle", "reflected", "diamond", "pattern"]},
+  {"key": "reverse", "name": "向きを反転", "flag": false, "when": ["type", "linear", "radial", "angle", "reflected", "diamond"]}
+ ],
+ "line": [
+  {"key": "color", "name": "色", "color": "#000000"},
+  ["width", "太さ", 0.5, 100, 0.5, 4],
+  {"key": "side", "name": "位置", "choices": [["center", "中央"], ["outside", "外側"], ["inside", "内側"]], "def": "center"},
+  ["dash", "破線の長さ", 0, 20, 0.1, 0],
+  ["gap", "破線の間隔", 0, 20, 0.1, 2],
+  {"key": "corner", "name": "角", "choices": [["round", "丸い"], ["miter", "とがった"]], "def": "round"},
+  ["opacity", "不透明度", 0, 100, 1, 100]
+ ],
+ "warp": [
+  {
+   "key": "style",
+   "name": "形",
+   "choices": [
+    ["none", "なし"],
+    ["arc", "円弧"],
+    ["arc-lower", "下弦"],
+    ["arc-upper", "上弦"],
+    ["arch", "アーチ"],
+    ["bulge", "でこぼこ"],
+    ["shell-lower", "貝殻（下向き）"],
+    ["shell-upper", "貝殻（上向き）"],
+    ["flag", "旗"],
+    ["wave", "波形"],
+    ["fish", "魚形"],
+    ["rise", "上昇"],
+    ["fisheye", "魚眼レンズ"],
+    ["inflate", "膨張"],
+    ["squeeze", "絞り込み"],
+    ["twist", "旋回"]
+   ],
+   "def": "none"
+  },
+  ["bend", "曲げ", -100, 100, 1, 0],
+  {"key": "vertical", "name": "縦向きに曲げる", "flag": false},
+  ["side", "水平方向のゆがみ", -100, 100, 1, 0],
+  ["tall", "垂直方向のゆがみ", -100, 100, 1, 0]
+ ],
+ "text": [
+  ["size", "文字の大きさ", 0.5, 100, 0.1, 8],
+  ["weight", "太さ", 100, 900, 100, 400],
+  {"key": "align", "name": "行揃え", "choices": [["start", "左 / 上"], ["center", "中央"], ["end", "右 / 下"], ["justify", "両端"]], "def": "start"},
+  {"key": "vertical", "name": "縦書き", "flag": false},
+  {"key": "italic", "name": "斜体", "flag": false},
+  {"key": "underline", "name": "下線", "flag": false},
+  {"key": "strike", "name": "取り消し線", "flag": false},
+  {"key": "tight", "name": "文字を詰める", "flag": false},
+  ["tracking", "文字の間隔", -200, 1000, 5, 0],
+  ["leading", "行の間隔", 50, 300, 1, 140],
+  ["wide", "文字の幅", 10, 300, 1, 100],
+  ["tall", "文字の高さ", 10, 300, 1, 100],
+  ["room", "折り返す幅（0 でなし）", 0, 2, 0.01, 0],
+  ["angle", "回転", -180, 180, 0.1, 0],
+  {"key": "flip", "name": "左右反転", "flag": false}
+ ],
+ "shapes": [
+  ["rect", "square", "長方形"],
+  ["ellipse", "circle", "楕円"],
+  ["polygon", "hexagon", "多角形"],
+  ["star", "star", "星"],
+  ["line", "minus", "直線"],
+  ["arrow", "arrow-right", "矢印"],
+  ["heart", "heart", "ハート"],
+  ["bubble", "message-square", "吹き出し"],
+  ["cross", "cross", "十字"],
+  ["check", "check", "チェック"],
+  ["ring", "disc", "輪"],
+  ["drop", "droplet", "しずく"],
+  ["path", "pen-tool", "ペン"]
+ ],
+ "shape": [
+  {"key": "radius", "name": "角の丸み", "range": [0, 100, 1], "def": 0, "when": ["type", "rect", "polygon", "star", "arrow", "cross", "check", "bubble"]},
+  {"key": "sides", "name": "頂点の数", "range": [3, 24, 1], "def": 5, "when": ["type", "polygon", "star"]},
+  {"key": "inner", "name": "内側の大きさ", "range": [5, 95, 1], "def": 45, "when": ["type", "star", "ring"]},
+  {"key": "head", "name": "矢じりの長さ", "range": [5, 100, 1], "def": 40, "when": ["type", "arrow"]},
+  {"key": "bar", "name": "線の太さ", "range": [5, 100, 1], "def": 40, "when": ["type", "arrow", "cross"]},
+  {"key": "both", "name": "両側に矢じり", "flag": false, "when": ["type", "arrow"]},
+  {"key": "tail", "name": "吹き出し口の位置", "range": [0, 100, 1], "def": 25, "when": ["type", "bubble"]},
+  {"key": "holes", "name": "重なりをくり抜く", "flag": false, "when": ["type", "path"]},
+  ["angle", "回転", -180, 180, 0.1, 0],
+  {"key": "flip", "name": "左右反転", "flag": false},
+  {"key": "flipY", "name": "上下反転", "flag": false}
+ ],
+ "toolGroups": [["draw", "描く"], ["repair", "直す"], ["tone", "整える"]],
+ "tools": [
+  {
+   "id": "brush",
+   "icon": "brush",
+   "name": "ブラシ",
+   "group": "draw",
+   "way": "stroke",
+   "note": "写真の上をドラッグして描きます。Shift を押すと直線になります。",
+   "params": [
+    ["size", "ブラシの大きさ", 0.002, 1, 0.001, 0.06],
+    ["hard", "硬さ", 0, 100, 1, 70],
+    ["opacity", "不透明度", 1, 100, 1, 100],
+    ["flow", "流量", 1, 100, 1, 100],
+    {"key": "color", "name": "描画色", "color": "#e03a2f"},
+    {"key": "mode", "name": "描画モード", "choices": "blends", "def": "normal"}
+   ],
+   "more": [
+    {
+     "key": "tip",
+     "name": "ブラシの形",
+     "choices": [
+      ["round", "丸"],
+      ["flat", "平筆"],
+      ["square", "四角"],
+      ["star", "星"],
+      ["heart", "ハート"],
+      ["drop", "しずく"],
+      ["petal", "花びら"],
+      ["spray", "スプレー"],
+      ["chalk", "チョーク"],
+      ["bristle", "かすれ筆"]
+     ],
+     "def": "round"
+    },
+    ["round", "真円の度合い", 5, 100, 1, 100],
+    ["angle", "ブラシの角度", -180, 180, 1, 0],
+    ["spacing", "間隔（0 で連続）", 0, 500, 1, 0],
+    ["scatter", "散布", 0, 400, 1, 0],
+    ["sizeJitter", "大きさのばらつき", 0, 100, 1, 0],
+    ["angleJitter", "角度のばらつき", 0, 100, 1, 0],
+    {"key": "follow", "name": "向きを線に合わせる", "flag": false},
+    ["mixJitter", "2 色のばらつき", 0, 100, 1, 0],
+    {"key": "color2", "name": "2 つ目の色", "color": "#ffffff"},
+    ["hueJitter", "色相のばらつき", 0, 100, 1, 0],
+    ["satJitter", "彩度のばらつき", 0, 100, 1, 0],
+    ["lightJitter", "明るさのばらつき", 0, 100, 1, 0],
+    {"key": "press", "name": "筆圧で太さを変える", "flag": true}
+   ]
+  },
+  {
+   "id": "pencil",
+   "icon": "pencil",
+   "name": "鉛筆",
+   "group": "draw",
+   "way": "stroke",
+   "note": "縁のくっきりした線を描きます。",
+   "params": [
+    ["size", "ブラシの大きさ", 0.002, 1, 0.001, 0.06],
+    ["opacity", "不透明度", 1, 100, 1, 100],
+    {"key": "color", "name": "描画色", "color": "#e03a2f"},
+    {"key": "mode", "name": "描画モード", "choices": "blends", "def": "normal"}
+   ],
+   "more": [{"key": "press", "name": "筆圧で太さを変える", "flag": true}]
+  },
+  {
+   "id": "erase",
+   "icon": "eraser",
+   "name": "消しゴム",
+   "group": "draw",
+   "way": "stroke",
+   "note": "このレイヤーに描いたものを消します。",
+   "params": [["size", "ブラシの大きさ", 0.002, 1, 0.001, 0.06], ["hard", "硬さ", 0, 100, 1, 70], ["opacity", "不透明度", 1, 100, 1, 100], ["flow", "流量", 1, 100, 1, 100]],
+   "more": [
+    {
+     "key": "tip",
+     "name": "ブラシの形",
+     "choices": [
+      ["round", "丸"],
+      ["flat", "平筆"],
+      ["square", "四角"],
+      ["star", "星"],
+      ["heart", "ハート"],
+      ["drop", "しずく"],
+      ["petal", "花びら"],
+      ["spray", "スプレー"],
+      ["chalk", "チョーク"],
+      ["bristle", "かすれ筆"]
+     ],
+     "def": "round"
+    },
+    {"key": "press", "name": "筆圧で太さを変える", "flag": true}
+   ]
+  },
+  {
+   "id": "mixer",
+   "icon": "paintbrush",
+   "name": "混合ブラシ",
+   "group": "draw",
+   "way": "stroke",
+   "note": "下の色と絵の具を混ぜながら描きます。",
+   "params": [
+    ["size", "ブラシの大きさ", 0.002, 1, 0.001, 0.06],
+    ["hard", "硬さ", 0, 100, 1, 70],
+    ["opacity", "不透明度", 1, 100, 1, 100],
+    {"key": "color", "name": "描画色", "color": "#e03a2f"},
+    ["load", "絵の具の量", 0, 100, 1, 50],
+    ["amount", "にじみ", 0, 100, 1, 50]
+   ]
+  },
+  {
+   "id": "replace",
+   "icon": "replace",
+   "name": "色の置き換え",
+   "group": "draw",
+   "way": "stroke",
+   "note": "最初に触れた色に近い部分だけを、描画色に変えます。",
+   "params": [
+    ["size", "ブラシの大きさ", 0.002, 1, 0.001, 0.06],
+    ["hard", "硬さ", 0, 100, 1, 70],
+    ["opacity", "不透明度", 1, 100, 1, 100],
+    {"key": "color", "name": "描画色", "color": "#e03a2f"},
+    {"key": "mode", "name": "変える要素", "choices": [["color", "色と彩度"], ["hue", "色相"], ["saturation", "彩度"], ["luminosity", "明るさ"]], "def": "color"},
+    ["tolerance", "許容値", 0, 100, 1, 30]
+   ]
+  },
+  {
+   "id": "bucket",
+   "icon": "paint-bucket",
+   "name": "塗りつぶし",
+   "group": "draw",
+   "way": "point",
+   "note": "クリックした色に近い範囲を塗りつぶします。",
+   "params": [
+    ["tolerance", "許容値", 0, 100, 1, 30],
+    {"key": "contiguous", "name": "隣接する範囲のみ", "flag": true},
+    ["opacity", "不透明度", 1, 100, 1, 100],
+    {"key": "mode", "name": "描画モード", "choices": "blends", "def": "normal"}
+   ],
+   "ink": [
+    {
+     "key": "type",
+     "name": "種類",
+     "choices": [["solid", "単色"], ["linear", "線形グラデーション"], ["radial", "円形グラデーション"], ["angle", "角度グラデーション"], ["reflected", "反射グラデーション"], ["diamond", "ひし形グラデーション"], ["pattern", "パターン"]],
+     "def": "solid"
+    },
+    {
+     "key": "pattern",
+     "name": "柄",
+     "choices": [["dot", "水玉"], ["stripe", "ストライプ"], ["check", "市松"], ["grid", "格子"], ["seigaiha", "青海波"], ["asanoha", "麻の葉"]],
+     "def": "dot",
+     "when": ["type", "pattern"]
+    },
+    {"key": "color", "name": "色", "color": "#808080"},
+    {"key": "color2", "name": "2 つ目の色", "color": "#ffffff", "when": ["type", "linear", "radial", "angle", "reflected", "diamond", "pattern"]},
+    {"key": "open", "name": "2 つ目の色を塗らない", "flag": false, "when": ["type", "pattern"]},
+    {"key": "angle", "name": "角度", "range": [-180, 180, 1], "def": 90, "when": ["type", "linear", "radial", "angle", "reflected", "diamond", "pattern"]},
+    {"key": "scale", "name": "大きさ", "range": [1, 400, 1], "def": 100, "when": ["type", "linear", "radial", "angle", "reflected", "diamond", "pattern"]},
+    {"key": "clear", "name": "2 つ目の色の透明度", "range": [0, 100, 1], "def": 0, "when": ["type", "linear", "radial", "angle", "reflected", "diamond"]},
+    {"key": "x", "name": "横にずらす", "range": [-100, 100, 1], "def": 0, "when": ["type", "linear", "radial", "angle", "reflected", "diamond", "pattern"]},
+    {"key": "y", "name": "縦にずらす", "range": [-100, 100, 1], "def": 0, "when": ["type", "linear", "radial", "angle", "reflected", "diamond", "pattern"]},
+    {"key": "reverse", "name": "向きを反転", "flag": false, "when": ["type", "linear", "radial", "angle", "reflected", "diamond"]}
+   ]
+  },
+  {
+   "id": "gradient",
+   "icon": "blend",
+   "name": "グラデーション",
+   "group": "draw",
+   "way": "line",
+   "note": "ドラッグした向きと長さでグラデーションを描きます。",
+   "params": [["opacity", "不透明度", 1, 100, 1, 100], {"key": "mode", "name": "描画モード", "choices": "blends", "def": "normal"}],
+   "ink": [
+    {"key": "type", "name": "種類", "choices": [["linear", "線形"], ["radial", "円形"], ["angle", "角度"], ["reflected", "反射"], ["diamond", "ひし形"]], "def": "linear"},
+    {"key": "color", "name": "始まりの色", "color": "#101820"},
+    {"key": "color2", "name": "終わりの色", "color": "#ffffff"},
+    ["clear", "終わりの透明度", 0, 100, 1, 0],
+    {"key": "reverse", "name": "向きを反転", "flag": false}
+   ]
+  },
+  {
+   "id": "pattern",
+   "icon": "grid-2x2",
+   "name": "パターンスタンプ",
+   "group": "draw",
+   "way": "stroke",
+   "note": "選んだ柄を、なぞった所に描きます。",
+   "params": [
+    ["size", "ブラシの大きさ", 0.002, 1, 0.001, 0.06],
+    ["hard", "硬さ", 0, 100, 1, 70],
+    ["opacity", "不透明度", 1, 100, 1, 100],
+    {"key": "mode", "name": "描画モード", "choices": "blends", "def": "normal"}
+   ],
+   "ink": [
+    {"key": "pattern", "name": "柄", "choices": [["dot", "水玉"], ["stripe", "ストライプ"], ["check", "市松"], ["grid", "格子"], ["seigaiha", "青海波"], ["asanoha", "麻の葉"]], "def": "dot"},
+    {"key": "color", "name": "色", "color": "#808080"},
+    {"key": "color2", "name": "2 つ目の色", "color": "#ffffff"},
+    {"key": "open", "name": "2 つ目の色を塗らない", "flag": false},
+    {"key": "angle", "name": "角度", "range": [-180, 180, 1], "def": 90},
+    {"key": "scale", "name": "大きさ", "range": [1, 400, 1], "def": 100}
+   ]
+  },
+  {
+   "id": "history",
+   "icon": "history",
+   "name": "ヒストリーブラシ",
+   "group": "draw",
+   "way": "stroke",
+   "note": "レイヤーを重ねる前の写真を、なぞった所だけ戻します。",
+   "params": [
+    ["size", "ブラシの大きさ", 0.002, 1, 0.001, 0.06],
+    ["hard", "硬さ", 0, 100, 1, 70],
+    ["opacity", "不透明度", 1, 100, 1, 100],
+    ["flow", "流量", 1, 100, 1, 100],
+    {"key": "mode", "name": "描画モード", "choices": "blends", "def": "normal"}
+   ],
+   "more": [{"key": "press", "name": "筆圧で太さを変える", "flag": true}]
+  },
+  {
+   "id": "art",
+   "icon": "paint-roller",
+   "name": "アートヒストリーブラシ",
+   "group": "draw",
+   "way": "stroke",
+   "note": "元の写真を、筆のタッチで描き直します。",
+   "params": [
+    ["size", "ブラシの大きさ", 0.002, 1, 0.001, 0.06],
+    ["hard", "硬さ", 0, 100, 1, 70],
+    ["opacity", "不透明度", 1, 100, 1, 100],
+    {"key": "mode", "name": "描画モード", "choices": "blends", "def": "normal"}
+   ]
+  },
+  {
+   "id": "spot",
+   "icon": "sparkles",
+   "name": "スポット修復",
+   "group": "repair",
+   "way": "stroke",
+   "note": "ゴミや傷をなぞると、周囲の模様で自然に埋めます。",
+   "params": [["size", "ブラシの大きさ", 0.002, 1, 0.001, 0.06], ["hard", "硬さ", 0, 100, 1, 70], ["opacity", "不透明度", 1, 100, 1, 100]]
+  },
+  {
+   "id": "heal",
+   "icon": "bandage",
+   "name": "修復ブラシ",
+   "group": "repair",
+   "way": "source",
+   "note": "コピー元を決めてからなぞると、明るさと色を周囲になじませて写します。",
+   "params": [
+    ["size", "ブラシの大きさ", 0.002, 1, 0.001, 0.06],
+    ["hard", "硬さ", 0, 100, 1, 70],
+    ["opacity", "不透明度", 1, 100, 1, 100],
+    ["srcAngle", "コピー元の回転", -180, 180, 1, 0],
+    ["srcScale", "コピー元の大きさ", 10, 400, 1, 100],
+    {"key": "srcFlip", "name": "コピー元を左右反転", "flag": false},
+    {"key": "original", "name": "重ねる前の写真からコピー", "flag": false}
+   ]
+  },
+  {
+   "id": "clone",
+   "icon": "stamp",
+   "name": "コピースタンプ",
+   "group": "repair",
+   "way": "source",
+   "note": "コピー元を決めてからなぞると、そのまま写します。",
+   "params": [
+    ["size", "ブラシの大きさ", 0.002, 1, 0.001, 0.06],
+    ["hard", "硬さ", 0, 100, 1, 70],
+    ["opacity", "不透明度", 1, 100, 1, 100],
+    ["flow", "流量", 1, 100, 1, 100],
+    {"key": "mode", "name": "描画モード", "choices": "blends", "def": "normal"},
+    ["srcAngle", "コピー元の回転", -180, 180, 1, 0],
+    ["srcScale", "コピー元の大きさ", 10, 400, 1, 100],
+    {"key": "srcFlip", "name": "コピー元を左右反転", "flag": false},
+    {"key": "original", "name": "重ねる前の写真からコピー", "flag": false}
+   ]
+  },
+  {
+   "id": "patch",
+   "icon": "scissors-line-dashed",
+   "name": "パッチ",
+   "group": "repair",
+   "way": "patch",
+   "note": "直したい所を囲み、囲んだ範囲を使いたい場所までドラッグします。",
+   "params": [["feather", "境界をぼかす", 0, 100, 1, 8], ["opacity", "不透明度", 1, 100, 1, 100]]
+  },
+  {
+   "id": "move",
+   "icon": "move",
+   "name": "コンテンツに応じた移動",
+   "group": "repair",
+   "way": "patch",
+   "note": "動かしたい物を囲み、行き先までドラッグします。元の場所は周囲の模様で埋めます。",
+   "params": [["feather", "境界をぼかす", 0, 100, 1, 8], {"key": "stay", "name": "元の場所にも残す", "flag": false}]
+  },
+  {
+   "id": "fill",
+   "icon": "scan",
+   "name": "コンテンツに応じた塗りつぶし",
+   "group": "repair",
+   "way": "area",
+   "note": "消したい物を囲むと、周囲の模様で埋めます。",
+   "params": [["feather", "境界をぼかす", 0, 100, 1, 8], ["opacity", "不透明度", 1, 100, 1, 100]]
+  },
+  {
+   "id": "redeye",
+   "icon": "eye",
+   "name": "赤目修正",
+   "group": "repair",
+   "way": "point",
+   "note": "赤く写った瞳をクリックします。",
+   "params": [["size", "ブラシの大きさ", 0.002, 1, 0.001, 0.06], ["amount", "検出の強さ", 0, 100, 1, 60], ["darken", "暗くする量", 0, 100, 1, 60]]
+  },
+  {
+   "id": "peteye",
+   "icon": "scan-eye",
+   "name": "ペットの目",
+   "group": "repair",
+   "way": "point",
+   "note": "白や緑に光った動物の瞳をクリックします。",
+   "params": [["size", "ブラシの大きさ", 0.002, 1, 0.001, 0.06], ["amount", "検出の強さ", 0, 100, 1, 60], ["darken", "暗くする量", 0, 100, 1, 60], {"key": "catch", "name": "瞳に光を入れる", "flag": true}]
+  },
+  {
+   "id": "dodge",
+   "icon": "sun",
+   "name": "覆い焼き",
+   "group": "tone",
+   "way": "stroke",
+   "note": "なぞった所を明るくします。",
+   "params": [
+    ["size", "ブラシの大きさ", 0.002, 1, 0.001, 0.06],
+    ["hard", "硬さ", 0, 100, 1, 70],
+    ["opacity", "不透明度", 1, 100, 1, 100],
+    ["amount", "強さ", 0, 100, 1, 50],
+    {"key": "range", "name": "範囲", "choices": [["shadows", "シャドウ"], ["mid", "中間調"], ["highlights", "ハイライト"]], "def": "mid"}
+   ]
+  },
+  {
+   "id": "burn",
+   "icon": "flame",
+   "name": "焼き込み",
+   "group": "tone",
+   "way": "stroke",
+   "note": "なぞった所を暗くします。",
+   "params": [
+    ["size", "ブラシの大きさ", 0.002, 1, 0.001, 0.06],
+    ["hard", "硬さ", 0, 100, 1, 70],
+    ["opacity", "不透明度", 1, 100, 1, 100],
+    ["amount", "強さ", 0, 100, 1, 50],
+    {"key": "range", "name": "範囲", "choices": [["shadows", "シャドウ"], ["mid", "中間調"], ["highlights", "ハイライト"]], "def": "mid"}
+   ]
+  },
+  {
+   "id": "sponge",
+   "icon": "droplets",
+   "name": "スポンジ",
+   "group": "tone",
+   "way": "stroke",
+   "note": "なぞった所の彩度を変えます。",
+   "params": [
+    ["size", "ブラシの大きさ", 0.002, 1, 0.001, 0.06],
+    ["hard", "硬さ", 0, 100, 1, 70],
+    ["opacity", "不透明度", 1, 100, 1, 100],
+    ["amount", "強さ", 0, 100, 1, 50],
+    {"key": "less", "name": "彩度を下げる", "flag": false}
+   ]
+  },
+  {
+   "id": "blur",
+   "icon": "droplet",
+   "name": "ぼかし",
+   "group": "tone",
+   "way": "stroke",
+   "note": "なぞった所をぼかします。",
+   "params": [["size", "ブラシの大きさ", 0.002, 1, 0.001, 0.06], ["hard", "硬さ", 0, 100, 1, 70], ["opacity", "不透明度", 1, 100, 1, 100], ["amount", "強さ", 0, 100, 1, 50]]
+  },
+  {
+   "id": "sharpen",
+   "icon": "triangle",
+   "name": "シャープ",
+   "group": "tone",
+   "way": "stroke",
+   "note": "なぞった所をくっきりさせます。",
+   "params": [["size", "ブラシの大きさ", 0.002, 1, 0.001, 0.06], ["hard", "硬さ", 0, 100, 1, 70], ["opacity", "不透明度", 1, 100, 1, 100], ["amount", "強さ", 0, 100, 1, 50]]
+  },
+  {
+   "id": "smudge",
+   "icon": "pointer",
+   "name": "指先",
+   "group": "tone",
+   "way": "stroke",
+   "note": "濡れた絵の具を指でこするように、色を引きのばします。",
+   "params": [
+    ["size", "ブラシの大きさ", 0.002, 1, 0.001, 0.06],
+    ["hard", "硬さ", 0, 100, 1, 70],
+    ["opacity", "不透明度", 1, 100, 1, 100],
+    ["amount", "強さ", 0, 100, 1, 70],
+    {"key": "finger", "name": "描画色から始める", "flag": false},
+    {"key": "color", "name": "描画色", "color": "#e03a2f", "when": ["finger", true]}
+   ]
+  }
+ ],
+ "reshapes": [["liquify", "waves", "ゆがみと顔"], ["puppet", "pin", "パペットワープ"], ["perspective", "box", "遠近法ワープ"], ["free", "scaling", "自由変形"]],
+ "liquify": {
+  "tools": [
+   ["push", "hand", "前方へ押す"],
+   ["twirl", "rotate-cw", "渦巻き（右）"],
+   ["untwirl", "rotate-ccw", "渦巻き（左）"],
+   ["pucker", "shrink", "縮小"],
+   ["bloat", "expand", "膨張"],
+   ["smooth", "waves", "滑らかに"],
+   ["restore", "undo-2", "元に戻す"],
+   ["freeze", "snowflake", "固定"],
+   ["thaw", "sun-medium", "固定を解除"]
+  ],
+  "params": [["size", "ブラシの大きさ", 0.01, 1, 0.005, 0.2], ["strength", "強さ", 1, 100, 1, 50]]
+ },
+ "face": [
+  ["目", [["eyeSize", "目の大きさ"], ["eyeWidth", "目の幅"], ["eyeHeight", "目の高さ"], ["eyeTilt", "目の傾き"], ["eyeDistance", "目の間隔"]]],
+  ["鼻", [["noseWidth", "鼻の幅"], ["noseHeight", "鼻の高さ"]]],
+  ["口", [["smile", "笑顔"], ["upperLip", "上唇"], ["lowerLip", "下唇"], ["mouthWidth", "口の幅"], ["mouthHeight", "口の高さ"], ["mouthMove", "口の位置"]]],
+  ["顔の形", [["forehead", "額"], ["cheek", "頬"], ["jaw", "あごの幅"], ["chin", "あごの高さ"], ["faceWidth", "顔の幅"]]]
+ ],
+ "radii": [["r1", "左上", 0, 100, 1, 0], ["r2", "右上", 0, 100, 1, 0], ["r3", "右下", 0, 100, 1, 0], ["r4", "左下", 0, 100, 1, 0]],
+ "parts": [["text", "type", "文字の形"], ["path", "pen-tool", "ペンの線の内側"], ["channel", "contrast", "チャンネル"], ["saved", "bookmark", "保存した選択範囲"]],
+ "labels": [["#e66061", "赤"], ["#e08a3c", "オレンジ"], ["#eac146", "黄"], ["#4eb752", "緑"], ["#3fb6b2", "水色"], ["#5083d5", "青"], ["#b479d2", "紫"], ["#8a8a8a", "グレー"]],
+ "notes": [["note", "sticky-note", "メモ"], ["count", "hash", "カウント"], ["sample", "pipette", "カラーサンプラー"], ["ruler", "ruler", "ものさし"]],
+ "free": [
+  ["angle", "回転", -180, 180, 0.1, 0],
+  {"key": "flip", "name": "左右反転", "flag": false},
+  {"key": "flipY", "name": "上下反転", "flag": false},
+  {"key": "edge", "name": "空いた所", "choices": [["fill", "周囲の模様で埋める"], ["smooth", "なめらかな色で埋める"], ["clear", "下のレイヤーを見せる"]], "def": "fill"}
+ ],
+ "image": [
+  ["scale", "拡大", 0.05, 4, 0.01, 1],
+  ["x", "横の位置", -1, 1, 0.01, 0],
+  ["y", "縦の位置", -1, 1, 0.01, 0],
+  ["angle", "回転", -180, 180, 0.1, 0],
+  {"key": "flip", "name": "左右反転", "flag": false},
+  {"key": "pick", "name": "重ね方", "choices": [["", "全体を重ねる"], ["sharp", "ピントの合った所だけ（焦点合成）"], ["light", "明るい所だけ（比較明）"], ["dark", "暗い所だけ（比較暗）"]], "def": ""}
+ ],
+ "channels": [["luma", "明るさ"], ["red", "レッド"], ["green", "グリーン"], ["blue", "ブルー"], ["hue", "色相"], ["saturation", "彩度"], ["value", "最も明るいチャンネル"]],
+ "channel": [["low", "黒にする値", 0, 255, 1, 0], ["high", "白にする値", 0, 255, 1, 255], ["gamma", "中間の明るさ", 0.1, 5, 0.01, 1]],
+ "scale": [["w", "幅（%）", 50, 150, 1, 100], ["h", "高さ（%）", 50, 150, 1, 100], ["amount", "被写体を保つ強さ", 0, 100, 1, 100], {"key": "skin", "name": "肌の色を保護", "flag": false}],
+ "canvas": [
+  ["left", "左の余白（%）", 0, 200, 1, 0],
+  ["top", "上の余白（%）", 0, 200, 1, 0],
+  ["right", "右の余白（%）", 0, 200, 1, 0],
+  ["bottom", "下の余白（%）", 0, 200, 1, 0],
+  {"key": "fill", "name": "余白の塗り方", "choices": [["color", "単色"], ["content", "写真の続きを描く（周囲の模様）"], ["ai", "写真の続きを描く（AI）"], ["blur", "ぼかした写真"]], "def": "color"},
+  {"key": "color", "name": "余白の色", "color": "#ffffff", "when": ["fill", "color"]}
+ ]
+}

@@ -37,9 +37,12 @@ pub(super) struct OnPhoto {
 }
 
 /// Settings that move the picture; guides are drawn without them.
-pub(super) const FRAMING: [&str; 14] = [
+pub(super) const FRAMING: [&str; 17] = [
     "upright",
     "crop",
+    "cropQuad",
+    "contentScale",
+    "canvas",
     "angle",
     "turn",
     "flipX",

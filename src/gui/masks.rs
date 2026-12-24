@@ -1,7 +1,9 @@
 //! Masks and delete (heal) in the GPUI editor: both panels, and painting,
 //! placing gradients and drawing strokes on the photo. The data format and
 //! ranges are those of the browser.
+use super::catalog::DRAW;
 use super::develop::spec;
+use super::draw::{first_part, mask_of};
 use super::tools::{Tool, icon, tile};
 use super::{ACCENT, DIM, Lumen, Want, button};
 use gpui::{
@@ -69,6 +71,7 @@ fn kind_name(kind: &str) -> &'static str {
         .iter()
         .chain(SCENES.iter())
         .chain(SELECTS.iter())
+        .chain(DRAW.parts.iter())
         .find(|k| k.0 == kind)
         .map(|k| k.2)
         .unwrap_or("マスク")
@@ -102,20 +105,25 @@ type Stroke = (Vec<[f32; 2]>, f32, bool);
 impl Lumen {
     /// The parts of the selected layer's mask.
     pub(super) fn masks(&self) -> Vec<V> {
-        self.photo
-            .as_ref()
-            .and_then(|p| {
-                p.edits["layers"][self.layer_sel]["mask"]["parts"]
-                    .as_array()
-                    .cloned()
-            })
+        mask_of(self.current_layer())["parts"]
+            .as_array()
+            .cloned()
             .unwrap_or_default()
     }
 
+    /// The selected part while the photo works on it, not on the layer.
+    fn mask_part(&self) -> Option<V> {
+        if self.tool != Tool::Mask || self.mask_new || self.on_content() {
+            return None;
+        }
+        mask_of(self.current_layer())["parts"]
+            .get(self.mask_sel)
+            .cloned()
+    }
+
     pub(super) fn mask_num(&self, i: usize, key: &str, def: f32) -> f32 {
-        self.photo
-            .as_ref()
-            .and_then(|p| p.edits["layers"][self.layer_sel]["mask"]["parts"][i][key].as_f64())
+        mask_of(self.current_layer())["parts"][i][key]
+            .as_f64()
             .map(|v| v as f32)
             .unwrap_or(def)
     }
@@ -156,7 +164,12 @@ impl Lumen {
         }
         if self.status["ai"]["available"] == false
             && (kind == "object"
-                || !(kind == "brush" || KINDS[3..].iter().chain(&SELECTS).any(|k| k.0 == kind)))
+                || !(kind == "brush"
+                    || KINDS[3..]
+                        .iter()
+                        .chain(&SELECTS)
+                        .chain(&DRAW.parts)
+                        .any(|k| k.0 == kind)))
         {
             self.toast("AI による自動選択は使用できません");
             return;
@@ -174,9 +187,14 @@ impl Lumen {
         if matches!(kind, "ellipse" | "polygon" | "magnetic") {
             m["feather"] = json!(0);
         }
+        if let Some(own) = first_part(kind) {
+            m = own;
+        }
         self.fx.point = false;
         self.fx.poly = None;
-        if SELECTS.iter().any(|s| s.0 == kind) {
+        self.draw.rest();
+        self.draw.edit_mask = Some(true);
+        if SELECTS.iter().chain(&DRAW.parts).any(|s| s.0 == kind) {
             // Show what is selected while it is being drawn.
             self.inspect = true;
         }
@@ -198,21 +216,14 @@ impl Lumen {
     /// Whether a press on the photo paints, and the mask it paints into.
     fn painting(&self) -> bool {
         self.tool == Tool::Heal
-            || (self.tool == Tool::Mask
-                && !self.mask_new
-                && self
-                    .masks()
-                    .get(self.mask_sel)
-                    .is_some_and(|m| m["kind"] == "brush" || m["kind"] == "quick"))
+            || self
+                .mask_part()
+                .is_some_and(|m| m["kind"] == "brush" || m["kind"] == "quick")
     }
 
     /// The selected mask's kind when it is drawn as a box, an outline or a click.
     fn select_kind(&self) -> Option<String> {
-        if self.tool != Tool::Mask || self.mask_new {
-            return None;
-        }
-        self.masks()
-            .get(self.mask_sel)
+        self.mask_part()
             .and_then(|m| m["kind"].as_str().map(str::to_owned))
             .filter(|k| {
                 matches!(
@@ -284,11 +295,7 @@ impl Lumen {
     }
 
     fn gradient_kind(&self) -> Option<String> {
-        if self.tool != Tool::Mask || self.mask_new {
-            return None;
-        }
-        self.masks()
-            .get(self.mask_sel)
+        self.mask_part()
             .and_then(|m| m["kind"].as_str().map(str::to_owned))
             .filter(|k| k == "radial" || k == "linear")
     }
@@ -755,7 +762,7 @@ impl Lumen {
         )
     }
 
-    fn brush_controls(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub(super) fn brush_controls(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         vec![
             self.slider(
                 spec("ui.brush", "ブラシサイズ", 0.005, 0.25, 0.005, 0.04),
@@ -837,16 +844,24 @@ impl Lumen {
                     .child(
                         button(
                             format!("mask-{i}"),
-                            kind_name(m["kind"].as_str().unwrap_or("")),
+                            if m["kind"] == "saved" {
+                                self.saved_name(m)
+                            } else {
+                                kind_name(m["kind"].as_str().unwrap_or("")).to_owned()
+                            },
                             on,
                         )
                         .flex_1()
-                        .on_click(cx.listener(move |v, _, _, cx| {
+                        .min_w_0()
+                        .on_click(cx.listener(move |v, _, window, cx| {
                             v.mask_sel = i;
                             v.mask_new = false;
                             v.stroke.clear();
                             v.fx.point = false;
                             v.fx.poly = None;
+                            v.draw.rest();
+                            v.draw.edit_mask = Some(true);
+                            v.sync_sliders(window, cx);
                             v.send_render(Want::Exact);
                             cx.notify();
                         })),
@@ -893,23 +908,30 @@ impl Lumen {
         }
         if picking {
             rows.push(self.tiles(&KINDS, cx));
-            rows.push(
-                div()
-                    .mt_2()
-                    .text_sm()
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child("選択ツール")
-                    .into_any_element(),
-            );
+            rows.push(super::layers::heading("形とチャンネル"));
+            let own: Vec<_> = DRAW.parts.iter().copied().filter(|p| p.0 != "saved").collect();
+            rows.push(self.tiles(&own, cx));
+            let kept = self
+                .photo
+                .as_ref()
+                .and_then(|p| p.edits["selections"].as_array().cloned())
+                .unwrap_or_default();
+            if !kept.is_empty() {
+                rows.push(super::layers::heading("保存した選択範囲"));
+                let mut list = div().flex().flex_col().gap_1();
+                for (i, s) in kept.iter().enumerate() {
+                    let (id, name) = (super::text(s, "id"), super::text(s, "name"));
+                    list = list.child(button(format!("saved-{i}"), name, false).on_click(
+                        cx.listener(move |v, _, window, cx| {
+                            v.use_selection(id.clone(), window, cx)
+                        }),
+                    ));
+                }
+                rows.push(list.into_any_element());
+            }
+            rows.push(super::layers::heading("選択ツール"));
             rows.push(self.tiles(&SELECTS, cx));
-            rows.push(
-                div()
-                    .mt_2()
-                    .text_sm()
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child("AI 自動選択")
-                    .into_any_element(),
-            );
+            rows.push(super::layers::heading("AI 自動選択"));
             rows.push(self.tiles(&SCENES, cx));
             return rows;
         }
@@ -917,6 +939,10 @@ impl Lumen {
             return rows;
         }
         let i = self.mask_sel;
+        if let Some(own) = self.draw_part(&masks[i], cx) {
+            rows.extend(own);
+            return rows;
+        }
         let kind = masks[i]["kind"].as_str().unwrap_or("").to_owned();
         let range = matches!(kind.as_str(), "depth" | "luma");
         if kind == "brush" || kind == "quick" {
@@ -1127,6 +1153,28 @@ impl Lumen {
                 .into_any_element(),
         ];
         rows.extend(self.brush_controls(cx));
+        let spots = self.draw.spots;
+        rows.push(
+            button("heal-spots", "ゴミを見つけやすく表示", spots)
+                .mt_2()
+                .text_center()
+                .on_click(cx.listener(move |v, _, _, cx| {
+                    v.draw.spots = !spots;
+                    v.refresh_spots(cx);
+                    cx.notify();
+                }))
+                .into_any_element(),
+        );
+        if spots {
+            let name = "見つけやすさ";
+            rows.push(self.slider(
+                spec(super::scopes::SPOT_LEVEL, name, 0., 100., 1., 50.),
+                cx,
+            ));
+        }
+        rows.push(super::layers::note(
+            "コピースタンプ、パッチ、赤目修正などは、「レイヤー」の「描画と修復」にあります。",
+        ));
         rows.push(
             div()
                 .flex()

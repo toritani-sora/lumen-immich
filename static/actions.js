@@ -126,7 +126,7 @@ function showTool(tool){
  if(!S.photo||rawLocked())return;
  if(S.cull){leaveCulling();S.tool=tool||'edit';box.hidden=true;setGrid(0);return}
  if(S.grid){S.grid=0;S.tool=tool;S.inspect=false;editor.scrollTop=0;setGrid(0);return}
- const old=S.tool;S.tool=tool;S.picker=S.addMask=S.addLayer=S.inspect=S.guidePick=S.fxPoint=false;S.target=S.fxPick='';S.poly=null;S.draft=null;S.compare=0;
+ const old=S.tool;S.tool=tool;S.picker=S.addMask=S.addLayer=S.inspect=S.guidePick=S.fxPoint=false;S.target=S.fxPick=S.cropView=S.noteTool='';S.poly=S.area=S.hover=S.trail=null;S.ruler=false;S.draft=null;S.compare=0;
  editor.scrollTop=0;drawRail();drawPanel();drawControls();fit();
  if(old==='crop'||tool==='crop'||old==='mask'||preview.src!==currentUrl)schedule(0)
 }
@@ -241,7 +241,7 @@ async function action(id,v='',el){
  case 'pointView':S.pointView=!S.pointView;drawPanel();schedule(0,true);break;
  case 'pointRemove':{const list=copy(s.pointColors||[]);list.splice(Math.min(S.point||0,list.length-1),1);S.point=Math.max(0,(S.point||0)-1);if(!list.length)S.pointView=false;patch({pointColors:list.length?list:undefined},'ポイントカラーを削除');drawPanel();break}
  case 'profile':patch({profile:v,bw:false},'プロファイル');break;
- case 'resetCrop':S.draft=null;S.ratio=0;patch({crop:null,angle:0,turn:0,flipX:false,flipY:false},'切り抜きリセット');break;
+ case 'resetCrop':S.draft=null;S.ratio=0;S.cropView='';patch({crop:null,angle:0,turn:0,flipX:false,flipY:false,cropQuad:undefined,contentScale:undefined,canvas:undefined},'切り抜きリセット');break;
  case 'resetBox':S.draft=[0,0,1,1];S.ratio=0;drawPanel();break;
  case 'rotate':S.draft=null;patch({turn:((s.turn||0)+(+v)+4)%4,crop:null},'回転');break;
  case 'flip':patch({[v]:!s[v]},'反転');break;
@@ -253,7 +253,7 @@ async function action(id,v='',el){
  case 'version':await setRecipe(p.versions[+v].edits,'バージョン復元');break;
  case 'versionDelete':confirmAction('バージョンを削除',p.versions[+v].name,'削除',async()=>{p.versions.splice(+v,1);await save({versions:p.versions});drawPanel()});break;
  case 'rewind':for(let i=0;i<=+v;i++)undo();break;
- case 'createPreset':nameAction('プリセットの作成','',async name=>{if(S.presets.some(r=>r.name===name))throw Error('同じ名前が使われています。');const edits=copy(s);for(const k of ['crop','masks','heal','turn','angle','flipX','flipY','upright'])delete edits[k];if(edits.layers){edits.layers=edits.layers.filter(l=>l.kind!=='image');if(!edits.layers.length)delete edits.layers}S.presets=await api('presets',{name,edits});drawPanel()});break;
+ case 'createPreset':nameAction('プリセットの作成','',async name=>{if(S.presets.some(r=>r.name===name))throw Error('同じ名前が使われています。');const edits=copy(s);for(const k of ['crop','masks','heal','turn','angle','flipX','flipY','upright','cropQuad','contentScale','canvas','comps','notes'])delete edits[k];if(edits.layers){edits.layers=edits.layers.filter(l=>l.kind!=='image');if(!edits.layers.length)delete edits.layers}S.presets=await api('presets',{name,edits});drawPanel()});break;
  case 'preset':patch(copy(S.presets[+v].edits),'プリセット');break;
  case 'deletePreset':confirmAction('プリセットを削除',S.presets[+v].name,'削除',async()=>{S.presets=await api('presets',{name:S.presets[+v].name,delete:true});drawPanel()});break;
  case 'copy':if(!p)return;clipboard=copy(s);drawPath();toast('編集設定をコピーしました');break;

@@ -12,8 +12,22 @@ use gpui::{
 use serde_json::{Map, Value as V, json};
 
 /// Settings that a plain paste leaves as they are.
-const KEEP: [&str; 9] = [
-    "crop", "turn", "angle", "flipX", "flipY", "masks", "layers", "heal", "aiHeal",
+const KEEP: [&str; 15] = [
+    "crop",
+    "turn",
+    "angle",
+    "flipX",
+    "flipY",
+    "cropQuad",
+    "contentScale",
+    "canvas",
+    "masks",
+    "layers",
+    "selections",
+    "comps",
+    "notes",
+    "heal",
+    "aiHeal",
 ];
 
 /// Refuses keys that could only be meant to confuse other tools.
@@ -803,7 +817,20 @@ pub(crate) fn edit_groups() -> Vec<Group> {
         ("彩度", names(&["saturation", "vibrance"])),
         (
             "カーブ",
-            names(&["curve", "redCurve", "greenCurve", "blueCurve"]),
+            names(&[
+                "curve",
+                "redCurve",
+                "greenCurve",
+                "blueCurve",
+                "paraShadows",
+                "paraDarks",
+                "paraLights",
+                "paraHighlights",
+                "paraSplitShadows",
+                "paraSplitMid",
+                "paraSplitHighlights",
+                "curveSaturation",
+            ]),
         ),
         (
             "プロファイル・白黒",
@@ -818,6 +845,18 @@ pub(crate) fn edit_groups() -> Vec<Group> {
                 .chain(indexed(&["gradeHue", "gradeSat", "gradeLum"], 4))
                 .collect(),
         ),
+        (
+            "キャリブレーション",
+            names(&[
+                "calShadowsTint",
+                "calRedHue",
+                "calRedSat",
+                "calGreenHue",
+                "calGreenSat",
+                "calBlueHue",
+                "calBlueSat",
+            ]),
+        ),
         ("カラーノード", names(&["gradeGraph"])),
         (
             "効果",
@@ -829,6 +868,8 @@ pub(crate) fn edit_groups() -> Vec<Group> {
                 "vignetteMidpoint",
                 "vignetteFeather",
                 "vignetteRoundness",
+                "vignetteHighlights",
+                "vignetteStyle",
                 "grain",
                 "grainSize",
                 "grainRoughness",
@@ -844,7 +885,17 @@ pub(crate) fn edit_groups() -> Vec<Group> {
                 "sharpenMasking",
             ]),
         ),
-        ("ノイズ軽減", names(&["noise", "colorNoise"])),
+        (
+            "ノイズ軽減",
+            names(&[
+                "noise",
+                "noiseDetail",
+                "noiseContrast",
+                "colorNoise",
+                "colorNoiseDetail",
+                "colorNoiseSmooth",
+            ]),
+        ),
         ("ノイズ除去", names(&["denoise"])),
         ("AI ノイズ除去", names(&["ai"])),
         (
@@ -854,8 +905,17 @@ pub(crate) fn edit_groups() -> Vec<Group> {
                 "lensProfile",
                 "distortion",
                 "vignetting",
+                "vignettingMidpoint",
                 "caRed",
                 "caBlue",
+                "profileDistortion",
+                "profileVignetting",
+                "defringePurple",
+                "defringePurpleLow",
+                "defringePurpleHigh",
+                "defringeGreen",
+                "defringeGreenLow",
+                "defringeGreenHigh",
             ]),
         ),
         (
@@ -872,6 +932,8 @@ pub(crate) fn edit_groups() -> Vec<Group> {
         (
             "ジオメトリ",
             names(&[
+                "upright",
+                "constrainCrop",
                 "vertical",
                 "horizontal",
                 "aspect",
@@ -882,9 +944,21 @@ pub(crate) fn edit_groups() -> Vec<Group> {
         ),
         (
             "切り抜き・回転",
-            names(&["crop", "turn", "angle", "flipX", "flipY"]),
+            names(&[
+                "crop",
+                "turn",
+                "angle",
+                "flipX",
+                "flipY",
+                "cropQuad",
+                "contentScale",
+                "canvas",
+            ]),
         ),
-        ("マスク・レイヤー", names(&["masks", "layers"])),
+        (
+            "マスク・レイヤー",
+            names(&["masks", "layers", "selections", "comps"]),
+        ),
         ("修復・削除", names(&["heal", "aiHeal"])),
     ]
 }

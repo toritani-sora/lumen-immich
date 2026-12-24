@@ -24,7 +24,7 @@ mod stylize;
 mod tone;
 pub(crate) mod tools;
 pub(crate) use distort::skin_of;
-pub(crate) use style::{Shape, over, under};
+pub(crate) use style::{Shape, over, pattern, under};
 use tools::{Pic, Px};
 
 /// `static/effects.json` as it is, for the screens.
@@ -251,14 +251,14 @@ pub(crate) fn picture(img: &Work) -> Pic {
         px,
     }
 }
-fn work(p: Pic) -> Result<Work> {
+pub(crate) fn work(p: Pic) -> Result<Work> {
     let data =
         p.px.par_iter()
             .flat_map_iter(|c| c.map(|v| limit(v * FULL)))
             .collect();
     Work::from_raw(p.w as u32, p.h as u32, data).context("画像サイズが無効です。")
 }
-fn frame(src: &crate::Rgb16Image) -> Pic {
+pub(crate) fn frame(src: &crate::Rgb16Image) -> Pic {
     let px = src
         .as_raw()
         .par_chunks_exact(3)

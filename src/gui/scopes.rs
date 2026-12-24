@@ -61,6 +61,50 @@ fn vector_image(img: &RgbImage) -> Arc<RenderImage> {
     bgra_rgba(512, 160, bytes)
 }
 
+/// How readily the dust view shows a difference, 0–100.
+pub(super) const SPOT_LEVEL: &str = "ui.spots";
+
+/// Dust shows as white dots on black: what differs from its surroundings, on
+/// a copy at most 1400 pixels wide or high as in the browser.
+fn spot_picture(img: &RgbImage, level: f32) -> Arc<RenderImage> {
+    let k = (1400. / img.width().max(img.height()).max(1) as f32).min(1.);
+    let side = |v: u32| ((v as f32 * k).round() as u32).max(8);
+    let (w, h) = (side(img.width()), side(img.height()));
+    let small = image::imageops::thumbnail(img, w, h);
+    let (w, h) = (w as usize, h as usize);
+    let grey: Vec<f32> = small
+        .pixels()
+        .map(|p| 0.3 * f32::from(p[0]) + 0.59 * f32::from(p[1]) + 0.11 * f32::from(p[2]))
+        .collect();
+    let r = ((w.max(h) as f32 * 0.006).round() as usize).max(3);
+    // The mean of 2r + 1 values along `len` of them, `step` apart.
+    let mean = |from: &[f32], to: &mut [f32], len: usize, rows: usize, step: usize, row: usize| {
+        for j in 0..rows {
+            let at = |i: usize| from[j * row + i.min(len - 1) * step];
+            let mut sum = at(0) * r as f32 + (0..=r).map(at).sum::<f32>();
+            for i in 0..len {
+                to[j * row + i * step] = sum / (2 * r + 1) as f32;
+                sum += at(i + r + 1) - at(i.saturating_sub(r));
+            }
+        }
+    };
+    let (mut a, mut b) = (grey.clone(), vec![0.; w * h]);
+    for _ in 0..2 {
+        mean(&a, &mut b, w, h, 1, w);
+        mean(&b, &mut a, h, w, w, 1);
+    }
+    let gain = 6. + level * 0.5;
+    let bytes: Vec<u8> = grey
+        .iter()
+        .zip(&a)
+        .flat_map(|(g, m)| {
+            let v = (((g - m).abs() - 1.) * gain).clamp(0., 255.) as u8;
+            [v, v, v, 255]
+        })
+        .collect();
+    bgra_rgba(w as u32, h as u32, &bytes)
+}
+
 /// Scope kinds under the histogram: the hue strip, then the browser's colour
 /// page scopes (`color_scope` modes).
 pub(super) const SCOPES: [(&str, Option<u32>); 5] = [
@@ -186,9 +230,23 @@ impl Lumen {
         self.overlay.clone().filter(|_| show && !self.show_before)
     }
 
+    /// Draws the picture that makes dust easy to see, while it is asked for.
+    pub(super) fn refresh_spots(&mut self, cx: &mut Context<Self>) {
+        if let Some(old) = self.draw.spot_image.take() {
+            cx.drop_image(old, None);
+        }
+        if self.draw.spots && self.tool == Tool::Heal {
+            let level = self.value(SPOT_LEVEL, 50.);
+            self.draw.spot_image = self.last_rgb.as_ref().map(|i| spot_picture(i, level));
+        }
+    }
+
     /// The overlay laid over the picture: the same place as the picture.
     pub(super) fn overlay_layer(&self, zoomed: bool) -> Option<AnyElement> {
-        let o = self.overlay_shown()?;
+        let spots = self.draw.spot_image.clone();
+        let o = spots
+            .filter(|_| self.tool == Tool::Heal && !self.show_before)
+            .or_else(|| self.overlay_shown())?;
         Some(if zoomed {
             let r = self.picture_rect();
             let s = self.stage_bounds.get().origin;

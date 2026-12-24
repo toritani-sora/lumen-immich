@@ -97,18 +97,18 @@ async function rateAndMove(type,value,shift){
 const editGroups=[
  ['露光量',['exposure']],['ライト（露光量以外）',lightKeys.slice(1)],
  ['ホワイトバランス',['tempKelvin','temp','tint']],['彩度',['saturation','vibrance']],
- ['カーブ',['curve','redCurve','greenCurve','blueCurve']],['プロファイル・白黒',['profile','profileAmount','bw']],
+ ['カーブ',['curve','redCurve','greenCurve','blueCurve','paraShadows','paraDarks','paraLights','paraHighlights','paraSplitShadows','paraSplitMid','paraSplitHighlights','curveSaturation']],['プロファイル・白黒',['profile','profileAmount','bw']],
  ['カラーミキサー',Array.from({length:8},(_,i)=>['hue','sat','lum','bw'].map(k=>k+i)).flat()],
  ['ポイントカラー',['pointColors']],
  ['カラーグレーディング',['blending','balance',...Array.from({length:4},(_,i)=>['gradeHue','gradeSat','gradeLum'].map(k=>k+i)).flat()]],
- ['カラーノード',['gradeGraph']],
- ['効果',['texture','clarity','dehaze','vignette','vignetteMidpoint','vignetteFeather','vignetteRoundness','grain','grainSize','grainRoughness']],
+ ['キャリブレーション',['calShadowsTint','calRedHue','calRedSat','calGreenHue','calGreenSat','calBlueHue','calBlueSat']],['カラーノード',['gradeGraph']],
+ ['効果',['texture','clarity','dehaze','vignette','vignetteMidpoint','vignetteFeather','vignetteRoundness','vignetteHighlights','vignetteStyle','grain','grainSize','grainRoughness']],
  ['光彩',['glow','glowStyle','radius']],['シャープ',['sharpen','sharpenRadius','sharpenDetail','sharpenMasking']],
- ['ノイズ軽減',['noise','colorNoise']],['ノイズ除去',['denoise']],['AI ノイズ除去',['ai']],
- ['レンズ補正',['removeCA','lensProfile','distortion','vignetting','caRed','caBlue']],
+ ['ノイズ軽減',['noise','noiseDetail','noiseContrast','colorNoise','colorNoiseDetail','colorNoiseSmooth']],['ノイズ除去',['denoise']],['AI ノイズ除去',['ai']],
+ ['レンズ補正',['removeCA','lensProfile','distortion','vignetting','vignettingMidpoint','caRed','caBlue','profileDistortion','profileVignetting','defringePurple','defringePurpleLow','defringePurpleHigh','defringeGreen','defringeGreenLow','defringeGreenHigh']],
  ['レンズぼかし',['blur','focus','lensBlur','bokeh','blurTransition','focusShape']],
- ['ジオメトリ',['vertical','horizontal','aspect','scale','offsetX','offsetY']],
- ['切り抜き・回転',['crop','turn','angle','flipX','flipY']],['マスク・レイヤー',['masks','layers']],['修復・削除',['heal','aiHeal']]
+ ['ジオメトリ',['upright','constrainCrop','vertical','horizontal','aspect','scale','offsetX','offsetY']],
+ ['切り抜き・回転',['crop','turn','angle','flipX','flipY','cropQuad','contentScale','canvas']],['マスク・レイヤー',['masks','layers','selections','comps']],['修復・削除',['heal','aiHeal']]
 ];
 function pasteDialog(){
  const ids=[...S.selected],source=copy(clipboard),p=S.photo;

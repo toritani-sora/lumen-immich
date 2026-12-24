@@ -409,6 +409,7 @@ pub fn only_geometry(settings: &Value, inspect: i32) -> bool {
         && crate::grading::is_noop(&settings["gradeGraph"])
         && crate::point_color::is_noop(settings, inspect)
         && crate::layers::is_noop(settings, inspect)
+        && crate::canvas::is_noop(settings)
 }
 
 /// [`apply_precise`] for frames where [`only_geometry`] holds, on 8-bit pixels.
@@ -474,6 +475,7 @@ pub fn apply_layered(
             });
     }
     apply_masks(&mut img, settings, inspect)?;
+    crate::canvas::repaint(&mut img, settings);
     crate::layers::apply(&mut img, settings, inspect, sources)?;
     let sheet = crate::grading::apply(&mut img, &settings["gradeGraph"], node_thumbs)?;
     let (w, h) = img.dimensions();

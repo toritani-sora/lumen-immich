@@ -5,8 +5,11 @@ use std::{
     path::{Path, PathBuf},
     sync::OnceLock,
 };
+mod align;
 mod blur;
 mod brush;
+mod canvas;
+mod draw;
 mod effects;
 mod fx;
 mod geometry;
@@ -19,13 +22,19 @@ mod raw_clean;
 mod selection;
 mod settings;
 pub mod tone_curve;
+pub use align::align;
+pub use canvas::validate as validate_canvas;
+pub use draw::{CATALOG as DRAW_CATALOG, layer_box, text::fonts};
 pub use effects::{
     active_curve, apply, apply_geometry8, apply_layered, apply_precise,
     apply_precise_with_node_thumbs, apply_with_node_thumbs, only_geometry,
 };
 pub use fx::{CATALOG as EFFECT_CATALOG, blends, sample as effect_sample};
 pub use grading::validate_grade_graph;
-pub use layers::{Sources, VIEW as LAYER_VIEW, image_assets, layers_from_masks, validate_layers};
+pub use layers::{
+    MAX_LAYERS, OWN as OWN_PHOTO, Sources, VIEW as LAYER_VIEW, image_assets, layers_from_masks,
+    validate_comps, validate_layers, validate_notes, validate_saved,
+};
 pub use native::{
     auto, close_live, develop, gpu_name, gpu_shutdown, gpu_warm_up, lensfun_path, merge, metadata,
     render, render_edited, render_live, render_live8, upright, warm_live,
