@@ -10,10 +10,10 @@ function setControl(c,value,instant=false){
  // One noise reduction at a time.
  const other={ai:'denoise',denoise:'ai'}[c.key];
  if(other&&c.parent===S.s&&v>0&&S.s[other])S.s[other]=0;
- $$('[data-key="'+c.key+'"]').forEach(el=>{if(el!==document.activeElement||el.type==='range')el.value=c.step<1?v.toFixed(c.step<.1?2:1):Math.round(v)});
- $$('[data-dial="'+c.key+'"]').forEach(el=>el.style.setProperty('--v',dialTurn(v,c.min,c.max)));
+ $$('[data-key="'+c.id+'"]').forEach(el=>{if(el!==document.activeElement||el.type==='range')el.value=c.step<1?v.toFixed(c.step<.01?3:c.step<.1?2:1):Math.round(v)});
+ $$('[data-dial="'+c.id+'"]').forEach(el=>el.style.setProperty('--v',dialTurn(v,c.min,c.max)));
  if(c.parent===S)return;
- if(S.tool==='mask'&&['temp','tint','saturation','vibrance','contrast','exposure','highlights','shadows','whites','blacks','glow','opacity'].includes(c.key)){
+ if(S.tool==='mask'&&/^(layer|adjust|effect|fill|image|style|blendIf)\./.test(c.id)){
   S.inspect=false;$('[data-do=inspect]')?.classList.remove('on')
  }
  if(c.key.startsWith('grade'))drawWheel();
@@ -22,6 +22,7 @@ function setControl(c,value,instant=false){
 }
 editor.addEventListener('input',e=>{
  const el=e.target;
+ if(S.tool==='mask'&&layerInput(el,false))return;
  if(!el.dataset.key||el.value===''||!Number.isFinite(el.valueAsNumber))return;
  setControl(controls[el.dataset.key],el.valueAsNumber)
 });
@@ -31,16 +32,11 @@ editor.addEventListener('change',e=>{
   const c=controls[key];if(c.parent===S)return;
   setControl(c,Number(el.value)||0,true);commit(c.name,null,key==='ai'||key==='denoise');
   if(key==='ai'&&!aiCleans())toast(S.server.ai.error);
- }else if(el.dataset.maskCheck){const prev=copy(S.s),m=curPart();if(m){m[el.dataset.maskCheck]=el.checked;commit('自動選択',prev,true)}}
- else if(el.dataset.layerName!==undefined){const prev=copy(S.s),l=curLayer();if(l){l.name=el.value.trim().slice(0,80);if(!l.name)delete l.name;commit('レイヤー名',prev,true)}}
- else if(el.dataset.fill){const prev=copy(S.s),l=curLayer();if(l){(l.fill??={})[el.dataset.fill]=el.value;commit('塗りつぶし',prev,true)}}
- else if(el.dataset.fillGradient!==undefined){const prev=copy(S.s),l=curLayer();if(l){l.fill??={};if(el.checked)l.fill.color2=l.fill.color2||'#000000';else{delete l.fill.color2;delete l.fill.angle}commit('塗りつぶし',prev,true)}}
- else if(el.dataset.imageFlip!==undefined){const prev=copy(S.s),l=curLayer();if(l){(l.image??={}).flip=el.checked;commit('左右反転',prev,true)}}
- else if(el.id==='layerBlend'){const prev=copy(S.s),l=curLayer();if(l){l.blend=el.value;commit('描画モード',prev,true)}}
+ }else if(S.tool==='mask'&&layerInput(el,true))return;
  else if(el.dataset.check)patch({[el.dataset.check]:el.checked},el.parentElement.textContent);
  else if(el.dataset.meta)mark(el.dataset.meta,el.value).catch(failed);
  else if(el.id==='profile')patch({profile:el.value,bw:false},'プロファイル');
- else if(el.id==='glowStyle'||el.id==='focusShape')patch({[el.id]:el.value},'スタイル');
+ else if(el.id==='glowStyle'||el.id==='focusShape'||el.id==='vignetteStyle')patch({[el.id]:el.value},'スタイル');
  else if(el.id==='grade'){S.grade=+el.value;drawPanel()}
  else if(el.id==='ratio'){
   S.ratio=+el.value;
@@ -165,6 +161,8 @@ box.onpointerdown=e=>{
  const [x,y]=localPoint(e);
  if(S.picker){neutralize([x,y]);return}
  if(S.pointPick){pickPoint([x,y]);return}
+ if(S.guidePick){drawGuide(e,x,y);return}
+ if(S.target&&S.tool==='edit'){targetDrag(e,x,y);return}
  if(S.compare===1){
   S.split=x;drawOverlay();drag(box,e,ev=>{S.split=localPoint(ev)[0];drawOverlay()});return
  }
@@ -188,8 +186,9 @@ box.onpointerdown=e=>{
    drawOverlay()
   });return
  }
+ if(e.button===0&&S.tool==='mask'&&layerPointer(e,x,y))return;
  const mask=curPart();
- if(e.button===0&&S.tool==='mask'&&mask&&['rect','object','lasso','wand'].includes(mask.kind)){selectDown(e,mask,x,y);return}
+ if(e.button===0&&S.tool==='mask'&&mask&&['rect','ellipse','object','lasso','magnetic','wand'].includes(mask.kind)){selectDown(e,mask,x,y);return}
  if(e.button===0&&(S.tool==='heal'||S.tool==='mask'&&(mask?.kind==='brush'||mask?.kind==='quick'))){
   const prev=copy(S.s);
   S.stroke={size:S.brush,erase:!!S.brushEraser,p:[[x,y]]};drawOverlay();
@@ -223,18 +222,51 @@ box.onpointerdown=e=>{
 function selectDown(e,mask,x,y){
  const prev=copy(S.s);
  if(mask.kind==='wand'){mask.seed=[+x.toFixed(4),+y.toFixed(4)];commit('自動選択',prev,true);return}
- if(mask.kind==='lasso'){
+ if(mask.kind==='lasso'||mask.kind==='magnetic'){
   S.lasso=[[x,y]];drawOverlay();
   drag(box,e,ev=>{const p=localPoint(ev),q=S.lasso.at(-1);if(S.lasso.length<2000&&Math.hypot(p[0]-q[0],p[1]-q[1])>.003)S.lasso.push(p);drawOverlay()},()=>{
    const pts=S.lasso;S.lasso=null;
-   if(pts.length>2){mask.points=pts.map(p=>p.map(v=>+v.toFixed(4)));commit('なげなわ',prev,true)}else drawOverlay()
+   if(pts.length>2){mask.points=pts.map(p=>p.map(v=>+v.toFixed(4)));commit(mask.kind==='lasso'?'なげなわ':'マグネット選択',prev,true)}else drawOverlay()
   });return
  }
  S.selBox=[x,y,x,y];drawOverlay();
  drag(box,e,ev=>{const [a,b]=localPoint(ev);S.selBox=[x,y,a,b];drawOverlay()},()=>{
   const [a,b,c,d]=S.selBox;S.selBox=null;
-  if(Math.abs(c-a)>.01&&Math.abs(d-b)>.01){mask.box=[a,b,c,d].map(v=>+v.toFixed(4));commit(mask.kind==='object'?'オブジェクト選択':'長方形選択',prev,true)}else drawOverlay()
+  if(Math.abs(c-a)>.01&&Math.abs(d-b)>.01){mask.box=[a,b,c,d].map(v=>+v.toFixed(4));commit({object:'オブジェクト選択',ellipse:'楕円形選択'}[mask.kind]||'長方形選択',prev,true)}else drawOverlay()
  })
+}
+// Straight lines the photo should show upright or level.
+function drawGuide(e,x,y){
+ const u=S.s.upright;if(u?.mode!=='guided')return;
+ const prev=copy(S.s);S.guide=[x,y,x,y];drawOverlay();
+ drag(box,e,ev=>{const [a,b]=localPoint(ev);S.guide=[x,y,a,b];drawOverlay()},()=>{
+  const g=S.guide.map(v=>+v.toFixed(5));S.guide=null;
+  if(Math.hypot(g[2]-g[0],g[3]-g[1])>.03){u.guides=[...u.guides||[],g].slice(-4);commit('ガイド',prev,true)}
+  drawOverlay()
+ })
+}
+// Drag up or down on the photo: the tone or colour under the pointer decides
+// which slider moves.
+const bandHues=[0,30,60,120,180,240,270,300];
+function targetDrag(e,x,y){
+ const c=samplePoint([x,y]);if(!c)return;
+ const prev=copy(S.s),s=S.s;let moves;
+ if(S.target==='tone'){
+  const t=c.lum*100,i=[s.paraSplitShadows??25,s.paraSplitMid??50,s.paraSplitHighlights??75].filter(v=>t>=v).length;
+  moves=[[['paraShadows','paraDarks','paraLights','paraHighlights'][i],1]]
+ }else{
+  if(c.sat<.04){toast('色のある部分をドラッグしてください');return}
+  // Share the change between the two bands the hue lies between.
+  let i=bandHues.findLastIndex(h=>h<=c.hue);
+  const next=(i+1)%8,from=bandHues[i],to=next?bandHues[next]:360,t=(c.hue-from)/(to-from);
+  moves=[[S.target+i,1-t],[S.target+next,t]].filter(m=>m[1]>.12);
+  S.colorBand=t>.5?next:i
+ }
+ drag(box,e,ev=>{
+  const d=(e.clientY-ev.clientY)*.5;
+  for(const [key,k] of moves)s[key]=Math.round(clamp((prev[key]||0)+d*k,-100,100));
+  schedule(0,false,true)
+ },()=>commit({tone:'トーンカーブ',hue:'色相',sat:'彩度',lum:'輝度',bw:'白黒ミックス'}[S.target],prev,true))
 }
 stage.addEventListener('wheel',e=>{
  if(S.grid||pocket)return;

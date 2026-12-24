@@ -404,12 +404,44 @@ impl Lumen {
     }
 }
 
+/// A tile with an icon above its name, for choosing a kind of layer or mask.
+pub(super) fn tile(
+    id: String,
+    glyph: &'static str,
+    name: &'static str,
+) -> gpui::Stateful<gpui::Div> {
+    let glass = super::theme::STYLE_NOW() == super::theme::GLASS;
+    let (fill, hover, ink) = super::theme::control_colors(false);
+    div()
+        .id(SharedString::from(id))
+        .w(px(92.))
+        .h(px(62.))
+        .rounded(px(if glass { 14. } else { 6. }))
+        .bg(fill)
+        .hover(move |s| s.bg(hover))
+        .cursor_pointer()
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap_1()
+        .child(icon(glyph, 18.).text_color(rgb(ink)))
+        .child(
+            div()
+                .text_xs()
+                .line_height(px(14.))
+                .text_center()
+                .child(name),
+        )
+}
+
 /// What the name being typed in the panel is for.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Naming {
     Preset,
     Version,
     Node,
+    Layer,
 }
 
 impl Lumen {
@@ -442,7 +474,8 @@ impl Lumen {
         window.focus(&self.focus, cx);
         cx.notify();
         let name = self.name_input.read(cx).value().trim().to_owned();
-        if !save || name.is_empty() {
+        // A layer without a name shows what it is.
+        if !save || (name.is_empty() && kind != Naming::Layer) {
             return;
         }
         let edits = self
@@ -459,7 +492,9 @@ impl Lumen {
                 let mut edits = edits;
                 if let Some(e) = edits.as_object_mut() {
                     // A preset carries the look, not this photo's framing.
-                    for k in ["crop", "masks", "heal", "turn", "angle", "flipX", "flipY"] {
+                    for k in [
+                        "crop", "masks", "heal", "turn", "angle", "flipX", "flipY", "upright",
+                    ] {
                         e.remove(k);
                     }
                     // Image layers place another photo of this library.
@@ -479,6 +514,7 @@ impl Lumen {
                 });
             }
             Naming::Node => self.rename_node(name),
+            Naming::Layer => self.rename_layer(name, window, cx),
             Naming::Version => {
                 let date = chrono::Local::now().format("%Y/%m/%d %H:%M:%S").to_string();
                 self.set_versions(|v| {

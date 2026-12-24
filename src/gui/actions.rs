@@ -206,10 +206,8 @@ impl Lumen {
             self.undo.clear();
             self.redo.clear();
             self.gesture = None;
-            self.mask_sel = 0;
-            self.mask_new = false;
+            self.rest_layer_tool();
             self.layer_sel = 0;
-            self.layer_pick = false;
             self.sync_sliders(window, cx);
             self.send_render(Want::Exact);
         }

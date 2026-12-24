@@ -246,6 +246,10 @@ async fn read(
                 let (v, m) = s.thumbnail(&p, q.get("preview").is_some_and(|x| x == "true"))?;
                 return Ok(bytes(v, &m));
             }
+            "effect" => {
+                let kind = q.get("type").map(String::as_str).unwrap_or("");
+                return Ok(bytes(s.effect_sample(&s.photo(id)?, kind)?, "image/jpeg"));
+            }
             _ => return Err(fail(404, "該当する操作がありません。")),
         };
         Ok(Json(v).into_response())
@@ -268,6 +272,10 @@ async fn write(State(s): State<App>, Route(path): Route<String>, Json(body): Jso
             "paste" if id.is_empty() => s.paste(&body, false)?,
             "paste" if id == "undo" => s.paste(&body, true)?,
             "auto" => lumen_engine::auto(&s.original(&s.photo(id)?)?)?,
+            "upright" => {
+                let mode = body["mode"].as_str().unwrap_or("");
+                s.upright(&s.photo(id)?, &body["edits"], mode)?
+            }
             "merge" => s.merge(&body)?,
             "export" => match s.export(&body)? {
                 Export::Cloud(v) => v,

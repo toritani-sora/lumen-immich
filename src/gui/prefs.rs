@@ -772,5 +772,8 @@ impl Lumen {
             || self.naming.is_some()
             || gpui::Focusable::focus_handle(self.query_input.read(cx), cx).is_focused(window)
             || self.meta.focused(window, cx)
+            || self.fx.focused(window, cx)
+            || self.color_focused(window, cx)
+            || self.number_focused(window, cx)
     }
 }

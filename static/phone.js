@@ -296,7 +296,7 @@ function phoneChrome(){
  if(!S.grid)$('#filters').hidden=true
 }
 function phoneTabs(){
- const all=[['basic','基本'],['light','ライト'],['color','カラー'],['effects','効果'],['detail','ディテール'],['mixer','ミキサー'],['grading','グレーディング'],['glow','光彩'],['optics','レンズ'],['blur','ぼかし'],['geometry','変形']];
+ const all=[['basic','基本'],['light','ライト'],['color','カラー'],['effects','効果'],['detail','ディテール'],['mixer','ミキサー'],['point','ポイント'],['grading','グレーディング'],['calibration','キャリブレーション'],['glow','光彩'],['optics','レンズ'],['blur','ぼかし'],['geometry','変形']];
  const bar=document.createElement('div');bar.id='mPanels';
  bar.innerHTML='<div>'+all.map(([k,n])=>btn('phoneGroup',null,n,k===phoneGroup,n,k)).join('')+'</div>'+btn('tool','check','調整を完了',false,'','edit');
  editor.prepend(bar);phoneShowGroup()
@@ -361,7 +361,8 @@ window.LumenBack=()=>{
   if(S.compare){compare(0);return true}
   if($('#curve')?.clientWidth){toggleCurve();return true}
   if(S.zoom){resetPhoneZoom();fit();schedule(0);return true}
-  if(S.tool){showTool('');return true}
+  if(S.fxPick){S.fxPick='';drawPanel();return true}
+ if(S.tool){showTool('');return true}
   setGrid(1);return true
  }
  if(pendingEdits.size){saveProblem();return true}

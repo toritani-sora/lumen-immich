@@ -76,9 +76,167 @@ const SLIDERS: &[(&str, &str, &str, f64, f64, f64)] = &[
     ("scale", "geometry", "scale", 50., 150., 100.),
     ("offsetX", "geometry", "offset_x", -100., 100., 0.),
     ("offsetY", "geometry", "offset_y", -100., 100., 0.),
+    ("paraShadows", "curve", "shadows", -100., 100., 0.),
+    ("paraDarks", "curve", "darks", -100., 100., 0.),
+    ("paraLights", "curve", "lights", -100., 100., 0.),
+    ("paraHighlights", "curve", "highlights", -100., 100., 0.),
+    ("paraSplitShadows", "curve", "split_shadows", 10., 70., 25.),
+    ("paraSplitMid", "curve", "split_mid", 20., 80., 50.),
+    (
+        "paraSplitHighlights",
+        "curve",
+        "split_highlights",
+        30.,
+        90.,
+        75.,
+    ),
+    (
+        "curveSaturation",
+        "curve",
+        "refine_saturation",
+        0.,
+        100.,
+        100.,
+    ),
+    (
+        "calShadowsTint",
+        "calibration",
+        "shadows_tint",
+        -100.,
+        100.,
+        0.,
+    ),
+    ("calRedHue", "calibration", "red_hue", -100., 100., 0.),
+    ("calRedSat", "calibration", "red_sat", -100., 100., 0.),
+    ("calGreenHue", "calibration", "green_hue", -100., 100., 0.),
+    ("calGreenSat", "calibration", "green_sat", -100., 100., 0.),
+    ("calBlueHue", "calibration", "blue_hue", -100., 100., 0.),
+    ("calBlueSat", "calibration", "blue_sat", -100., 100., 0.),
+    ("noiseDetail", "detail", "nr_detail", 0., 100., 50.),
+    ("noiseContrast", "detail", "nr_contrast", 0., 100., 0.),
+    (
+        "colorNoiseDetail",
+        "detail",
+        "nr_color_detail",
+        0.,
+        100.,
+        50.,
+    ),
+    (
+        "colorNoiseSmooth",
+        "detail",
+        "nr_color_smoothness",
+        0.,
+        100.,
+        50.,
+    ),
+    (
+        "vignettingMidpoint",
+        "optics",
+        "vignetting_midpoint",
+        0.,
+        100.,
+        50.,
+    ),
+    (
+        "profileDistortion",
+        "optics",
+        "profile_distortion",
+        0.,
+        200.,
+        100.,
+    ),
+    (
+        "profileVignetting",
+        "optics",
+        "profile_vignetting",
+        0.,
+        200.,
+        100.,
+    ),
+    (
+        "defringePurple",
+        "optics",
+        "defringe_purple_amount",
+        0.,
+        20.,
+        0.,
+    ),
+    (
+        "defringePurpleLow",
+        "optics",
+        "defringe_purple_hue_lo",
+        0.,
+        90.,
+        30.,
+    ),
+    (
+        "defringePurpleHigh",
+        "optics",
+        "defringe_purple_hue_hi",
+        10.,
+        100.,
+        70.,
+    ),
+    (
+        "defringeGreen",
+        "optics",
+        "defringe_green_amount",
+        0.,
+        20.,
+        0.,
+    ),
+    (
+        "defringeGreenLow",
+        "optics",
+        "defringe_green_hue_lo",
+        0.,
+        90.,
+        40.,
+    ),
+    (
+        "defringeGreenHigh",
+        "optics",
+        "defringe_green_hue_hi",
+        10.,
+        100.,
+        60.,
+    ),
+    ("vignetteHighlights", "vignette", "highlights", 0., 100., 0.),
     ("balance", "grading", "balance", -100., 100., 0.),
     ("blending", "grading", "blending", 0., 100., 50.),
 ];
+
+/// Whether `key` is a slider that LightCraft develops with.
+pub fn is_slider(key: &str) -> bool {
+    SLIDERS.iter().any(|s| s.0 == key)
+}
+
+/// Check a stored perspective correction: `{mode, transform, guides}`.
+pub fn validate_upright(v: &Value) -> Result<()> {
+    let numbers = |v: &Value, n: usize, limit: f64| {
+        v.as_array().is_some_and(|a| {
+            a.len() == n
+                && a.iter()
+                    .all(|x| x.as_f64().is_some_and(|x| x.abs() <= limit))
+        })
+    };
+    let ok = v.as_object().is_some_and(|fields| {
+        fields.iter().all(|(k, x)| match k.as_str() {
+            "mode" => matches!(
+                x.as_str(),
+                Some("auto" | "level" | "vertical" | "full" | "guided")
+            ),
+            "transform" => x.is_null() || numbers(x, 9, 1e4),
+            "guides" => x
+                .as_array()
+                .is_some_and(|g| g.len() <= 4 && g.iter().all(|g| numbers(g, 4, 2.))),
+            _ => false,
+        })
+    });
+    ensure!(ok, "水平・遠近補正の設定が無効です。");
+    Ok(())
+}
 
 pub(crate) fn number(v: &Value, key: &str, lo: f64, hi: f64, default: f64) -> f64 {
     v[key].as_f64().unwrap_or(default).clamp(lo, hi)
@@ -109,6 +267,34 @@ pub(crate) fn translate(s: &Value, raw_wb: Option<&Value>) -> Result<Value> {
     for (key, field) in [("removeCA", "remove_ca"), ("lensProfile", "lens_profile")] {
         if flag(s, key) {
             out["optics"][field] = json!(true);
+        }
+    }
+    if flag(s, "constrainCrop") {
+        out["geometry"]["constrain_crop"] = json!(true);
+    }
+    if let Some(style) = s["vignetteStyle"]
+        .as_str()
+        .filter(|v| matches!(*v, "colorPriority" | "paintOverlay"))
+    {
+        out["vignette"]["style"] = json!(style);
+    }
+    if !s["upright"].is_null() {
+        let u = &s["upright"];
+        validate_upright(u)?;
+        if u["mode"] == "guided" {
+            let guides: Vec<Value> = u["guides"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|g| json!([{"x": g[0], "y": g[1]}, {"x": g[2], "y": g[3]}]))
+                .collect();
+            if !guides.is_empty() {
+                out["geometry"]["upright"] = json!("guided");
+                out["geometry"]["guides"] = json!(guides);
+            }
+        } else if u["transform"].is_array() {
+            out["geometry"]["upright"] = u["mode"].clone();
+            out["geometry"]["upright_transform"] = u["transform"].clone();
         }
     }
     // Set by Lumen itself, once the RAW has been cleaned.

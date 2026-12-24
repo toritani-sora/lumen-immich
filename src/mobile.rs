@@ -428,7 +428,7 @@ fn allowed(method: &Method, path: &str) -> bool {
         matches!(
             route,
             "status" | "ping" | "albums" | "tags" | "photos" | "presets" | "cache"
-        ) || !key.is_empty() && matches!(operation, "thumb" | "photo" | "inspect")
+        ) || !key.is_empty() && matches!(operation, "thumb" | "photo" | "inspect" | "effect")
     } else if method == Method::POST {
         matches!(
             route,
@@ -436,7 +436,7 @@ fn allowed(method: &Method, path: &str) -> bool {
         ) || !key.is_empty()
             && matches!(
                 operation,
-                "render" | "stop" | "save" | "auto" | "favorite" | "sync" | "recover"
+                "render" | "stop" | "save" | "auto" | "upright" | "favorite" | "sync" | "recover"
             )
     } else {
         false

@@ -62,7 +62,8 @@ pub fn lensfun_path(root: &Path) -> PathBuf {
     root.join("native").join("lensfun")
 }
 
-pub(crate) const UNREADABLE: &str = "LightCraft でこの画像を開けません。形式やファイルの状態を確認してください。";
+pub(crate) const UNREADABLE: &str =
+    "LightCraft でこの画像を開けません。形式やファイルの状態を確認してください。";
 
 /// A LightCraft session like `lightcraft-cli`'s, with Lumen's lens profiles.
 pub(crate) fn session() -> Session {
@@ -103,7 +104,9 @@ pub(crate) struct Opened {
 
 impl Opened {
     pub fn new(mut session: Session, clean: bool) -> Result<Self> {
-        let library = clean.then(|| crate::raw_clean::attach(&mut session)).transpose()?;
+        let library = clean
+            .then(|| crate::raw_clean::attach(&mut session))
+            .transpose()?;
         Ok(Self { session, library })
     }
 
@@ -113,7 +116,11 @@ impl Opened {
         let id = open_with(&mut o.session, path)?;
         if o.library.is_some() {
             // Have LightCraft look for the clean picture, but not make one.
-            execute(&mut o.session, "develop.merge", json!({"settings": {"enhance": {"denoise": 100}}}))?;
+            execute(
+                &mut o.session,
+                "develop.merge",
+                json!({"settings": {"enhance": {"denoise": 100}}}),
+            )?;
             execute(&mut o.session, "denoise.pump", json!({"pace": "pause"}))?;
         }
         Ok((o, id))
@@ -162,7 +169,8 @@ fn export_options(edge: u32) -> Result<export::ExportOptions> {
 }
 
 fn export_tiff(s: &mut Session, id: PhotoId, edge: u32) -> Result<Vec<u8>> {
-    let exported = export::export_photo(s, id, &export_options(edge)?, 1).map_err(|_| anyhow!(UNREADABLE))?;
+    let exported =
+        export::export_photo(s, id, &export_options(edge)?, 1).map_err(|_| anyhow!(UNREADABLE))?;
     Ok(exported.bytes)
 }
 
@@ -279,6 +287,35 @@ pub fn auto(path: &Path) -> Result<Value> {
     Ok(values)
 }
 
+/// Find the correction that makes the photo's lines level or upright: `mode` is
+/// auto, level, vertical or full. The answer goes into the edits as `upright`.
+pub fn upright(path: &Path, settings: &Value, mode: &str) -> Result<Value> {
+    ensure!(
+        matches!(mode, "auto" | "level" | "vertical" | "full"),
+        "補正の種類が無効です。"
+    );
+    let mut settings = settings.clone();
+    if let Some(s) = settings.as_object_mut() {
+        s.remove("upright");
+    }
+    let (path, edits) = live_edits(path, &settings)?;
+    let reply = with_live(&path, &edits, 1024, |l| {
+        l.frames += 1;
+        let s = &mut l.session;
+        guarded(|| {
+            execute(s, "develop.reset", json!({}))?;
+            execute(s, "develop.merge", json!({"settings": edits}))?;
+            execute(s, "geometry.upright", json!({"mode": mode}))
+        })
+    })?;
+    ensure!(
+        reply["transform"].is_array(),
+        "写真から直線を見つけられませんでした。"
+    );
+    Ok(
+        json!({"upright": {"mode": mode, "transform": reply["transform"]}, "weak": !reply["note"].is_null()}),
+    )
+}
 
 /// Render directly from the original, using the camera white balance as
 /// the anchor for adjustments. Zero long edge means full resolution.
@@ -332,14 +369,16 @@ static EXACT: Mutex<Option<Live>> = Mutex::new(None);
 fn develop_exact(path: &Path, edits: &Value, edge: u32) -> Result<Rgb16Image> {
     let mut exact = EXACT.lock().unwrap_or_else(|p| p.into_inner());
     let now = stamp(path)?;
-    let reuse = exact
-        .as_ref()
-        .is_some_and(|l| l.path == path && l.stamp == now && l.frames < LIVE_FRAMES && l.serves(edits));
+    let reuse = exact.as_ref().is_some_and(|l| {
+        l.path == path && l.stamp == now && l.frames < LIVE_FRAMES && l.serves(edits)
+    });
     if !reuse {
         *exact = None;
         *exact = Some(Live::start(path, edits)?);
     }
-    let Some(session) = exact.as_mut() else { bail!(UNREADABLE) };
+    let Some(session) = exact.as_mut() else {
+        bail!(UNREADABLE)
+    };
     let image = session.exact(edits, edge);
     if image.is_err() {
         *exact = None;
@@ -398,7 +437,14 @@ pub(crate) fn stamp(path: &Path) -> Result<(SystemTime, u64)> {
 impl Live {
     fn start(path: &Path, edits: &Value) -> Result<Self> {
         let (Opened { session, library }, id) = guarded(|| Opened::photo(path, edits))?;
-        Ok(Live { session, library, id, path: path.to_path_buf(), stamp: stamp(path)?, frames: 0 })
+        Ok(Live {
+            session,
+            library,
+            id,
+            path: path.to_path_buf(),
+            stamp: stamp(path)?,
+            frames: 0,
+        })
     }
 
     /// Whether this session can develop with `edits`.
@@ -427,12 +473,17 @@ impl Live {
         } else {
             json!({})
         };
-        let size = if size == 0 { 16384 } else { size.clamp(16, 16384) } as usize;
+        let size = if size == 0 {
+            16384
+        } else {
+            size.clamp(16, 16384)
+        } as usize;
         let (s, id) = (&mut self.session, self.id);
         let image = guarded(|| {
             execute(s, "develop.reset", json!({}))?;
             execute(s, "develop.merge", json!({"settings": settings}))?;
-            s.render_now(id, size, size).map_err(|_| anyhow!(UNREADABLE))
+            s.render_now(id, size, size)
+                .map_err(|_| anyhow!(UNREADABLE))
         })?
         .image;
         let mut rgb = Vec::with_capacity(image.data.len() * 3);
@@ -492,14 +543,23 @@ impl Live {
             execute(s, "develop.merge", json!({"settings": settings}))?;
             // Like an export, never larger than the photo's own pixels.
             let p = s.catalog.photo(id).context(UNREADABLE)?;
-            let (w, h) = native_output_size(p.width.max(1) as usize, p.height.max(1) as usize, &p.develop);
-            let size = (edge.min(SCREEN) as usize).min(w.max(h).round() as usize).max(16);
+            let (w, h) = native_output_size(
+                p.width.max(1) as usize,
+                p.height.max(1) as usize,
+                &p.develop,
+            );
+            let size = (edge.min(SCREEN) as usize)
+                .min(w.max(h).round() as usize)
+                .max(16);
             // Read the original once, at the size that also serves every slider
             // frame. A tight crop needs the full one, which is not kept.
             if !s.media.has_source(id, SourceLevel::Preview) {
-                s.source_now(id, SourceLevel::Preview).map_err(|_| anyhow!(UNREADABLE))?;
+                s.source_now(id, SourceLevel::Preview)
+                    .map_err(|_| anyhow!(UNREADABLE))?;
             }
-            let mut job = s.render_job(id, size, size, false, true).context(UNREADABLE)?;
+            let mut job = s
+                .render_job(id, size, size, false, true)
+                .context(UNREADABLE)?;
             job.request.depth = OutputDepth::U16;
             job.request.downscale = Downscale::Sharp;
             Ok(job)
@@ -512,8 +572,9 @@ impl Live {
 fn export_kept(s: &mut Session, id: PhotoId, edge: u32) -> Result<Option<Rgb16Image>> {
     let p = s.catalog.photo(id).context(UNREADABLE)?.clone();
     let (w, h) = export::output_size(&p, &export_options(edge)?);
-    let mut job =
-        s.export_job(id, w, h, OutputSpace::Srgb, OutputDepth::U16).map_err(|_| anyhow!(UNREADABLE))?;
+    let mut job = s
+        .export_job(id, w, h, OutputSpace::Srgb, OutputDepth::U16)
+        .map_err(|_| anyhow!(UNREADABLE))?;
     let kept = s.media.source_ref(&p, job.level);
     if !matches!(&kept, SourceRef::Loaded(source) if source.denoised.is_some()) {
         return Ok(None);
@@ -525,8 +586,15 @@ fn export_kept(s: &mut Session, id: PhotoId, edge: u32) -> Result<Option<Rgb16Im
 
 /// Run `job`, which has to ask for 16 bits.
 fn deep(job: RenderJob) -> Result<Rgb16Image> {
-    let image = job.run().rendered.map_err(|_| anyhow!(UNREADABLE))?.deep.context(UNREADABLE)?;
-    let DeepSamples::U16(samples) = image.samples else { bail!(UNREADABLE) };
+    let image = job
+        .run()
+        .rendered
+        .map_err(|_| anyhow!(UNREADABLE))?
+        .deep
+        .context(UNREADABLE)?;
+    let DeepSamples::U16(samples) = image.samples else {
+        bail!(UNREADABLE)
+    };
     Rgb16Image::from_raw(image.width as u32, image.height as u32, samples).context(UNREADABLE)
 }
 
@@ -545,16 +613,24 @@ fn with_live<T>(
     size: u32,
     frame: impl FnOnce(&mut Live) -> Result<T>,
 ) -> Result<T> {
-    let slot = if size == 0 || size > BIG { &LIVE_BIG } else { &LIVE };
+    let slot = if size == 0 || size > BIG {
+        &LIVE_BIG
+    } else {
+        &LIVE
+    };
     let mut live = slot.lock().unwrap_or_else(|p| p.into_inner());
     let now = stamp(path)?;
-    let reuse = live
-        .as_ref()
-        .is_some_and(|l| l.path == path && l.stamp == now && l.frames < LIVE_FRAMES && l.serves(edits));
+    let reuse = live.as_ref().is_some_and(|l| {
+        l.path == path && l.stamp == now && l.frames < LIVE_FRAMES && l.serves(edits)
+    });
     if !reuse {
         *live = None;
         // Another photo: the other slot's session is of no use any more.
-        let other = if std::ptr::eq(slot, &LIVE) { &LIVE_BIG } else { &LIVE };
+        let other = if std::ptr::eq(slot, &LIVE) {
+            &LIVE_BIG
+        } else {
+            &LIVE
+        };
         if let Ok(mut o) = other.try_lock()
             && o.as_ref().is_some_and(|l| l.path != path)
         {
@@ -562,7 +638,9 @@ fn with_live<T>(
         }
         *live = Some(Live::start(path, edits)?);
     }
-    let Some(session) = live.as_mut() else { bail!(UNREADABLE) };
+    let Some(session) = live.as_mut() else {
+        bail!(UNREADABLE)
+    };
     let image = frame(session);
     if image.is_err() {
         *live = None;
@@ -577,7 +655,10 @@ fn live_edits(path: &Path, settings: &Value) -> Result<(PathBuf, Value)> {
     } else {
         None
     };
-    Ok((absolute(path)?, translate(settings, info.as_ref().map(|v| &v["wb"]))?))
+    Ok((
+        absolute(path)?,
+        translate(settings, info.as_ref().map(|v| &v["wb"]))?,
+    ))
 }
 
 /// A preview frame while a control is being dragged. The first frame of a
@@ -611,7 +692,10 @@ pub fn warm_live(path: &Path, settings: &Value, size: u32) {
     let Ok((path, edits)) = live_edits(path, settings) else {
         return;
     };
-    if LIVE.try_lock().is_ok_and(|l| l.as_ref().is_some_and(|l| l.path == path)) {
+    if LIVE
+        .try_lock()
+        .is_ok_and(|l| l.as_ref().is_some_and(|l| l.path == path))
+    {
         return;
     }
     thread::spawn(move || {
@@ -804,18 +888,31 @@ mod screen_tests {
     fn the_phone_preview_matches_the_exact_render() {
         let dir = tempdir().unwrap();
         let file = picture(dir.path(), 3200, 2100);
-        for edits in [json!({}), json!({"exposure": 0.8, "contrast": 20}), json!({"crop": [0.1, 0.1, 0.8, 0.7]})] {
+        for edits in [
+            json!({}),
+            json!({"exposure": 0.8, "contrast": 20}),
+            json!({"crop": [0.1, 0.1, 0.8, 0.7]}),
+        ] {
             let exact = render(&file, &edits, 1600).unwrap();
             let (path, edits) = live_edits(&file, &edits).unwrap();
             let screen = develop_screen(&path, &edits, 1600).unwrap();
             assert_eq!(screen.dimensions(), exact.dimensions(), "{edits}");
-            let off = screen.iter().zip(exact.iter()).map(|(a, b)| f64::from(a.abs_diff(*b))).sum::<f64>();
+            let off = screen
+                .iter()
+                .zip(exact.iter())
+                .map(|(a, b)| f64::from(a.abs_diff(*b)))
+                .sum::<f64>();
             let off = off / screen.len() as f64 / 65535.;
             assert!(off < 0.004, "{edits}: {off}");
         }
         // Not enlarged past the photo's own pixels.
         let small = picture(dir.path(), 700, 460);
-        assert_eq!(develop_screen(&small, &json!({}), 1600).unwrap().dimensions(), (700, 460));
+        assert_eq!(
+            develop_screen(&small, &json!({}), 1600)
+                .unwrap()
+                .dimensions(),
+            (700, 460)
+        );
         close_live();
     }
 }

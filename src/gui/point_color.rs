@@ -110,34 +110,10 @@ impl Lumen {
         }
         self.point_pick = false;
         let add = std::mem::take(&mut self.point_add);
-        let Some(img) = self.last_rgb.clone() else {
+        let Some([r, g, b]) = self.sample_photo(ev.position) else {
             return true;
         };
-        let r = self.picture_rect();
-        let nx = f32::from(ev.position.x - r.origin.x) / f32::from(r.size.width).max(1.);
-        let ny = f32::from(ev.position.y - r.origin.y) / f32::from(r.size.height).max(1.);
-        if !(0. ..=1.).contains(&nx) || !(0. ..=1.).contains(&ny) {
-            return true;
-        }
-        // A 5 × 5 average at the preview's own size, like the browser.
-        let (w, h) = (img.width() as i64, img.height() as i64);
-        let (cx0, cy0) = ((nx * (w - 1) as f32) as i64, (ny * (h - 1) as f32) as i64);
-        let mut sum = [0f32; 3];
-        let span = (w.max(h) / 420).max(1) * 2;
-        let mut n = 0.;
-        for j in [-span, -span / 2, 0, span / 2, span] {
-            for i in [-span, -span / 2, 0, span / 2, span] {
-                let p = img.get_pixel(
-                    (cx0 + i).clamp(0, w - 1) as u32,
-                    (cy0 + j).clamp(0, h - 1) as u32,
-                );
-                for c in 0..3 {
-                    sum[c] += p[c] as f32 / 255.;
-                }
-                n += 1.;
-            }
-        }
-        let [hue, sat, lum] = rgb_to_hsl(sum[0] / n, sum[1] / n, sum[2] / n);
+        let [hue, sat, lum] = rgb_to_hsl(r, g, b);
         let sample = json!({"hue": hue, "sat": round3(sat), "lum": round3(lum)});
         let mut list = self.point_list();
         if add || list.is_empty() {
